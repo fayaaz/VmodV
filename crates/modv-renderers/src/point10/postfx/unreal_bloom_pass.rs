@@ -646,27 +646,34 @@ impl UnrealBloomPass {
 
     /// Upload the composite uniform block from `strength`/`radius`.
     fn upload_composite_uniforms(&self) {
-        let mut uniforms = CompositeUniforms {
+        let taps = bloom_tap_factors(self.radius);
+        let uniforms = CompositeUniforms {
             bloom_strength: self.strength,
             bloom_radius: self.radius,
             bloom_scale: self.bloom_scale,
             _pad: 0.0,
-            taps: [[0.0; 4]; MIP_COUNT],
+            taps: core::array::from_fn(|index| {
+                [
+                    taps[index],
+                    BLOOM_TINTS[index][0],
+                    BLOOM_TINTS[index][1],
+                    BLOOM_TINTS[index][2],
+                ]
+            }),
         };
-        for (index, factor) in BLOOM_FACTORS.iter().enumerate() {
-            // `lerpBloomFactor`: `mix(factor, 1.2 - factor, bloomRadius)`
-            let mirror = 1.2 - factor;
-            let lerped = factor + (mirror - factor) * self.radius;
-            uniforms.taps[index] = [
-                lerped,
-                BLOOM_TINTS[index][0],
-                BLOOM_TINTS[index][1],
-                BLOOM_TINTS[index][2],
-            ];
-        }
         self.queue
             .write_buffer(&self.composite_uniforms, 0, bytemuck::bytes_of(&uniforms));
     }
+}
+
+/// three's `lerpBloomFactor` for every mip:
+/// `mix(factor, 1.2 - factor, radius)`. Kept as a pure function so the weights
+/// can be asserted directly instead of re-implementing the expression in a test.
+fn bloom_tap_factors(radius: f32) -> [f32; MIP_COUNT] {
+    core::array::from_fn(|index| {
+        let factor = BLOOM_FACTORS[index];
+        factor + ((1.2 - factor) - factor) * radius
+    })
 }
 
 fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
@@ -811,15 +818,24 @@ mod tests {
         }
     }
 
+    /// Assert the tap weights a live pass uploads, not a copy of the
+    /// interpolation expression: the old test recomputed the formula locally
+    /// and would stay green if `upload_composite_uniforms` stopped using it.
     #[test]
-    fn lerp_bloom_factor_matches_the_js() {
-        // radius 0 -> factor; radius 1 -> 1.2 - factor.
-        for factor in BLOOM_FACTORS {
-            let at_zero = factor + ((1.2 - factor) - factor) * 0.0;
-            assert_eq!(at_zero, factor);
-            let at_one = factor + ((1.2 - factor) - factor) * 1.0;
-            assert!((at_one - (1.2 - factor)).abs() < 1e-6);
+    fn bloom_taps_interpolate_the_js_factors_at_both_radii() {
+        let at_zero = bloom_tap_factors(0.0);
+        let at_one = bloom_tap_factors(1.0);
+        let halfway = bloom_tap_factors(0.5);
+        for (index, &factor) in BLOOM_FACTORS.iter().enumerate() {
+            assert!((at_zero[index] - factor).abs() < 1e-6);
+            assert!((at_one[index] - (1.2 - factor)).abs() < 1e-6);
+            // three's `mix(a, b, t)` written as the weighted average, so the
+            // expectation does not repeat the implementation's difference form.
+            let mixed = factor * 0.5 + (1.2 - factor) * 0.5;
+            assert!((halfway[index] - mixed).abs() < 1e-6);
         }
+        assert_eq!(at_zero.len(), MIP_COUNT);
+        assert_eq!(at_one.len(), MIP_COUNT);
     }
 
     #[test]

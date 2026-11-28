@@ -342,7 +342,7 @@ pub fn slug(name: &str) -> String {
             slug.push('-');
         }
     }
-    slug.trim_end_matches('-').to_string()
+    slug.trim_matches('-').to_string()
 }
 
 fn prop_kind(kind: modv_renderers::shader::uniforms::PropKind) -> &'static str {
@@ -404,5 +404,114 @@ fn uniform_source(source: &UniformSource) -> String {
         UniformSource::ImageSize(name) => format!("imageSize:{name}"),
         UniformSource::ImageRect(name) => format!("imageRect:{name}"),
         UniformSource::ImageFlip(name) => format!("imageFlip:{name}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn slug_is_stable_url_safe_and_collapses_separators() {
+        assert_eq!(slug("Bloom"), "bloom");
+        assert_eq!(slug("Hello, World!"), "hello-world");
+        assert_eq!(slug("  A__B  "), "a-b");
+        assert_eq!(slug("A--B"), "a-b");
+        assert_eq!(slug(""), "");
+        assert_eq!(slug("Grüße"), "gr-e");
+    }
+
+    #[test]
+    fn fnv1a32_matches_the_standard_vector() {
+        assert_eq!(fnv1a32(""), 0x811c_9dc5);
+        assert_eq!(fnv1a32("a"), 0xe40c_292c);
+        assert_ne!(fnv1a32("Bloom"), fnv1a32("bloom"));
+    }
+
+    #[test]
+    fn colliding_slugs_get_distinct_hashes_and_unique_ids_are_untouched() {
+        let mut modules = vec![
+            json!({"id": "bloom", "name": "Bloom"}),
+            json!({"id": "bloom", "name": "bloom"}),
+            json!({"id": "plasma", "name": "Plasma"}),
+        ];
+        disambiguate_ids(&mut modules);
+        let ids: Vec<&str> = modules
+            .iter()
+            .map(|module| module["id"].as_str().unwrap())
+            .collect();
+        assert_ne!(ids[0], ids[1], "case-different modules need distinct URLs");
+        assert!(ids[0].starts_with("bloom-") && ids[1].starts_with("bloom-"));
+        assert_eq!(ids[2], "plasma");
+    }
+
+    #[test]
+    fn split_documents_moves_only_preview_shader_fields() {
+        let document = json!({
+            "schema": SCHEMA,
+            "modules": [
+                {
+                    "id": "bloom",
+                    "name": "Bloom",
+                    "preview": {
+                        "wgsl": "fn main() {}",
+                        "vertex": "fn vs() {}",
+                        "uniformLayout": {"sharedUniformBytes": 160},
+                        "textureBindings": [{"name": "inputImage"}],
+                        "resolution": [960, 540]
+                    }
+                },
+                {"id": "flat", "name": "Flat", "preview": null}
+            ]
+        });
+        let (metadata, previews) = split_documents(&document);
+
+        assert_eq!(metadata["schema"], json!(SCHEMA));
+        assert_eq!(metadata["modules"][0]["name"], json!("Bloom"));
+        assert_eq!(
+            metadata["modules"][0]["preview"]["resolution"],
+            json!([960, 540]),
+            "non-shader preview metadata stays in the small catalogue"
+        );
+        assert!(metadata["modules"][0]["preview"].get("wgsl").is_none());
+        assert!(
+            metadata["modules"][0]["preview"]
+                .get("textureBindings")
+                .is_none()
+        );
+        assert_eq!(previews["bloom"]["wgsl"], json!("fn main() {}"));
+        assert_eq!(previews["bloom"]["vertex"], json!("fn vs() {}"));
+        assert_eq!(
+            previews["bloom"]["uniformLayout"]["sharedUniformBytes"],
+            json!(160)
+        );
+        assert!(previews.get("flat").is_none());
+    }
+
+    #[test]
+    fn uniform_sources_use_the_preview_runtime_names() {
+        assert_eq!(uniform_source(&UniformSource::PassIndex), "passIndex");
+        assert_eq!(uniform_source(&UniformSource::RenderSize), "renderSize");
+        assert_eq!(uniform_source(&UniformSource::Time), "time");
+        assert_eq!(uniform_source(&UniformSource::TimeDelta), "timeDelta");
+        assert_eq!(uniform_source(&UniformSource::FrameIndex), "frameIndex");
+        assert_eq!(uniform_source(&UniformSource::Date), "date");
+        assert_eq!(
+            uniform_source(&UniformSource::Input("bass".into())),
+            "input:bass"
+        );
+        assert_eq!(
+            uniform_source(&UniformSource::ImageSize("img".into())),
+            "imageSize:img"
+        );
+        assert_eq!(
+            uniform_source(&UniformSource::ImageRect("img".into())),
+            "imageRect:img"
+        );
+        assert_eq!(
+            uniform_source(&UniformSource::ImageFlip("img".into())),
+            "imageFlip:img"
+        );
     }
 }

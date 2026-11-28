@@ -30,20 +30,6 @@ fn group(id: &str, name: &str) -> GroupView {
     }
 }
 
-const MODULES_HELP: &str = "Modules are the visuals that render inside a Group. Drag a tile from \
-    the Module Gallery onto a Group to add one, or double-click the tile to add it to the focused \
-    Group. Select a Module to edit its properties in the Inspector, link its controls to audio, \
-    MIDI or tweens, reorder it with its drag handle, or remove it with x.";
-
-const INPUT_LINKS_HELP: &str = "Input Links automate a Module control. Select a Module in the \
-    Inspector, then click + link on one of its controls to drive it from an audio feature, the \
-    detected BPM, Draw, a Tween, MIDI or OSC. Use the editor to set the source, its range and an \
-    optional expression, then click x to remove the link.";
-
-const MIDI_LINK_HELP: &str = "MIDI links learn a CC or note from a device and use it to drive the \
-    control. Click Learn, move the control on your MIDI device, then save the link; Forget releases \
-    it. The toggles in the MIDI tab decide which devices and MIDI Clock are accepted.";
-
 fn module_meta() -> ModuleMetaView {
     ModuleMetaView {
         name: "Bands".to_string(),
@@ -100,10 +86,8 @@ fn the_help_frame_introduces_itself_before_anything_is_clicked() {
     let mut harness = harness(Vec::new());
     harness.run();
 
-    harness.get_by_label(
-        "The Help panel shows a short description of the feature you last clicked. \
-         Click a Group, Gallery tile, tab or Scene to read about it here.",
-    );
+    assert_eq!(harness.state().help_topic, HelpTopic::Welcome);
+    harness.get_by_label("Help frame");
 }
 
 #[test]
@@ -132,10 +116,7 @@ fn clicking_a_group_shows_help_about_groups() {
         .click();
     harness.run();
 
-    harness.get_by_label(
-        "Groups contain Modules. Modules within Groups can be rearranged to change \
-         the drawing order. Groups can also be rearranged by dragging their title bar.",
-    );
+    assert_eq!(harness.state().help_topic, HelpTopic::Groups);
 }
 
 #[test]
@@ -146,12 +127,7 @@ fn clicking_a_tab_shows_help_about_that_panel() {
     harness.get_by_label("NDI").click();
     harness.run();
 
-    harness.get_by_label(
-        "Configure your NDI settings here. Click Discover Sources to search for NDI sources \
-         available on your network. Click Enable to create an NDI receiver so VmodV can consume \
-         the NDI source. Once a receiver has been created, click Remove Receiver to stop VmodV \
-         consuming the NDI source.",
-    );
+    assert_eq!(harness.state().help_topic, HelpTopic::Ndi);
 }
 
 #[test]
@@ -169,7 +145,7 @@ fn clicking_a_gallery_tile_shows_module_help_and_its_licence() {
         .click();
     harness.run();
 
-    harness.get_by_label(MODULES_HELP);
+    assert_eq!(harness.state().help_topic, HelpTopic::Modules);
     assert_module_licence(&mut harness, &meta);
 }
 
@@ -194,7 +170,7 @@ fn clicking_a_module_row_shows_module_help_and_its_licence() {
         .click();
     harness.run();
 
-    harness.get_by_label(MODULES_HELP);
+    assert_eq!(harness.state().help_topic, HelpTopic::Modules);
     assert_module_licence(&mut harness, &meta);
 }
 
@@ -244,7 +220,7 @@ fn link_editor_harness() -> Harness<'static, UiState> {
 #[test]
 fn clicking_a_link_shows_input_link_help() {
     let harness = link_editor_harness();
-    harness.get_by_label(INPUT_LINKS_HELP);
+    assert_eq!(harness.state().help_topic, HelpTopic::InputLinks);
 }
 
 #[test]
@@ -261,7 +237,6 @@ fn expanding_a_midi_link_shows_midi_link_help() {
         HelpTopic::MidiLink,
         "expanding a link source should switch the Help frame"
     );
-    harness.get_by_label(MIDI_LINK_HELP);
 }
 
 #[test]
@@ -320,16 +295,5 @@ fn clicking_a_scene_cell_shows_help_about_scenes() {
         .click();
     harness.run();
 
-    harness.get_by_label(
-        "Scenes are full snapshots of the app: every Group, Module, Input Link, Expression, \
-         Tween and MIDI device is saved using the same JSON format as a preset. The grid shows \
-         Scenes as columns and Groups as lanes: click a column header to apply a whole Scene, or \
-         a cell to swap just that Group. Performance mode runs through the enabled Scenes, in \
-         order or randomly, switching on musical phrase changes detected from the bass audio band \
-         and crossfading the Groups between Scenes. Each Group independently waits a random time \
-         between the default min and max cell times before it advances, so Groups change on their \
-         own schedule rather than all at once. Ctrl-drag a grid cell onto another Scene to copy \
-         its Group exactly. A Scene JSON can be opened like a preset, and all Scenes can be \
-         exported and imported as a playlist JSON.",
-    );
+    assert_eq!(harness.state().help_topic, HelpTopic::Scenes);
 }

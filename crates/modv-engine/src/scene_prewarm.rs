@@ -206,3 +206,129 @@ impl<T> PrewarmCache<T> {
         self.entries.clear();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(name: &str) -> PrewarmKey {
+        PrewarmKey {
+            kind: PrewarmKind::Point10,
+            name: name.to_string(),
+        }
+    }
+
+    fn signature(width: u32) -> PrewarmSignature {
+        PrewarmSignature {
+            width,
+            height: 540,
+            format: "rgba8".to_string(),
+        }
+    }
+
+    #[test]
+    fn new_clamps_the_limit_to_at_least_one() {
+        let mut cache = PrewarmCache::new(0);
+        cache.insert_at(key("a"), 0, signature(960), 1);
+        cache.insert_at(key("b"), 0, signature(960), 2);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.take(&key("b")), Some(2));
+    }
+
+    #[test]
+    fn insert_at_only_accepts_results_from_the_current_epoch() {
+        let mut cache = PrewarmCache::new(4);
+        cache.set_epoch(2);
+        cache.insert_at(key("stale"), 1, signature(960), 1);
+        cache.insert_at(key("future"), 3, signature(960), 3);
+        assert!(cache.is_empty());
+        cache.insert_at(key("current"), 2, signature(960), 2);
+        assert_eq!(cache.take(&key("current")), Some(2));
+    }
+
+    #[test]
+    fn latest_results_upsert_previous_ones_for_the_same_key() {
+        let mut cache = PrewarmCache::new(4);
+        cache.insert_at(key("a"), 0, signature(960), 1);
+        cache.insert_at(key("a"), 0, signature(1280), 2);
+        assert_eq!(cache.len(), 1);
+        let entry = cache.take(&key("a")).expect("the newer entry survives");
+        assert_eq!(entry, 2);
+    }
+
+    #[test]
+    fn recency_is_refreshed_by_has_and_used_for_eviction() {
+        let mut cache = PrewarmCache::new(2);
+        cache.insert_at(key("a"), 0, signature(960), 1);
+        cache.insert_at(key("b"), 0, signature(960), 2);
+        assert!(cache.has(&key("a")));
+        assert!(!cache.has(&key("missing")));
+        cache.insert_at(key("c"), 0, signature(960), 3);
+        assert!(!cache.has(&key("b")), "b was the least recently used");
+        assert!(cache.has(&key("a")));
+        assert!(cache.has(&key("c")));
+    }
+
+    #[test]
+    fn take_consumes_an_entry_only_once() {
+        let mut cache = PrewarmCache::new(2);
+        cache.insert_at(key("a"), 0, signature(960), 7);
+        assert_eq!(cache.take(&key("a")), Some(7));
+        assert_eq!(cache.take(&key("a")), None);
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn take_compatible_discards_a_mismatched_signature() {
+        let mut cache = PrewarmCache::new(2);
+        cache.insert_at(key("a"), 0, signature(960), 7);
+        assert_eq!(cache.take_compatible(&key("a"), &signature(1280)), None);
+        assert!(cache.is_empty(), "the stale template must not linger");
+        cache.insert_at(key("a"), 0, signature(960), 8);
+        assert_eq!(cache.take_compatible(&key("a"), &signature(960)), Some(8));
+        assert_eq!(cache.take_compatible(&key("a"), &signature(960)), None);
+    }
+
+    #[test]
+    fn set_epoch_drops_stale_entries_and_the_same_epoch_is_a_noop() {
+        let mut cache = PrewarmCache::new(2);
+        cache.insert_at(key("a"), 0, signature(960), 1);
+        cache.set_epoch(0);
+        assert_eq!(cache.epoch(), 0);
+        assert_eq!(cache.len(), 1, "syncing the current epoch changes nothing");
+        cache.set_epoch(1);
+        assert_eq!(cache.len(), 0);
+        cache.insert_at(key("late"), 0, signature(960), 2);
+        assert!(cache.is_empty(), "a warm-up from the old epoch is rejected");
+    }
+
+    #[test]
+    fn set_limit_evicts_immediately() {
+        let mut cache = PrewarmCache::new(3);
+        for (name, value) in [("a", 1), ("b", 2), ("c", 3)] {
+            cache.insert_at(key(name), 0, signature(960), value);
+        }
+        cache.set_limit(1);
+        assert_eq!(cache.len(), 1);
+        assert!(!cache.has(&key("a")) && !cache.has(&key("b")));
+        assert_eq!(cache.take(&key("c")), Some(3));
+        cache.set_limit(0);
+        assert_eq!(cache.limit, 1);
+    }
+
+    #[test]
+    fn clear_invalidates_while_discard_entries_only_empties() {
+        let mut cache = PrewarmCache::new(2);
+        cache.set_epoch(1);
+        cache.insert_at(key("a"), 1, signature(960), 1);
+        cache.discard_entries();
+        assert_eq!(cache.epoch(), 1);
+        cache.insert_at(key("a"), 1, signature(960), 2);
+        assert_eq!(cache.take(&key("a")), Some(2));
+        cache.clear();
+        assert_eq!(cache.epoch(), 2);
+        assert!(cache.is_empty());
+        cache.insert_at(key("a"), 1, signature(960), 3);
+        assert!(cache.is_empty());
+    }
+}

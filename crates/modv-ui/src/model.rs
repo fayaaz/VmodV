@@ -4389,4 +4389,51 @@ mod tests {
             "the cloned library must still expose the same asset data via deref"
         );
     }
+
+    #[test]
+    fn normalise_video_path_accepts_windows_and_leading_separators() {
+        assert_eq!(
+            normalise_video_path(" C:\\media\\clip.mp4 "),
+            Some("C:/media/clip.mp4".to_string())
+        );
+        assert_eq!(
+            normalise_video_path("/srv/media/"),
+            Some("srv/media".to_string())
+        );
+        for invalid in ["", "   ", "/", "\\", "//", "a\0b.mp4"] {
+            assert_eq!(normalise_video_path(invalid), None, "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn path_matches_only_on_a_path_boundary() {
+        assert!(path_matches("/media/clip.mp4", "clip.mp4"));
+        assert!(path_matches("clip.mp4", "clip.mp4"));
+        assert!(!path_matches("/media/other-clip.mp4", "clip.mp4"));
+        assert!(!path_matches("/media/clip.mp4.bak", "clip.mp4"));
+    }
+
+    #[test]
+    fn normalise_library_folder_and_scope_match_shared_semantics() {
+        assert_eq!(normalise_library_folder("\\media\\clips\\"), "media/clips");
+        assert!(folder_in_scope("media/clips/2024", "media/clips"));
+        assert!(folder_in_scope("media/clips", ""));
+        assert!(!folder_in_scope("media/other", "media/clips"));
+    }
+
+    #[test]
+    fn valid_bpm_range_gates_the_shared_detector_bounds() {
+        assert!(valid_bpm_range(70.0, 200.0));
+        assert!(valid_bpm_range(30.0, 300.0));
+        for (min, max) in [
+            (200.0, 70.0),
+            (120.0, 120.0),
+            (29.0, 200.0),
+            (70.0, 301.0),
+            (f64::NAN, 200.0),
+            (70.0, f64::INFINITY),
+        ] {
+            assert!(!valid_bpm_range(min, max), "{min}..{max}");
+        }
+    }
 }

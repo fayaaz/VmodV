@@ -59,3 +59,40 @@ pub fn uuid_v4() -> String {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::uuid_v4;
+
+    #[test]
+    fn uuid_v4_has_the_legacy_store_shape_and_version_bits() {
+        let id = uuid_v4();
+        assert_eq!(id.len(), 36, "{id}");
+        let groups: Vec<&str> = id.split('-').collect();
+        assert_eq!(
+            groups.iter().map(|part| part.len()).collect::<Vec<_>>(),
+            vec![8, 4, 4, 4, 12],
+            "{id}"
+        );
+        assert!(
+            id.bytes().all(
+                |byte| byte == b'-' || (byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            )
+        );
+        assert_eq!(
+            groups[2].as_bytes()[0],
+            b'4',
+            "RFC 4122 version nibble: {id}"
+        );
+        assert!(
+            matches!(groups[3].as_bytes()[0], b'8' | b'9' | b'a' | b'b'),
+            "RFC 4122 variant bits: {id}"
+        );
+    }
+
+    #[test]
+    fn uuid_v4_does_not_repeat_for_consecutive_calls() {
+        let ids: std::collections::HashSet<String> = (0..512).map(|_| uuid_v4()).collect();
+        assert_eq!(ids.len(), 512, "generated ids must be unique");
+    }
+}

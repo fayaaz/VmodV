@@ -952,4 +952,256 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             "p9_rand4 is constant across points"
         );
     }
+
+    /// Execute the shipped sRGB linearisation polynomial. The old Rust test
+    /// reimplemented the coefficients locally, so it stayed green even if the
+    /// WGSL constant drifted; this one compiles and runs the real helper.
+    #[test]
+    fn compute_shim_executes_p9_tolinear_polynomial_on_gpu() {
+        if crate::test_gpu::gpu().is_none() {
+            eprintln!("skipping compute-shim test: no GPU adapter in this environment");
+            return;
+        }
+        let wgsl = format!(
+            r#"
+struct P9Vec4Input {{ value: vec4<f32>, }}
+struct P9Vec4Output {{ value: vec4<f32>, }}
+@group(0) @binding(0) var<storage, read> inputs: array<P9Vec4Input>;
+@group(0) @binding(1) var<storage, read_write> outputs: array<P9Vec4Output>;
+{P9_COMMON_WGSL}
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+  let srgb = inputs[gid.x].value.xyz;
+  outputs[gid.x] = P9Vec4Output(vec4<f32>(p9_tolinear(srgb), 0.0));
+}}
+"#
+        );
+        let values: [[f32; 4]; 4] = [
+            [0.0, 0.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0, 0.0],
+            [0.5, 0.5, 0.5, 0.0],
+            [0.25, 0.5, 0.75, 0.0],
+        ];
+        let inputs: Vec<P9Vec4Input> = values
+            .iter()
+            .map(|value| P9Vec4Input { value: *value })
+            .collect();
+        let outputs = ComputeTest::<P9Vec4Input, P9Vec4Output>::new("p9_tolinear", &wgsl, &inputs)
+            .workgroup_size(1)
+            .run()
+            .expect("shared test adapter is available");
+        assert_eq!(outputs.len(), inputs.len());
+        for (i, (out, input)) in outputs.iter().zip(inputs.iter()).enumerate() {
+            for lane in 0..3 {
+                let srgb = f64::from(input.value[lane]);
+                let expected =
+                    srgb * (srgb * (srgb * 0.305_306_011 + 0.682_171_111) + 0.012_522_878);
+                assert_close(
+                    out.value[lane],
+                    expected as f32,
+                    2e-5,
+                    &format!("p9_tolinear case {i} lane {lane}"),
+                );
+            }
+        }
+        assert!(
+            outputs[3].value[0] < outputs[3].value[1] && outputs[3].value[1] < outputs[3].value[2],
+            "p9_tolinear must preserve channel order: {:?}",
+            outputs[3].value
+        );
+    }
+
+    /// Execute the shipped `_bump` window helper. The local Rust closure this
+    /// replaces could not detect a changed shoulder in `P9_COMMON_WGSL`.
+    #[test]
+    fn compute_shim_executes_p9_bump_window_on_gpu() {
+        if crate::test_gpu::gpu().is_none() {
+            eprintln!("skipping compute-shim test: no GPU adapter in this environment");
+            return;
+        }
+        let wgsl = format!(
+            r#"
+struct P9Vec4Input {{ value: vec4<f32>, }}
+struct P9Vec4Output {{ value: vec4<f32>, }}
+@group(0) @binding(0) var<storage, read> inputs: array<P9Vec4Input>;
+@group(0) @binding(1) var<storage, read_write> outputs: array<P9Vec4Output>;
+{P9_COMMON_WGSL}
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+  let v = inputs[gid.x].value;
+  outputs[gid.x] = P9Vec4Output(vec4<f32>(p9_bump(v.x, v.y, v.z, v.w), 0.0, 0.0, 0.0));
+}}
+"#
+        );
+        // (value, start, end, width). The window is fully lit from `start`
+        // to `end`; only the shoulders outside it fade in and out.
+        let cases: [([f32; 4], f32); 5] = [
+            ([0.5, 0.1, 0.9, 0.1], 1.0),
+            ([0.0, 0.1, 0.9, 0.1], 0.0),
+            ([1.0, 0.1, 0.9, 0.1], 0.0),
+            ([0.1, 0.1, 0.9, 0.1], 1.0),
+            ([0.9, 0.1, 0.9, 0.1], 1.0),
+        ];
+        let inputs: Vec<P9Vec4Input> = cases
+            .iter()
+            .map(|(value, _)| P9Vec4Input { value: *value })
+            .collect();
+        let outputs = ComputeTest::<P9Vec4Input, P9Vec4Output>::new("p9_bump", &wgsl, &inputs)
+            .workgroup_size(1)
+            .run()
+            .expect("shared test adapter is available");
+        assert_eq!(outputs.len(), cases.len());
+        for (i, out) in outputs.iter().enumerate() {
+            assert_close(out.value[0], cases[i].1, 1e-6, &format!("p9_bump case {i}"));
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, Pod, Zeroable)]
+    #[repr(C)]
+    struct P9TripleInput {
+        col: [f32; 4],
+        lift: [f32; 4],
+        gamma: [f32; 4],
+        gain: [f32; 4],
+    }
+
+    /// Execute the shipped lift/gamma/gain helper, including the vendor's
+    /// Shader2 constants. A Rust re-implementation cannot catch a changed
+    /// exponent in the WGSL.
+    #[test]
+    fn compute_shim_executes_p9_lift_gamma_gain_on_gpu() {
+        if crate::test_gpu::gpu().is_none() {
+            eprintln!("skipping compute-shim test: no GPU adapter in this environment");
+            return;
+        }
+        let wgsl = format!(
+            r#"
+struct P9TripleInput {{
+  col: vec4<f32>,
+  lift: vec4<f32>,
+  gamma: vec4<f32>,
+  gain: vec4<f32>,
+}}
+struct P9Vec4Output {{ value: vec4<f32>, }}
+@group(0) @binding(0) var<storage, read> inputs: array<P9TripleInput>;
+@group(0) @binding(1) var<storage, read_write> outputs: array<P9Vec4Output>;
+{P9_COMMON_WGSL}
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+  let input = inputs[gid.x];
+  let result = p9_lift_gamma_gain(
+    input.col.xyz, input.lift.xyz, input.gamma.xyz, input.gain.xyz
+  );
+  outputs[gid.x] = P9Vec4Output(vec4<f32>(result, 0.0));
+}}
+"#
+        );
+        let inputs = [
+            P9TripleInput {
+                col: [0.2, 0.4, 0.6, 0.0],
+                lift: [0.0; 4],
+                gamma: [1.0; 4],
+                gain: [1.0; 4],
+            },
+            P9TripleInput {
+                col: [0.2, 0.4, 0.6, 0.0],
+                lift: [0.0; 4],
+                gamma: [1.5, 1.5, 1.0, 0.0],
+                gain: [1.2, 1.2, 1.5, 0.0],
+            },
+            P9TripleInput {
+                col: [0.5, 0.5, 0.5, 0.0],
+                lift: [0.25, 0.0, 1.0, 0.0],
+                gamma: [1.0; 4],
+                gain: [1.0; 4],
+            },
+        ];
+        let outputs =
+            ComputeTest::<P9TripleInput, P9Vec4Output>::new("p9_lift_gamma_gain", &wgsl, &inputs)
+                .workgroup_size(1)
+                .run()
+                .expect("shared test adapter is available");
+        assert_eq!(outputs.len(), inputs.len());
+        for (lane, &expected) in [0.2_f32, 0.4, 0.6].iter().enumerate() {
+            assert_close(
+                outputs[0].value[lane],
+                expected,
+                1e-6,
+                "identity lift/gamma/gain must return the input",
+            );
+        }
+        // The vendor's Shader2 constants: pow(1.2 * col, 1.5) on R/G, 1.5*B.
+        let tuned: [f32; 3] = [
+            (1.2_f32 * 0.2).powf(1.5),
+            (1.2_f32 * 0.4).powf(1.5),
+            1.5 * 0.6,
+        ];
+        for (lane, &expected) in tuned.iter().enumerate() {
+            assert_close(
+                outputs[1].value[lane],
+                expected,
+                1e-4,
+                &format!("vendor lift/gamma/gain lane {lane}"),
+            );
+        }
+        assert_close(outputs[2].value[0], 0.625, 1e-6, "lift towards white");
+        assert_close(outputs[2].value[1], 0.5, 1e-6, "zero lift is identity");
+        assert_close(outputs[2].value[2], 1.0, 1e-6, "full lift reaches white");
+    }
+
+    /// Execute the shipped panoramic UV helper. The seam and zenith mapping
+    /// was previously asserted against a private Rust copy of the formula.
+    #[test]
+    fn compute_shim_executes_p9_panoramic_uv_on_gpu() {
+        if crate::test_gpu::gpu().is_none() {
+            eprintln!("skipping compute-shim test: no GPU adapter in this environment");
+            return;
+        }
+        let panorama = extract_fn(P9_SHADING_WGSL, "p9_panoramic_uv");
+        let wgsl = format!(
+            r#"
+struct P9Vec4Input {{ value: vec4<f32>, }}
+struct P9Vec4Output {{ value: vec4<f32>, }}
+@group(0) @binding(0) var<storage, read> inputs: array<P9Vec4Input>;
+@group(0) @binding(1) var<storage, read_write> outputs: array<P9Vec4Output>;
+{P9_COMMON_WGSL}
+{panorama}
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+  let v = inputs[gid.x].value.xyz;
+  outputs[gid.x] = P9Vec4Output(vec4<f32>(p9_panoramic_uv(v), 0.0, 0.0));
+}}
+"#
+        );
+        let cases: [([f32; 4], [f32; 2]); 5] = [
+            ([0.0, 0.0, -1.0, 0.0], [0.5, 0.5]),
+            ([0.0, 1.0, 0.0, 0.0], [0.5, 0.0]),
+            ([0.0, -1.0, 0.0, 0.0], [0.5, 1.0]),
+            ([1.0, 0.0, 0.0, 0.0], [0.75, 0.5]),
+            ([-1.0, 0.0, 0.0, 0.0], [0.25, 0.5]),
+        ];
+        let inputs: Vec<P9Vec4Input> = cases
+            .iter()
+            .map(|(value, _)| P9Vec4Input { value: *value })
+            .collect();
+        let outputs =
+            ComputeTest::<P9Vec4Input, P9Vec4Output>::new("p9_panoramic_uv", &wgsl, &inputs)
+                .workgroup_size(1)
+                .run()
+                .expect("shared test adapter is available");
+        assert_eq!(outputs.len(), cases.len());
+        for (i, (out, (_, expected))) in outputs.iter().zip(cases.iter()).enumerate() {
+            // At the poles `atan2(0, -0)` is implementation-defined, so only
+            // the vertical coordinate is meaningful there.
+            let lanes = if i == 1 || i == 2 { 1..2 } else { 0..2 };
+            for lane in lanes {
+                assert_close(
+                    out.value[lane],
+                    expected[lane],
+                    1e-4,
+                    &format!("p9_panoramic_uv case {i} lane {lane}"),
+                );
+            }
+        }
+    }
 }

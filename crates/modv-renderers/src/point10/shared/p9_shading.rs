@@ -246,37 +246,7 @@ mod tests {
         .expect("P9_SHADING_WGSL must validate");
     }
 
-    #[test]
-    fn glsl_mod_keeps_the_divisor_sign() {
-        // GLSL `mod(-3, 20)` = 17, WGSL `%` would give -3.
-        let glsl_mod = |x: f32, y: f32| x - y * (x / y).floor();
-        assert_eq!(glsl_mod(-3.0, 20.0), 17.0);
-        assert_eq!(glsl_mod(23.0, 20.0), 3.0);
-        assert_eq!(glsl_mod(0.0, 20.0), 0.0);
-        assert_eq!(glsl_mod(20.0, 20.0), 0.0);
-    }
-
-    #[test]
-    fn panoramic_uv_puts_the_seam_and_the_zenith_where_plane9_does() {
-        let uv = |v: [f32; 3]| {
-            let y = v[1].clamp(-1.0, 1.0);
-            [
-                (1.0 + v[0].atan2(-v[2]) / std::f32::consts::PI) * 0.5,
-                y.acos() / std::f32::consts::PI,
-            ]
-        };
-
-        // Forward (-z) is the centre of the panorama.
-        let forward = uv([0.0, 0.0, -1.0]);
-        assert!((forward[0] - 0.5).abs() < 1e-5);
-        assert!((forward[1] - 0.5).abs() < 1e-5);
-
-        // The zenith is the image's top row (v = 0 for an unflipped upload).
-        assert!(uv([0.0, 1.0, 0.0])[1].abs() < 1e-5);
-        assert!((uv([0.0, -1.0, 0.0])[1] - 1.0).abs() < 1e-5);
-
-        // +x and -x are the two edges.
-        assert!((uv([1.0, 0.0, 0.0])[0] - 0.75).abs() < 1e-5);
-        assert!((uv([-1.0, 0.0, 0.0])[0] - 0.25).abs() < 1e-5);
-    }
+    // `p9_mod`'s floor-based remainder and the panoramic UV seam/zenith are
+    // executed against the shipped WGSL by `crate::test_gpu_compute`; local
+    // Rust copies of those formulas could not detect a change to the shader.
 }

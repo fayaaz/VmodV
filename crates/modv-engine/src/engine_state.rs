@@ -848,4 +848,63 @@ mod tests {
         assert_eq!(state.tweens, json!([]));
         assert_eq!(state.midi, json!({}));
     }
+
+    #[test]
+    fn js_truthy_follows_legacy_javascript_coercion() {
+        let falsy = [json!(null), json!(false), json!(0), json!(0.0), json!("")];
+        for value in falsy {
+            assert!(!js_truthy(&value), "{value} should be falsy");
+        }
+        let truthy = [
+            json!(true),
+            json!(-1),
+            json!(1.5),
+            json!("0"),
+            json!([]),
+            json!({}),
+            json!({"a": 1}),
+        ];
+        for value in truthy {
+            assert!(js_truthy(&value), "{value} should be truthy");
+        }
+    }
+
+    #[test]
+    fn normalise_module_meta_coerces_legacy_enabled_values() {
+        let mut meta = serde_json::from_value::<Map<String, Value>>(json!({
+            "name": "Bands",
+            "enabled": 0
+        }))
+        .unwrap();
+        normalise_module_meta(&mut meta);
+        assert_eq!(meta["enabled"], json!(false));
+        assert_eq!(meta["name"], json!("Bands"));
+
+        let mut meta = serde_json::from_value::<Map<String, Value>>(json!({
+            "enabled": 1
+        }))
+        .unwrap();
+        normalise_module_meta(&mut meta);
+        assert_eq!(meta["enabled"], json!(true));
+    }
+
+    #[test]
+    fn normalise_module_meta_leaves_booleans_and_missing_keys_alone() {
+        let mut meta = serde_json::from_value::<Map<String, Value>>(json!({
+            "enabled": false,
+            "other": "untouched"
+        }))
+        .unwrap();
+        normalise_module_meta(&mut meta);
+        assert_eq!(meta["enabled"], json!(false));
+        assert_eq!(meta["other"], json!("untouched"));
+
+        let mut meta = Map::new();
+        normalise_module_meta(&mut meta);
+        assert!(meta.is_empty());
+
+        let mut value = json!(["not", "an", "object"]);
+        normalise_module_meta_value(&mut value);
+        assert_eq!(value, json!(["not", "an", "object"]));
+    }
 }
