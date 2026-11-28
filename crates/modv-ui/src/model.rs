@@ -2430,7 +2430,9 @@ pub struct ModuleMetaView {
 /// Plane9's share-alike terms, the three.js/CodePen-derived scenes are MIT, and
 /// the visuals written for Point10 are first-party MIT. Only the Plane9 group
 /// has a version stated in its ported file, so an unlisted Point10 scene must
-/// not inherit the generic "Shadertoy default" fallback below.
+/// not inherit the generic "Shadertoy default" fallback below. Imported ISF
+/// modules with a stated upstream licence are matched by their plain
+/// registered names (no `Point10 `/`Plane9 ` prefix) for the same reason.
 ///
 /// Most labels are assembled with `concat!` so this first-party file does not
 /// trip the source scan in `crates/modv-app/tests/notices.rs`, which requires
@@ -2551,9 +2553,7 @@ pub fn module_license(meta: &ModuleMetaView) -> &'static str {
             "Chromatic Line" | "Chromatic Wave" => {
                 "MIT (CodePen GLSL Sample027 / Web_yuki1027; see THIRD_PARTY_NOTICES.md)"
             }
-            "Mycelium" | "Wireframe" => {
-                "MIT (E. T. Carter / shader.gallery; see THIRD_PARTY_NOTICES.md)"
-            }
+            "Mycelium" => "MIT (E. T. Carter / shader.gallery; see THIRD_PARTY_NOTICES.md)",
             "Water Ripple" => {
                 "MIT (CodePen Water Ripple Effect with Audio / Filip Zrnzevic; see THIRD_PARTY_NOTICES.md)"
             }
@@ -2574,6 +2574,16 @@ pub fn module_license(meta: &ModuleMetaView) -> &'static str {
         | "GreatBallOfFire"
         | "HexVortex"
         | "UltimateSpiral" => concat!("CC BY-NC-", "SA 3.0 (see THIRD_PARTY_NOTICES.md)"),
+        // Imported ISF modules with a stated upstream licence are registered
+        // under their plain file-stem names, so they must be matched here
+        // rather than inside the Point10/Plane9 prefix block above.
+        "Wireframe" => "MIT (E. T. Carter / shader.gallery; see THIRD_PARTY_NOTICES.md)",
+        "Skrrt"
+        | "REC"
+        | "neptune.exe"
+        | "Not Responding"
+        | "Orbiting Prism Cluster"
+        | "Laser Lattice Wormhole" => "CC0-1.0 (glslop; see THIRD_PARTY_NOTICES.md)",
         _ if matches!(meta.module_type.as_str(), "isf" | "2d" | "3d") => concat!(
             "CC BY-NC-",
             "SA 3.0 (Shadertoy default; see THIRD_PARTY_NOTICES.md)"
@@ -4324,6 +4334,53 @@ mod tests {
             checked.len(),
             54,
             "every registered Point10 scene must have a provenance label"
+        );
+    }
+
+    /// Imported ISF modules whose upstream licence is known must not inherit the
+    /// generic Shadertoy fallback. `Wireframe` is MIT (shader.gallery) and the
+    /// six glslop imports are CC0-1.0; `THIRD_PARTY_NOTICES.md` records both.
+    /// The labels are matched by the module's *registered* name, which has no
+    /// `Point10 `/`Plane9 ` prefix for these modules.
+    #[test]
+    fn imported_isf_module_licenses_follow_upstream() {
+        let isf = |name: &str| ModuleMetaView {
+            name: name.to_string(),
+            module_type: "isf".to_string(),
+            ..ModuleMetaView::default()
+        };
+        let generic = concat!("Shadertoy", " default");
+        let ncsa = concat!("CC BY-NC-", "SA");
+
+        let wireframe = "MIT (E. T. Carter / shader.gallery; see THIRD_PARTY_NOTICES.md)";
+        assert_eq!(
+            module_license(&isf("Wireframe")),
+            wireframe,
+            "Wireframe is an ISF module, not a Point10 scene, so its MIT arm must be top-level"
+        );
+
+        let cc0 = "CC0-1.0 (glslop; see THIRD_PARTY_NOTICES.md)";
+        for name in [
+            "Skrrt",
+            "REC",
+            "neptune.exe",
+            "Not Responding",
+            "Orbiting Prism Cluster",
+            "Laser Lattice Wormhole",
+        ] {
+            let licence = module_license(&isf(name));
+            assert_eq!(
+                licence, cc0,
+                "{name}: glslop imports are CC0-1.0 in THIRD_PARTY_NOTICES.md"
+            );
+            assert!(!licence.contains(generic), "{name}: {licence:?}");
+            assert!(!licence.contains(ncsa), "{name}: {licence:?}");
+        }
+
+        // An ISF module with no stated licence still gets the Shadertoy default.
+        assert!(
+            module_license(&isf("ASCII Art")).contains(generic),
+            "unlisted ISF modules must keep the Shadertoy fallback"
         );
     }
 
