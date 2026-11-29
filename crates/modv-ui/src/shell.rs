@@ -1115,6 +1115,9 @@ fn help_frame(ui: &mut egui::Ui, state: &UiState) {
                 );
                 ui.label(format!("Author: {}", meta.author));
                 ui.label(format!("License: {}", module_license(meta)));
+                if !meta.description.is_empty() {
+                    ui.label(format!("Note: {}", meta.description));
+                }
                 ui.separator();
             }
             ui.label(egui::RichText::new(topic.body()).size(12.0));

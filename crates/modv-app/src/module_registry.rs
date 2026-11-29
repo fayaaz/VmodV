@@ -1435,9 +1435,11 @@ impl ModuleRegistry {
     ///
     /// This is the JS spread of `moduleDefinition.meta`
     /// (`modules.js:247-249`): `name`, `author`, `version`, `type`, plus
-    /// `category`, `audioFeatures` and `previewWithOutput` when declared. The
-    /// JS defaults (`alpha`, `enabled`, `compositeOperation`), the caller's
-    /// `moduleMeta` and `isGallery` are applied by the store afterwards.
+    /// `category`, `audioFeatures` and `previewWithOutput` when declared. ISF
+    /// modules may also carry app-side metadata the header format cannot
+    /// express (`defaultCompositeOperation`). The JS defaults (`alpha`,
+    /// `enabled`, `compositeOperation`), the caller's `moduleMeta` and
+    /// `isGallery` are applied by the store afterwards.
     pub fn meta_fields(&self, name: &str) -> Option<Map<String, Value>> {
         match self.kind(name)? {
             ModuleKind::Shader => {
@@ -1536,6 +1538,24 @@ impl ModuleRegistry {
                 meta.insert("isfVersion".to_string(), json!(definition.meta.isf_version));
                 if definition.meta.preview_with_output {
                     meta.insert("previewWithOutput".to_string(), json!(true));
+                }
+                // App-side metadata the ISF header format has no field for.
+                // Colour Key removes canvas pixels, which only works when the
+                // module replaces the canvas rather than being layered over
+                // it; ordinary canvas-sampling ISFs keep the implicit `normal`
+                // default.
+                if definition.name == COLOUR_KEY_MODULE_NAME {
+                    meta.insert(
+                        "defaultCompositeOperation".to_string(),
+                        json!(COLOUR_KEY_DEFAULT_COMPOSITE_OPERATION),
+                    );
+                    let note = "Defaults to copy blend so keyed pixels replace the canvas \
+                                instead of being blended over it.";
+                    let description = match meta.get("description").and_then(Value::as_str) {
+                        Some(existing) if !existing.is_empty() => format!("{existing} {note}"),
+                        _ => note.to_string(),
+                    };
+                    meta.insert("description".to_string(), json!(description));
                 }
                 Some(meta)
             }
@@ -1795,6 +1815,84 @@ impl ModuleRegistry {
     pub fn create_point10(&self, name: &str) -> Option<Box<dyn Point10Scene>> {
         self.create_point10_instance(name)
             .map(|scene| Box::new(scene) as Box<dyn Point10Scene>)
+    }
+}
+
+/// The ISF module whose keyed pixels only become visible when its output
+/// replaces the canvas: `copy` keeps the shader's alpha, while
+/// `normal`/`source-over` re-composites the removed pixels back in.
+const COLOUR_KEY_MODULE_NAME: &str = "Colour Key";
+
+/// The blend [`COLOUR_KEY_MODULE_NAME`] needs, published as the registry meta
+/// field `defaultCompositeOperation`.
+const COLOUR_KEY_DEFAULT_COMPOSITE_OPERATION: &str = "copy";
+
+/// Migrate a legacy Colour Key `meta` object to its copy-blend default.
+///
+/// Preset/Scene documents and the browser's `localStorage` snapshot predate
+/// `defaultCompositeOperation`: a Colour Key saved then kept the JS `normal`
+/// (or its alias `source-over`) default, which layers the keyed output over the
+/// pixels it removed and makes the key invisible. Migration is one-time and
+/// idempotent:
+///
+/// * any other module is left untouched;
+/// * a meta that already carries `defaultCompositeOperation` is authoritative —
+///   the user has since picked a blend (possibly `normal`) and must keep it;
+/// * otherwise an absent/`normal`/`source-over` blend becomes `copy`, an
+///   explicit non-normal blend is preserved, and the `copy` marker is added
+///   either way so a later deliberate `normal` is never migrated again.
+pub fn migrate_legacy_colour_key_meta(module_name: &str, meta: &mut Map<String, Value>) {
+    if module_name != COLOUR_KEY_MODULE_NAME {
+        return;
+    }
+    if meta.contains_key("defaultCompositeOperation") {
+        return;
+    }
+    if matches!(
+        meta.get("compositeOperation").and_then(Value::as_str),
+        None | Some("normal") | Some("source-over")
+    ) {
+        meta.insert(
+            "compositeOperation".to_string(),
+            json!(COLOUR_KEY_DEFAULT_COMPOSITE_OPERATION),
+        );
+    }
+    meta.insert(
+        "defaultCompositeOperation".to_string(),
+        json!(COLOUR_KEY_DEFAULT_COMPOSITE_OPERATION),
+    );
+}
+
+/// Apply [`migrate_legacy_colour_key_meta`] to every module in a `modules`
+/// object keyed by `$id` (`{ $moduleName, meta, ... }`).
+pub fn migrate_legacy_colour_key_modules(modules: &mut Map<String, Value>) {
+    for module in modules.values_mut() {
+        let Some(object) = module.as_object_mut() else {
+            continue;
+        };
+        let Some(module_name) = object
+            .get("$moduleName")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        if let Some(meta) = object.get_mut("meta").and_then(Value::as_object_mut) {
+            migrate_legacy_colour_key_meta(&module_name, meta);
+        }
+    }
+}
+
+/// Apply the Colour Key migration to a document's top-level `modules` object.
+///
+/// Preset, Scene and `engine-state.json` documents share that layout; every
+/// other key (and every other module) is left byte-for-byte unchanged.
+pub fn migrate_legacy_colour_key_document(document: &mut Value) {
+    let Some(object) = document.as_object_mut() else {
+        return;
+    };
+    if let Some(Value::Object(modules)) = object.get_mut("modules") {
+        migrate_legacy_colour_key_modules(modules);
     }
 }
 
@@ -3242,6 +3340,47 @@ mod tests {
                 "Colour Key must expose the {control} float control"
             );
         }
+    }
+
+    #[test]
+    fn colour_key_metadata_declares_copy_default_without_changing_vhs_glitch() {
+        let Some(corpus) = corpus_dir() else {
+            eprintln!("skipping ISF metadata test: the corpus is missing");
+            return;
+        };
+        let registry = ModuleRegistry::build(Some(&corpus));
+
+        let colour_key = registry
+            .meta_fields("Colour Key")
+            .expect("Colour Key is registered");
+        assert_eq!(
+            colour_key.get("defaultCompositeOperation"),
+            Some(&json!("copy")),
+            "Colour Key must advertise its pixel-removal copy default to module creation and Help"
+        );
+        let description = colour_key
+            .get("description")
+            .and_then(Value::as_str)
+            .expect("Colour Key has a user-facing description");
+        let description = description.to_ascii_lowercase();
+        assert!(
+            description.contains("copy") && description.contains("default"),
+            "Colour Key's description must mention its copy-blend default: {description}"
+        );
+
+        let vhs = registry
+            .meta_fields("VHS Glitch")
+            .expect("VHS Glitch is registered");
+        assert_eq!(
+            vhs.get("defaultCompositeOperation"),
+            None,
+            "ordinary canvas-sampling ISFs keep the implicit normal default"
+        );
+        assert_eq!(
+            vhs.get("description"),
+            Some(&json!("VHS Glitch Style")),
+            "VHS Glitch's user-facing metadata must remain unchanged"
+        );
     }
 
     fn registry_temp_dir(prefix: &str) -> PathBuf {

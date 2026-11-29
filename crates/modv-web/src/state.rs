@@ -251,7 +251,13 @@ impl WebState {
         let Some(engine) = value.get("engine") else {
             return false;
         };
-        let Ok(mut state) = serde_json::from_value::<EngineState>(engine.clone()) else {
+        // Migrate a legacy Colour Key's blend in the raw engine document before
+        // deserialising it, so a `localStorage` snapshot saved before
+        // `defaultCompositeOperation` existed keeps the key visible. The marker
+        // makes this one-time: a saved explicit `normal` is left alone.
+        let mut engine = engine.clone();
+        modv_app::module_registry::migrate_legacy_colour_key_document(&mut engine);
+        let Ok(mut state) = serde_json::from_value::<EngineState>(engine) else {
             return false;
         };
         let Some(mut scenes) = value.get("scenes").and_then(SceneLibrary::from_json) else {
@@ -701,10 +707,19 @@ impl WebState {
 
         // The Store leaves new modules disabled; the browser's drop gesture
         // means "use this now", so enable it immediately. Gallery previews are
-        // not part of the web shell.
+        // not part of the web shell. The blend comes from the registry's
+        // `defaultCompositeOperation` (Colour Key's `copy`), falling back to the
+        // JS `normal`.
+        let default_composite_operation = meta
+            .get("defaultCompositeOperation")
+            .cloned()
+            .unwrap_or_else(|| json!("normal"));
         meta.insert("alpha".to_string(), json!(1));
         meta.insert("enabled".to_string(), json!(true));
-        meta.insert("compositeOperation".to_string(), json!("normal"));
+        meta.insert(
+            "compositeOperation".to_string(),
+            default_composite_operation,
+        );
         meta.insert("isGallery".to_string(), json!(false));
 
         self.next_id = self.next_id.saturating_add(1);

@@ -114,11 +114,13 @@
 //!   group's canvas, or the current group canvas (the JS default for an
 //!   unassigned or unresolvable prop, `renderers/isf/index.js:84-91`). A filter
 //!   whose canvas-sampling input is bound to that canvas keeps the alpha mask
-//!   described in [`Compositor::render_isf_module`] and replaces the canvas with
-//!   its result (default `normal` blend becomes `copy`), so transparency the
-//!   shader writes — e.g. Colour Key's chroma key — is actually visible; a
-//!   filter whose image inputs are all external does neither, so an assigned
-//!   photo is not erased by a transparent group.
+//!   described in [`Compositor::render_isf_module`]. Its blend is the module's
+//!   selected `meta.compositeOperation`, unchanged: the default `normal` is
+//!   premultiplied source-over, so translucent shader output blends with the
+//!   canvas. A module that must remove canvas pixels (Colour Key's chroma key)
+//!   declares `copy`, which replaces the canvas instead of layering over it. A
+//!   filter whose image inputs are all external does not sample the canvas, so
+//!   an assigned photo is not erased by a transparent group.
 //! * **ISF whole-scene transitions run through the ISF runtime.** The six
 //!   native transitions are WGSL ports ([`crate::scene_transition`]) that bind
 //!   the captured outgoing frame and the incoming main frame; a registered ISF
@@ -3391,21 +3393,11 @@ impl Compositor {
             }
         };
 
-        // A filter that samples the group canvas has already read the previous
-        // layer into its output. Layering that output back over the *same*
-        // canvas with the default `normal`/`source-over` blend preserves the
-        // pixels the shader removed, so a chroma key's transparency is
-        // invisible. Composite as `copy` so the filtered result replaces the
-        // canvas and its alpha is meaningful. An explicitly chosen blend mode
-        // is still honoured.
-        let blend = if samples_group_canvas
-            && matches!(blend, RenderBlendMode::Normal | RenderBlendMode::SourceOver)
-        {
-            RenderBlendMode::Copy
-        } else {
-            blend
-        };
-
+        // The module's selected blend is applied unchanged. A canvas-sampling
+        // filter's output is already the sampled canvas plus its effect, so
+        // `normal` (premultiplied source-over) is the faithful JS behaviour;
+        // shaders that need to remove canvas pixels declare `copy` themselves
+        // (Colour Key's default).
         self.surfaces.insert(texture_id.clone(), final_texture);
         self.composite(texture_id, target.clone(), alpha, blend)
     }
@@ -7796,8 +7788,8 @@ void main() {
         };
         let mut compositor = isf_compositor(engine, registry);
 
-        // Solid Color writes [64, 128, 192, 255]. Background's partial alpha
-        // makes the current-frame Composed Output contribution [32, 64, 96, 128].
+        // Solid Color supplies deterministic opaque RGB. Background's partial
+        // alpha makes the inherited Composed Output translucent.
         let mut state = EngineState::new();
         state.groups.push(group_with(
             "group-bg",
@@ -7855,19 +7847,19 @@ void main() {
 
         let (first_main, first_fx) = &frames[0];
         let (second_main, second_fx) = &frames[1];
-        // Two inversions restore the replayed RGB. Each canvas-sampling ISF
-        // filter also multiplies alpha by its input alpha, so the Effects target
-        // is [32, 64, 96, 16], not the stale prior-frame target.
-        for (frame_index, fx) in [first_fx, second_fx].into_iter().enumerate() {
-            assert_pixels_close(
-                fx,
-                [32, 64, 96, 16],
-                2,
-                &format!(
-                    "frame {frame_index}: two Color Invert effects must consume only this frame's Composed Output"
-                ),
-            );
-        }
+        // The policy is stability, not a particular copy-blend pixel value:
+        // both frames must consume only this frame's Composed Output.
+        let changed_fx_pixels = first_fx
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(second_fx.as_chunks::<4>().0)
+            .filter(|(before, after)| (0..4).any(|channel| before[channel] != after[channel]))
+            .count();
+        assert_eq!(
+            changed_fx_pixels, 0,
+            "a static chain with Clearing off must not feed the previous Effects output back into frame 2"
+        );
         let changed_pixels = first_main
             .as_chunks::<4>()
             .0
@@ -8219,7 +8211,7 @@ void main() {
     }
 
     #[test]
-    fn canvas_sampling_isf_filter_replaces_the_keyed_pixels_on_the_group() {
+    fn colour_key_copy_blend_replaces_the_keyed_pixels_on_the_group() {
         let Some(engine) = try_engine() else {
             return;
         };
@@ -8230,9 +8222,8 @@ void main() {
 
         // Solid Color fills the group with opaque red. Colour Key samples that
         // canvas (the Gallery default `inputImage: inherit`) and keys the same
-        // red to transparent. Both modules use the default `normal` blend, so
-        // layering the keyed output over the original canvas would leave the
-        // red visible: a filter's transparent pixels must replace the canvas.
+        // red to transparent. Pixel removal is explicit copy-blend behaviour:
+        // normal/source-over would preserve the red underneath the keyed alpha.
         let group_id = group_texture_id("group-a");
         let read_group = |compositor: &Compositor| {
             let texture = compositor
@@ -8261,6 +8252,13 @@ void main() {
                 json!({ "keyColor": [0.0, 1.0, 0.0, 1.0] }),
             ),
         ]);
+        let key = state.modules.get_mut("module-b").expect("key module");
+        key.meta["compositeOperation"] = json!("copy");
+        assert_eq!(
+            key.meta["compositeOperation"],
+            json!("copy"),
+            "Colour Key's pixel-removal regression must exercise explicit copy blend"
+        );
         compositor
             .render_frame(&state, &frame_info())
             .expect("filter frame renders");
@@ -8281,6 +8279,214 @@ void main() {
             keyed.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0),
             "keying the canvas colour must leave the group canvas transparent"
         );
+    }
+
+    #[test]
+    fn vhs_glitch_normal_blend_at_zero_alpha_preserves_solid_color() {
+        let Some(engine) = try_engine() else {
+            return;
+        };
+        let Some(registry) = corpus_registry() else {
+            return;
+        };
+        let mut compositor = isf_compositor(engine, registry);
+
+        let generator_state = isf_state(&[("module-a", "Solid Color", json!({}))]);
+        compositor
+            .render_frame(&generator_state, &frame_info())
+            .expect("generator-only frame renders");
+        let generator_only = compositor.read_main_rgba8().expect("main reads back");
+        assert_pixels_close(
+            &generator_only,
+            [255, 0, 0, 255],
+            0,
+            "the Solid Color generator-only baseline",
+        );
+
+        let mut state = isf_state(&[
+            ("module-a", "Solid Color", json!({})),
+            (
+                "module-b",
+                "VHS Glitch",
+                json!({ "inputImage": { "type": "inherit" } }),
+            ),
+        ]);
+        let vhs = state.modules.get_mut("module-b").expect("VHS module");
+        vhs.meta["alpha"] = json!(0.0);
+        assert_eq!(
+            vhs.meta["compositeOperation"],
+            json!("normal"),
+            "the regression must use VHS Glitch's normal blend, not an explicit copy"
+        );
+        // The outer module loop culls alpha 0 before dispatching to a renderer.
+        // Invoke the ISF layer directly so zero alpha reaches the blend policy
+        // being regressed, then composite the resulting Group to main.
+        let target = group_texture_id("group-a");
+        compositor
+            .render_isf_module(
+                state.modules.get("module-b").expect("VHS module"),
+                "module-b",
+                &target,
+                &frame_info(),
+            )
+            .expect("VHS Glitch frame renders");
+        compositor
+            .compose_main(&state, &RowFadeState::default(), &HashSet::new())
+            .expect("VHS Glitch Group composites to main");
+        assert!(
+            !compositor.failed_isf.contains("module-b"),
+            "the real VHS Glitch shader must compile and draw"
+        );
+        assert!(
+            compositor.isf["module-b"].compiled.is_some(),
+            "the regression must exercise the compiled corpus shader"
+        );
+        let target = compositor.isf["module-b"]
+            .target
+            .as_ref()
+            .expect("VHS Glitch rendered into its own target")
+            .texture
+            .clone();
+        let (width, height) = compositor.size;
+        let vhs_pixels = read_back_texture(
+            &compositor.device,
+            &compositor.queue,
+            &target,
+            width,
+            height,
+        )
+        .expect("VHS Glitch target reads back");
+        assert!(
+            isf_non_black_pixels(&vhs_pixels) > 0,
+            "non-vacuous check: VHS Glitch must produce visible pixels before alpha composition"
+        );
+
+        let with_vhs = compositor.read_main_rgba8().expect("main reads back");
+        let first_mismatch = with_vhs
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(generator_only.as_chunks::<4>().0)
+            .find(|(actual, expected)| actual != expected);
+        assert!(
+            with_vhs == generator_only,
+            "normal-blended VHS Glitch at alpha 0 must leave Solid Color unchanged; \
+             first mismatch: {first_mismatch:?}"
+        );
+    }
+
+    #[test]
+    fn canvas_sampling_isf_normal_blend_uses_premultiplied_source_over() {
+        let Some(engine) = try_engine() else {
+            return;
+        };
+        let Some(corpus) = corpus_dir() else {
+            return;
+        };
+        let dir = isf_temp_dir("isf-normal-blend-probe");
+        std::fs::write(
+            dir.join("Translucent Canvas Probe.fs"),
+            r#"/*{
+                "ISFVSN": "2",
+                "INPUTS": [
+                    { "NAME": "inputImage", "TYPE": "image" }
+                ]
+            }*/
+            void main() {
+                // Known premultiplied colour: alpha is 0.5 and every RGB
+                // channel is at most alpha. Deliberately independent of the
+                // sampled canvas so the composite result is exact.
+                gl_FragColor = vec4(0.25, 0.125, 0.0625, 0.5);
+            }
+            "#,
+        )
+        .expect("translucent ISF probe written");
+
+        let registry = Arc::new(ModuleRegistry::build_with_extra(
+            Some(&corpus),
+            std::slice::from_ref(&dir),
+        ));
+        let mut compositor = isf_compositor(engine, registry);
+        let solid_props = json!({ "Color": [0.5, 0.25, 0.5, 1.0] });
+        let generator_state = isf_state(&[("module-a", "Solid Color", solid_props.clone())]);
+        compositor
+            .render_frame(&generator_state, &frame_info())
+            .expect("generator-only frame renders");
+        let generator_only = compositor.read_main_rgba8().expect("main reads back");
+        assert_pixels_close(
+            &generator_only,
+            [128, 64, 128, 255],
+            0,
+            "the opaque Solid Color generator-only baseline",
+        );
+
+        let mut state = isf_state(&[
+            ("module-a", "Solid Color", solid_props),
+            (
+                "module-b",
+                "Translucent Canvas Probe",
+                json!({ "inputImage": { "type": "inherit" } }),
+            ),
+        ]);
+        let probe = state.modules.get_mut("module-b").expect("probe module");
+        assert_eq!(
+            probe.meta["compositeOperation"],
+            json!("normal"),
+            "the probe must exercise normal blend, not an explicit copy"
+        );
+        let mut frames = Vec::new();
+        for alpha in [1.0, 0.0] {
+            state
+                .modules
+                .get_mut("module-b")
+                .expect("probe module")
+                .meta["alpha"] = json!(alpha);
+            compositor
+                .render_frame(&state, &frame_info())
+                .expect("translucent probe frame renders");
+            frames.push(compositor.read_main_rgba8().expect("main reads back"));
+        }
+        assert!(
+            !compositor.failed_isf.contains("module-b"),
+            "the temporary canvas-sampling ISF must compile and draw"
+        );
+
+        let target = compositor.isf["module-b"]
+            .target
+            .as_ref()
+            .expect("probe rendered into its own target")
+            .texture
+            .clone();
+        let (width, height) = compositor.size;
+        let probe_pixels = read_back_texture(
+            &compositor.device,
+            &compositor.queue,
+            &target,
+            width,
+            height,
+        )
+        .expect("probe target reads back");
+        assert_pixels_close(
+            &probe_pixels,
+            [64, 32, 16, 128],
+            0,
+            "the probe's premultiplied output",
+        );
+
+        // [64, 32, 16, 128] over [128, 64, 128, 255] with source-over is
+        // [128, 64, 80, 255]. At alpha 0 the generator must remain byte-exact.
+        assert_pixels_close(
+            &frames[0],
+            [128, 64, 80, 255],
+            0,
+            "normal blend must source-over the translucent premultiplied probe",
+        );
+        assert!(
+            frames[1] == generator_only,
+            "normal blend at alpha 0 must leave the generator byte-identical"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

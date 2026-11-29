@@ -4980,6 +4980,10 @@ impl Store {
         // idempotent and touches only alias strings.
         let mut preset = preset.clone();
         modv_renderers::point10::rename_legacy_scene_names(&mut preset);
+        // One-time Colour Key compatibility: a legacy document cannot express
+        // the app-side `defaultCompositeOperation`, so its `normal` (or absent)
+        // blend would hide the key's removed pixels. Migrate before loading.
+        crate::module_registry::migrate_legacy_colour_key_document(&mut preset);
         load_preset_into_state(&mut self.state, &preset)?;
         // A saved snapshot carries whatever props existed when it was saved,
         // so registry-injected props (e.g. the synthetic `quality` enum on
@@ -5479,18 +5483,30 @@ const CREATE_GROUP_KEYS: &[&str] = &[
 
 /// The metadata of a known module, matching the JS construction order in
 /// `modules.js:247-359`: registry meta, then the JS defaults for
-/// name/alpha/enabled/compositeOperation, then the caller's `moduleMeta`.
+/// name/alpha/enabled, then the caller's `moduleMeta`. `compositeOperation`
+/// defaults to the registry's `defaultCompositeOperation` (an app-side field
+/// that lets Colour Key replace the canvas with `copy`) and falls back to the
+/// JS `normal`.
 fn known_module_meta(
     registry_meta: Map<String, Value>,
     module_meta: &Map<String, Value>,
     is_gallery: bool,
 ) -> Value {
+    // A registry may declare a module-specific default blend (Colour Key
+    // replaces the canvas with `copy`); the JS default `normal` applies when it
+    // does not.
+    let default_composite_operation = registry_meta
+        .get("defaultCompositeOperation")
+        .cloned()
+        .unwrap_or_else(|| json!("normal"));
     let mut meta = registry_meta;
 
-    // JS defaults applied after the registry meta (`modules.js:344-346`).
     meta.insert("alpha".to_string(), json!(1));
     meta.insert("enabled".to_string(), json!(false));
-    meta.insert("compositeOperation".to_string(), json!("normal"));
+    meta.insert(
+        "compositeOperation".to_string(),
+        default_composite_operation,
+    );
 
     // Caller-supplied meta wins (`modules.js:350-359`).
     for (key, value) in module_meta {
@@ -7412,6 +7428,34 @@ mod tests {
             module["props"].get("inputImage").is_some(),
             "the texture prop is registered so panels can show it"
         );
+    }
+
+    #[test]
+    fn make_active_module_defaults_colour_key_to_copy_and_vhs_glitch_to_normal() {
+        let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/isf");
+        if !corpus.is_dir() {
+            eprintln!("skipping ISF store test: {} is missing", corpus.display());
+            return;
+        }
+        let mut store = Store::with_state_path_and_isf(None, Some(&corpus));
+
+        // No caller-supplied moduleMeta: these are the defaults produced by
+        // the real module-creation path used when adding from the Gallery.
+        for (module_name, expected_blend) in [("VHS Glitch", "normal"), ("Colour Key", "copy")] {
+            let module = store
+                .dispatch(
+                    "modules/makeActiveModule",
+                    json!({ "moduleName": module_name }),
+                )
+                .expect("makeActiveModule dispatches");
+            assert_eq!(module["meta"]["type"], json!("isf"));
+            assert_eq!(module["$status"], json!([]), "{module_name} is registered");
+            assert_eq!(
+                module["meta"]["compositeOperation"],
+                json!(expected_blend),
+                "{module_name} must use its ISF-specific default blend"
+            );
+        }
     }
 
     #[test]

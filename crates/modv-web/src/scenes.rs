@@ -1265,10 +1265,19 @@ fn materialize_group(
         let Some(module_name) = module_value.get("$moduleName").and_then(Value::as_str) else {
             continue;
         };
-        if registry.meta_fields(module_name).is_none() {
+        let module_name = module_name.to_string();
+        if registry.meta_fields(&module_name).is_none() {
             continue;
         }
-        let Ok(module) = serde_json::from_value::<ModuleInstance>(module_value.clone()) else {
+        // Migrate the raw module before insertion: a legacy Scene document's
+        // Colour Key keeps the JS `normal` default, which would layer the keyed
+        // output over the pixels it removed. A module saved with the marker is
+        // left exactly as imported.
+        let mut module_value = module_value.clone();
+        if let Some(meta) = module_value.get_mut("meta").and_then(Value::as_object_mut) {
+            modv_app::module_registry::migrate_legacy_colour_key_meta(&module_name, meta);
+        }
+        let Ok(module) = serde_json::from_value::<ModuleInstance>(module_value) else {
             continue;
         };
         group.modules.push(id.clone());

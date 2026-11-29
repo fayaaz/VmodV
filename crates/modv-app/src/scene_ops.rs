@@ -2169,10 +2169,16 @@ impl Store {
         // and effects) before normalising, so both the stored Scene and its
         // re-save carry the canonical `Plane9 <Name>` name.
         modv_renderers::point10::rename_legacy_scene_names(&mut document);
-        let Some(normalized) = modv_engine::scenes_playlist::normalize_scene_document(&document)
+        let Some(mut normalized) =
+            modv_engine::scenes_playlist::normalize_scene_document(&document)
         else {
             return Ok(Value::Null);
         };
+        // Migrate the normalised document (and therefore its stored copy)
+        // before it is returned: a legacy Colour Key keeps the JS `normal`
+        // default, which would layer the keyed output over the pixels it
+        // removed. A module saved with the marker is left exactly as imported.
+        crate::module_registry::migrate_legacy_colour_key_document(&mut normalized);
         let imported = with_scene_timing(&normalized, &self.scenes.performance);
 
         let scene_id = imported
@@ -2798,13 +2804,31 @@ impl Store {
             None => (Map::new(), json!({}), false),
         };
 
-        // JS defaults then the snapshot's meta (`modules.js:344-359`).
+        // JS defaults then the snapshot's meta (`modules.js:344-359`). A
+        // registry-declared `defaultCompositeOperation` (Colour Key's `copy`)
+        // takes the place of the hardcoded JS `normal`.
+        let default_composite_operation = meta
+            .get("defaultCompositeOperation")
+            .cloned()
+            .unwrap_or_else(|| json!("normal"));
         meta.insert("name".to_string(), json!(module_name));
         meta.insert("alpha".to_string(), json!(1));
         meta.insert("enabled".to_string(), json!(false));
-        meta.insert("compositeOperation".to_string(), json!("normal"));
+        meta.insert(
+            "compositeOperation".to_string(),
+            default_composite_operation,
+        );
         if let Some(snapshot_meta) = object.get("meta").and_then(Value::as_object) {
-            for (key, value) in snapshot_meta {
+            // Migrate the snapshot's meta before merging so a Scene document
+            // that was never re-imported (e.g. a seeded default) still applies
+            // the one-time Colour Key compatibility. A meta that already
+            // carries the marker is left exactly as saved.
+            let mut snapshot_meta = snapshot_meta.clone();
+            crate::module_registry::migrate_legacy_colour_key_meta(
+                &module_name,
+                &mut snapshot_meta,
+            );
+            for (key, value) in &snapshot_meta {
                 meta.insert(key.clone(), value.clone());
             }
         }

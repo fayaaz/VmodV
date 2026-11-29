@@ -150,6 +150,30 @@ fn clicking_a_gallery_tile_shows_module_help_and_its_licence() {
 }
 
 #[test]
+fn clicking_colour_key_shows_its_blend_guidance_next_to_the_licence() {
+    let mut meta = module_meta();
+    meta.name = "Colour Key".to_string();
+    meta.module_type = "isf".to_string();
+    meta.kind = "isf".to_string();
+    meta.author = "VmodV".to_string();
+    meta.description = "Defaults to copy blend so keyed pixels replace the canvas instead of being blended over it.".to_string();
+    let snapshot = EngineSnapshot {
+        registered: vec![meta.clone()],
+        ..Default::default()
+    };
+    let mut harness = harness_with_snapshot(snapshot);
+    harness.run();
+
+    harness
+        .get_by_role_and_label(accesskit::Role::Button, "Colour Key")
+        .click();
+    harness.run();
+
+    assert_module_licence(&mut harness, &meta);
+    harness.get_by_label(&format!("Note: {}", meta.description));
+}
+
+#[test]
 fn clicking_a_module_row_shows_module_help_and_its_licence() {
     let meta = module_meta();
     let mut group = group("group-1", "Foreground");
