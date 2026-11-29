@@ -97,8 +97,68 @@ jobs:
       - name: Clippy and rustfmt
         run: make engine-lint
 
+  workspace:
+    name: Workspace tests (modv-app, modv-renderers excluded, serial)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    # release.yml's `validate-workspace` job runs this sweep on main. Keep it
+    # independent here so PRs run it in parallel with app, renderer and e2e tests.
+    if: ${{ github.ref != 'refs/heads/main' }}
+    env:
+      DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain
+      COVERAGE: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cargo-cache
+            crates/target
+          key: ${{ runner.os }}-ci-workspace-cargo-${{ hashFiles('crates/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-ci-workspace-cargo-
+            ${{ runner.os }}-ci-cargo-
+
+      - name: Prepare Linux runner
+        uses: ./.github/actions/prepare-linux-runner
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Rust toolchain image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: rust
+          tags: modv-rust:local
+          load: true
+          cache-from: type=gha,scope=rust-toolchain
+          cache-to: type=gha,mode=max,scope=rust-toolchain
+
+      - name: Clean stale coverage artifacts
+        run: make coverage-clean
+
+      # GPU/kittest suites share one lavapipe device. Renderer/GPU and
+      # real-binary suites run in their own parallel jobs.
+      - name: Workspace tests (modv-app, modv-renderers excluded, serial)
+        run: make engine-test ARGS="--workspace --exclude modv-app --exclude modv-renderers -- --test-threads=1 --skip test_gpu"
+
+      - name: Generate coverage profile
+        run: make coverage-lcov
+
+      - name: Upload coverage profile
+        uses: actions/upload-artifact@v4
+        with:
+          name: vmodv-coverage-workspace
+          path: coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 7
+
   test:
-    name: Rust unit and guard tests
+    name: modv-app unit and guard tests
     runs-on: ubuntu-latest
     timeout-minutes: 120
     # release.yml's `validate` job runs the same suites on main and gates
@@ -141,11 +201,8 @@ jobs:
       - name: Clean stale coverage artifacts
         run: make coverage-clean
 
-      # Serial: the GPU/kittest suites share one lavapipe device. Renderer and
-      # real-binary suites run in independent jobs below.
-      - name: Workspace tests (modv-app, modv-renderers excluded, serial)
-        run: make engine-test ARGS="--workspace --exclude modv-app --exclude modv-renderers -- --test-threads=1 --skip test_gpu"
-
+      # Serial: the modv-app GPU/kittest suites share one lavapipe device.
+      # Workspace, renderer/GPU and real-binary suites run independently below.
       - name: modv-app unit tests (serial)
         run: make engine-test ARGS="-p modv-app --lib -- --test-threads=1"
 
@@ -288,10 +345,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     if: ${{ github.ref != 'refs/heads/main' }}
-    needs: [test, renderers, e2e]
+    needs: [workspace, test, renderers, e2e]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Download workspace profile
+        uses: actions/download-artifact@v4
+        with:
+          name: vmodv-coverage-workspace
+          path: coverage/profiles/workspace
 
       - name: Download unit and guard profile
         uses: actions/download-artifact@v4

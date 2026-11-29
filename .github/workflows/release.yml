@@ -12,9 +12,9 @@ name: Release
 # workflow computes the next version, tags the pushed commit `vX.Y.Z` (no
 # version-bump commit is made — the tree keeps no version literal, the tags
 # are the source of truth) and creates the GitHub release as a draft
-# immediately. `validate` and `validate-e2e` then run lint and the test suite
-# on separate runners, and `publish` flips the draft visible only if both
-# succeed. Each artifact is built once by
+# immediately. Four validation jobs then run lint and the test suites on
+# separate runners, and `publish` flips the draft visible only if all succeed.
+# Each artifact is built once by
 # its own job and attached by a separate `attach-*` job once that build has
 # produced it, so a failed/slow platform build can cost an asset but can never
 # stop the release going out. Versions are tagged `vX.Y.Z`; the `v2.0.0` tag
@@ -89,22 +89,83 @@ jobs:
           echo "should_release=true" >> "$GITHUB_OUTPUT"
           echo "Next release: v$VERSION (previous tag: ${PREV:-none})"
 
-  # The single owner of lint/unit/guard tests on main pushes. Renderer/GPU and
-  # real-binary e2e suites run in independent jobs below, so all three legs
-  # execute in parallel while still gating publication. This job gates
-  # `publish` only — the draft is created first, so a failure here leaves an
-  # unpublished draft instead of exposing a stable release. It runs on every
-  # main push, including those that do not cut a release. No build job is
-  # involved, so publication never waits for an artifact.
+  # Workspace tests run independently from lint/app tests, renderer/GPU and
+  # real-binary e2e validation. Like every validation leg, this runs on every
+  # main push (including those that do not cut a release) and gates `publish`.
+  validate-workspace:
+    name: Workspace tests (modv-app, modv-renderers excluded, serial)
+    runs-on: ubuntu-latest
+    needs: version
+    timeout-minutes: 120
+    env:
+      DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain
+      COVERAGE: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cargo-cache
+            crates/target
+          key: ${{ runner.os }}-release-workspace-cargo-${{ hashFiles('crates/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-release-workspace-cargo-
+            ${{ runner.os }}-release-cargo-
+
+      - name: Prepare Linux runner
+        uses: ./.github/actions/prepare-linux-runner
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Rust toolchain image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: rust
+          tags: modv-rust:local
+          load: true
+          cache-from: type=gha,scope=rust-toolchain
+          cache-to: type=gha,mode=max,scope=rust-toolchain
+
+      - name: Clean stale coverage artifacts
+        run: make coverage-clean
+
+      # GPU/kittest suites share one lavapipe device. Renderer/GPU suites run
+      # in `validate-renderers`; `--skip test_gpu` keeps them out of this sweep.
+      - name: Workspace tests (modv-app, modv-renderers excluded, serial)
+        run: make engine-test ARGS="--workspace --exclude modv-app --exclude modv-renderers -- --test-threads=1 --skip test_gpu"
+
+      - name: Generate coverage profile
+        run: make coverage-lcov
+
+      - name: Upload coverage profile
+        uses: actions/upload-artifact@v4
+        with:
+          name: vmodv-coverage-workspace
+          path: coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 7
+
+  # The single owner of lint and modv-app unit/guard tests on main pushes.
+  # Workspace, renderer/GPU and real-binary e2e suites run in independent jobs,
+  # so all four legs execute in parallel while still gating publication. This
+  # job gates `publish` only — the draft is created first, so a failure here
+  # leaves an unpublished draft instead of exposing a stable release. It runs
+  # on every main push, including those that do not cut a release. No build job
+  # is involved, so publication never waits for an artifact.
   validate:
-    name: Lint and test before publishing
+    name: Lint and modv-app tests before publishing
     runs-on: ubuntu-latest
     needs: version
     timeout-minutes: 120
     env:
       DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain
       # Instrument these suites in place (no second test run). The `coverage`
-      # job below merges this profile with the renderer and e2e profiles.
+      # job below merges this profile with workspace, renderer and e2e profiles.
       COVERAGE: "1"
     steps:
       - name: Checkout
@@ -144,12 +205,7 @@ jobs:
       - name: Clean stale coverage artifacts
         run: make coverage-clean
 
-      # GPU/kittest suites share one lavapipe device, so the workspace runs
-      # serial and modv-app is run separately. Renderer/GPU suites run in
-      # `validate-renderers`; `--skip test_gpu` keeps them out of this sweep.
-      - name: Workspace tests (modv-app, modv-renderers excluded, serial)
-        run: make engine-test ARGS="--workspace --exclude modv-app --exclude modv-renderers -- --test-threads=1 --skip test_gpu"
-
+      # Serial: the modv-app GPU/kittest suites share one lavapipe device.
       - name: modv-app unit tests (serial)
         run: make engine-test ARGS="-p modv-app --lib -- --test-threads=1"
 
@@ -292,12 +348,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Merges the three independent validation profiles into one report. This
+  # Merges the four independent validation profiles into one report. This
   # runs no tests: each profile was recorded by its instrumented job above.
   coverage:
     name: Merged line coverage report
     runs-on: ubuntu-latest
     needs:
+      - validate-workspace
       - validate
       - validate-renderers
       - validate-e2e
@@ -305,6 +362,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Download workspace profile
+        uses: actions/download-artifact@v4
+        with:
+          name: vmodv-coverage-workspace
+          path: coverage/profiles/workspace
 
       - name: Download validate profile
         uses: actions/download-artifact@v4
@@ -701,7 +764,7 @@ jobs:
   # Tags the commit and creates the GitHub release as a *draft* as soon as the
   # version is known. No build job is in `needs`: a slow, flaky or
   # capacity-starved platform leg must never stop the draft from being tagged.
-  # The draft stays invisible until both validation jobs pass and `publish`
+  # The draft stays invisible until all validation jobs pass and `publish`
   # flips it;
   # build artifacts are uploaded by the `attach-*` jobs only when their own
   # build succeeded (see the comment on each attach job).
@@ -767,7 +830,7 @@ jobs:
   publish:
     name: Publish the validated GitHub release
     runs-on: ubuntu-latest
-    needs: [version, release, validate, validate-renderers, validate-e2e]
+    needs: [version, release, validate-workspace, validate, validate-renderers, validate-e2e]
     if: ${{ needs.version.outputs.should_release == 'true' }}
     timeout-minutes: 10
     env:

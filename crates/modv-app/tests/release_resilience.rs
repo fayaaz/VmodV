@@ -319,9 +319,11 @@ fn release_is_drafted_then_published_only_after_validation() {
 #[test]
 fn renderer_and_e2e_validation_run_in_independent_jobs() {
     // Renderer/GPU suites share lavapipe and stay serial together, while the
-    // real-binary suites own a private display. Both run on independent
-    // runners alongside lint/unit tests, and all three legs gate publication.
+    // real-binary suites own a private display. Workspace, lint/app and these
+    // two suites run on independent runners; all four legs gate publication.
     let text = release_workflow();
+    let workspace = job_block(&text, "validate-workspace")
+        .expect("release.yml has no `validate-workspace` job");
     let validate = job_block(&text, "validate").expect("release.yml has no `validate` job");
     let renderers = job_block(&text, "validate-renderers")
         .expect("release.yml has no `validate-renderers` job");
@@ -329,10 +331,15 @@ fn renderer_and_e2e_validation_run_in_independent_jobs() {
         .expect("release.yml has no `validate-e2e` job for the real-binary suites");
 
     assert!(
-        !validate.contains("make test-e2e-vmodv")
+        workspace.contains("make engine-test ARGS=\"--workspace"),
+        "`validate-workspace` must own the workspace sweep"
+    );
+    assert!(
+        !validate.contains("engine-test ARGS=\"--workspace")
+            && !validate.contains("make test-e2e-vmodv")
             && !validate.contains("make test-renderers")
             && !validate.contains("make test-shader-gpu"),
-        "`validate` must only run lint/unit/guard tests"
+        "`validate` must only run lint and modv-app unit/guard tests"
     );
     assert!(
         renderers.contains("make test-renderers") && renderers.contains("make test-shader-gpu"),
@@ -352,7 +359,11 @@ fn renderer_and_e2e_validation_run_in_independent_jobs() {
         "`validate-e2e` must not run renderer or GPU shader suites"
     );
 
-    for (name, block) in [("validate-renderers", &renderers), ("validate-e2e", &e2e)] {
+    for (name, block) in [
+        ("validate-workspace", &workspace),
+        ("validate-renderers", &renderers),
+        ("validate-e2e", &e2e),
+    ] {
         assert_eq!(
             needs_of(block),
             vec!["version".to_string()],
@@ -372,7 +383,12 @@ fn renderer_and_e2e_validation_run_in_independent_jobs() {
 
     let publish = job_block(&text, "publish").expect("release.yml has no `publish` job");
     let needs = needs_of(&publish);
-    for required in ["validate", "validate-renderers", "validate-e2e"] {
+    for required in [
+        "validate-workspace",
+        "validate",
+        "validate-renderers",
+        "validate-e2e",
+    ] {
         assert!(
             needs.iter().any(|item| item == required),
             "`publish` must depend on `{required}` so publication waits for all \
@@ -492,7 +508,7 @@ fn main_pushes_do_not_rebuild_release_artifacts_in_ci_workflows() {
 
 #[test]
 fn main_push_lints_and_tests_once_before_publishing() {
-    // Both workflows trigger on pushes to main. release.yml's three validation
+    // Both workflows trigger on pushes to main. release.yml's four validation
     // legs gate `publish`, so they must be the single place that lints and runs
     // the full suite on that ref; vmodv.yml stands down for main pushes (it
     // still owns the same coverage on PRs and manual runs).
@@ -501,7 +517,7 @@ fn main_push_lints_and_tests_once_before_publishing() {
     let release = release_workflow();
     let main_ref_guard = "github.ref != 'refs/heads/main'";
 
-    for job in ["lint", "test", "renderers", "e2e", "coverage"] {
+    for job in ["lint", "workspace", "test", "renderers", "e2e", "coverage"] {
         let block = job_block(&ci, job).unwrap_or_default();
         let condition = block
             .lines()
@@ -534,8 +550,14 @@ fn main_push_lints_and_tests_once_before_publishing() {
         validate.contains("make engine-lint"),
         "release.yml's `validate` must run `make engine-lint`"
     );
+    let workspace = job_block(&release, "validate-workspace")
+        .expect("release.yml has no `validate-workspace` job");
+    assert!(
+        workspace.contains("make engine-test ARGS=\"--workspace --exclude modv-app"),
+        "release.yml's `validate-workspace` must run the workspace sweep so main \
+         pushes keep the same coverage CI gives PRs, exactly once"
+    );
     for command in [
-        "make engine-test ARGS=\"--workspace --exclude modv-app",
         "make engine-test ARGS=\"-p modv-app --lib",
         "make test-static-guards",
     ] {

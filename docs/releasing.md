@@ -55,10 +55,12 @@ Merge commits are ignored.
    existing release in place, so re-runs after a build failure do not die on
    the tag or release already existing.
 5. The release is created as a **draft**; `publish` makes it visible only after
-   all three independent validation jobs pass: `validate` (lint, unit and
-   static guard tests), `validate-renderers` (`modv-renderers` and GPU shader
-   suites), and `validate-e2e` (real-binary suites). A failed or cancelled run
-   can therefore strand an invisible draft. `.github/workflows/nightly-cleanup.yml` runs at 03:00 UTC
+   all four independent validation jobs pass: `validate-workspace` (workspace
+   tests excluding `modv-app` and `modv-renderers`), `validate` (lint,
+   `modv-app` unit and static guard tests), `validate-renderers`
+   (`modv-renderers` and GPU shader suites), and `validate-e2e` (real-binary
+   suites). A failed or cancelled run can therefore strand an invisible draft.
+   `.github/workflows/nightly-cleanup.yml` runs at 03:00 UTC
    and calls `tools/prune-draft-releases.sh` to delete drafts older than a day
    that automation cut from `main`. It matches only `vX.Y.Z`-tagged releases
    authored by a `[bot]` account whose notes carry the workflow's marker —

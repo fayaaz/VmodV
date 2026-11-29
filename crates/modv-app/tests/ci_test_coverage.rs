@@ -108,7 +108,7 @@ fn trigger_block(contents: &str, trigger: &str) -> String {
 
 #[test]
 fn main_push_validation_skips_docs_only_commits() {
-    // release.yml's three validation jobs run lint/unit/guard, renderer/GPU
+    // release.yml's four validation jobs run workspace, lint/app, renderer/GPU
     // and e2e suites on every main push. Without a path filter a docs-only
     // commit pays for that full run, which the old vmodv.yml job avoided.
     let root = repo_root();
@@ -247,6 +247,84 @@ fn gpu_shader_tests_run_serially_in_the_renderer_job() {
             "{name}'s workspace test step must include `--test-threads=1` alongside \
              `--workspace` and `--skip test_gpu`: GPU suites share one lavapipe \
              device and serial execution is required"
+        );
+    }
+}
+
+#[test]
+fn workspace_tests_run_in_their_own_parallel_job() {
+    let root = repo_root();
+    for (name, file, workspace_job, app_job, renderer_job, e2e_job) in [
+        (
+            "vmodv.yml",
+            "vmodv.yml",
+            "workspace",
+            "test",
+            "renderers",
+            "e2e",
+        ),
+        (
+            "release.yml",
+            "release.yml",
+            "validate-workspace",
+            "validate",
+            "validate-renderers",
+            "validate-e2e",
+        ),
+    ] {
+        let workflow = read_text(&root.join(".github/workflows").join(file));
+        let workspace = job_block(&workflow, workspace_job);
+        let app = job_block(&workflow, app_job);
+        let renderers = job_block(&workflow, renderer_job);
+        let e2e = job_block(&workflow, e2e_job);
+
+        assert!(
+            workspace.contains("make engine-test ARGS=\"--workspace"),
+            "{name}'s `{workspace_job}` job must own the workspace sweep"
+        );
+        assert!(
+            !app.contains("engine-test ARGS=\"--workspace")
+                && !renderers.contains("engine-test ARGS=\"--workspace")
+                && !e2e.contains("engine-test ARGS=\"--workspace"),
+            "{name} must not duplicate the workspace sweep in another test job"
+        );
+        assert!(
+            !workspace.lines().any(|line| {
+                let needs = line.trim_start().strip_prefix("needs:").unwrap_or_default();
+                [app_job, renderer_job, e2e_job]
+                    .iter()
+                    .any(|job| needs.contains(job))
+            }),
+            "{name}'s workspace tests must run in parallel with the other test jobs"
+        );
+        let workspace_sweep = workspace
+            .lines()
+            .find(|line| line.contains("engine-test ARGS=\"--workspace"))
+            .unwrap_or_else(|| panic!("{name} must run the workspace tests"));
+        for required in [
+            "--exclude modv-app",
+            "--exclude modv-renderers",
+            "--skip test_gpu",
+            "--test-threads=1",
+        ] {
+            assert!(
+                workspace_sweep.contains(required),
+                "{name}'s workspace sweep must contain `{required}`; got:\n{workspace_sweep}"
+            );
+        }
+
+        assert!(
+            app.contains("make engine-test ARGS=\"-p modv-app --lib"),
+            "{name}'s `{app_job}` job must retain the modv-app unit tests"
+        );
+        assert!(
+            app.contains("make test-static-guards"),
+            "{name}'s `{app_job}` job must retain the static and packaging guards"
+        );
+        assert!(
+            !workspace.contains("-p modv-app --lib")
+                && !workspace.contains("make test-static-guards"),
+            "{name}'s workspace job must not duplicate the app unit or guard suites"
         );
     }
 }
