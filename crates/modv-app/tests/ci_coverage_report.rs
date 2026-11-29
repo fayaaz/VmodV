@@ -1,11 +1,9 @@
 //! REL-09: CI must publish a browsable line-coverage report.
 //!
-//! The Rust `test` job runs the canonical suite under `cargo llvm-cov` and
-//! turns the recorded profiles into an HTML artifact. These guards keep the
-//! three pieces together: the toolchain image must carry the coverage tools,
-//! the Makefile must expose a `coverage-report` recipe, and the PR workflow
-//! must invoke it and upload `coverage/html`. Without all three, coverage is
-//! either unmeasured (plain `cargo test`) or measured but never published.
+//! Independent Rust test jobs run their suites under `cargo llvm-cov`, upload
+//! LCOV profiles, and a coverage job merges them into an HTML artifact. These
+//! guards keep the toolchain, Makefile recipes and workflow topology together:
+//! without all three, coverage is either unmeasured or measured but lost.
 //!
 //! Run with:
 //!
@@ -133,41 +131,57 @@ fn makefile_can_instrument_tests_and_build_the_report() {
 #[test]
 fn pr_ci_measures_coverage_and_publishes_the_html_artifact() {
     let workflow = read_text(&repo_root().join(".github/workflows/vmodv.yml"));
-    let test = job_block(&workflow, "test");
-    assert!(
-        test.contains("COVERAGE: \"1\""),
-        "the `test` job must set COVERAGE=1 so its suites run under llvm-cov"
-    );
-    let report = test
-        .find("make coverage-report")
-        .expect("the `test` job must run `make coverage-report` after its suites");
-    // Every suite contributes its own profile. COVERAGE=1 instruments all
-    // `make` test steps, and `--no-clean` keeps earlier unit-test binaries
-    // available to the final report instead of silently dropping their hits.
-    for suite in [
-        "make engine-test ARGS=\"--workspace",
-        "make engine-test ARGS=\"-p modv-app --lib",
-        "make test-static-guards",
-        "make test-renderers",
-        "make test-shader-gpu",
-        "make test-e2e-vmodv",
+    for (job, suites) in [
+        (
+            "test",
+            &[
+                "make engine-test ARGS=\"--workspace",
+                "make engine-test ARGS=\"-p modv-app --lib",
+                "make test-static-guards",
+            ][..],
+        ),
+        (
+            "renderers",
+            &["make test-renderers", "make test-shader-gpu"][..],
+        ),
+        ("e2e", &["make test-e2e-vmodv"][..]),
     ] {
-        let position = test
-            .find(suite)
-            .unwrap_or_else(|| panic!("the `test` job must run `{suite}`"));
+        let block = job_block(&workflow, job);
         assert!(
-            position < report,
-            "`{suite}` must run before the coverage report so its profile is merged"
+            block.contains("COVERAGE: \"1\""),
+            "the `{job}` job must set COVERAGE=1 so its suites run under llvm-cov"
+        );
+        for suite in suites {
+            assert!(block.contains(suite), "the `{job}` job must run `{suite}`");
+        }
+        assert!(
+            block.contains("make coverage-lcov"),
+            "the `{job}` job must upload its own LCOV profile"
         );
     }
-    let upload = test
+
+    let coverage = job_block(&workflow, "coverage");
+    for required in ["test", "renderers", "e2e"] {
+        assert!(
+            coverage.contains(required),
+            "the coverage job must depend on `{required}`"
+        );
+    }
+    let merge = coverage
+        .find("make coverage-merge")
+        .expect("the coverage job must merge all three profiles");
+    let summary = coverage
+        .find("make coverage-summary")
+        .expect("the coverage job must run the unit-coverage canary");
+    assert!(merge < summary, "the canary must inspect the merged report");
+    let upload = coverage
         .find("actions/upload-artifact@v4")
-        .expect("the `test` job must upload the coverage artifact");
+        .expect("the coverage job must upload the HTML artifact");
     assert!(
-        report < upload,
+        merge < upload,
         "the HTML artifact must be uploaded after it is generated"
     );
-    let upload_block = &test[upload..];
+    let upload_block = &coverage[upload..];
     assert!(
         upload_block.contains("coverage/html"),
         "the uploaded artifact must contain the HTML report directory"
@@ -180,12 +194,11 @@ fn pr_ci_measures_coverage_and_publishes_the_html_artifact() {
 
 #[test]
 fn release_validation_jobs_publish_their_coverage_profiles() {
-    // On main pushes vmodv.yml's test job stands down, so the two release
-    // validation jobs are the only source of coverage. Each must instrument
-    // its existing suites in place (no second test run) and publish its LCOV
-    // for the merge job below.
+    // On main pushes vmodv.yml stands down, so the three independent release
+    // validation jobs are the only source of coverage. Each instruments its
+    // existing suites in place (no second test run) and publishes one LCOV.
     let release = read_text(&repo_root().join(".github/workflows/release.yml"));
-    for job in ["validate", "validate-e2e"] {
+    for job in ["validate", "validate-renderers", "validate-e2e"] {
         let block = job_block(&release, job);
         assert!(
             block.contains("COVERAGE: \"1\""),
@@ -211,26 +224,28 @@ fn release_validation_jobs_publish_their_coverage_profiles() {
 }
 
 #[test]
-fn release_merges_both_profiles_into_one_coverage_report() {
+fn release_merges_all_three_profiles_into_one_coverage_report() {
     let release = read_text(&repo_root().join(".github/workflows/release.yml"));
     let coverage = job_block(&release, "coverage");
     assert!(
         coverage.contains("needs:"),
-        "the coverage job must wait for both validation legs"
+        "the coverage job must wait for all validation legs"
     );
-    assert!(
-        coverage.contains("validate"),
-        "coverage job must depend on `validate`"
-    );
-    assert!(
-        coverage.contains("validate-e2e"),
-        "coverage job must depend on `validate-e2e`"
-    );
+    for required in ["validate", "validate-renderers", "validate-e2e"] {
+        assert!(
+            coverage.contains(required),
+            "coverage job must depend on `{required}`"
+        );
+    }
     assert!(
         coverage.contains("actions/download-artifact@v4"),
-        "the coverage job must download both uploaded profiles"
+        "the coverage job must download all three uploaded profiles"
     );
-    for artifact in ["vmodv-coverage-validate", "vmodv-coverage-e2e"] {
+    for artifact in [
+        "vmodv-coverage-validate",
+        "vmodv-coverage-renderers",
+        "vmodv-coverage-e2e",
+    ] {
         assert!(
             coverage.contains(artifact),
             "the coverage job must download `{artifact}`"
@@ -261,6 +276,10 @@ fn makefile_merges_lcov_profiles_and_builds_html() {
     assert!(
         recipe.contains("coverage/lcov.info") && recipe.contains("coverage/html"),
         "`coverage-merge` must read coverage/lcov.info and write coverage/html; got:\n{recipe}"
+    );
+    assert!(
+        recipe.contains("coverage/profiles/renderers/lcov.info"),
+        "`coverage-merge` must include the independent renderer/GPU profile"
     );
     assert!(
         makefile_recipe(&makefile, "coverage-lcov").contains("--lcov"),
@@ -301,7 +320,7 @@ fn coverage_reports_are_summarised_in_the_actions_job_summary() {
     );
 
     for (name, file, job, produced_by) in [
-        ("vmodv.yml", "vmodv.yml", "test", "make coverage-report"),
+        ("vmodv.yml", "vmodv.yml", "coverage", "make coverage-merge"),
         (
             "release.yml",
             "release.yml",
@@ -354,25 +373,32 @@ fn ci_cleans_once_then_verifies_unit_test_coverage_was_retained() {
     let root = repo_root();
     let makefile = read_text(&root.join("Makefile"));
     let pr = read_text(&root.join(".github/workflows/vmodv.yml"));
-    let pr_test = job_block(&pr, "test");
-    let pr_clean = pr_test
-        .find("make coverage-clean")
-        .expect("PR coverage must start from a clean coverage target");
-    let pr_first_suite = pr_test
-        .find("make engine-test ARGS=\"--workspace")
-        .expect("PR workflow must run the workspace suite");
-    assert!(
-        pr_clean < pr_first_suite,
-        "coverage artifacts must be cleaned before the first instrumented suite"
-    );
-    let pr_report = pr_test
-        .find("make coverage-report")
-        .expect("PR workflow must generate coverage");
-    let pr_canary = pr_test
+    for (job, first_suite) in [
+        ("test", "make engine-test ARGS=\"--workspace"),
+        ("renderers", "make test-renderers"),
+        ("e2e", "make test-e2e-vmodv"),
+    ] {
+        let block = job_block(&pr, job);
+        let clean = block
+            .find("make coverage-clean")
+            .unwrap_or_else(|| panic!("PR `{job}` must start from a clean coverage target"));
+        let first = block
+            .find(first_suite)
+            .unwrap_or_else(|| panic!("PR `{job}` must run `{first_suite}`"));
+        assert!(
+            clean < first,
+            "PR `{job}` must clean coverage artifacts before its first suite"
+        );
+    }
+    let pr_coverage = job_block(&pr, "coverage");
+    let pr_merge = pr_coverage
+        .find("make coverage-merge")
+        .expect("PR coverage must merge all three profiles");
+    let pr_canary = pr_coverage
         .find("make coverage-summary")
-        .expect("PR workflow must prove that unit-test coverage survived");
+        .expect("PR coverage must prove that unit-test coverage survived");
     assert!(
-        pr_report < pr_canary,
+        pr_merge < pr_canary,
         "the unit-coverage canary must inspect the finished LCOV report"
     );
     let summary_recipe = makefile_recipe(&makefile, "coverage-summary");
@@ -382,24 +408,27 @@ fn ci_cleans_once_then_verifies_unit_test_coverage_was_retained() {
     );
 
     let release = read_text(&root.join(".github/workflows/release.yml"));
-    for job in ["validate", "validate-e2e"] {
+    for (job, first_suite) in [
+        ("validate", "make engine-test ARGS=\"--workspace"),
+        ("validate-renderers", "make test-renderers"),
+        ("validate-e2e", "make test-e2e-vmodv"),
+    ] {
         let block = job_block(&release, job);
         let clean = block
             .find("make coverage-clean")
             .unwrap_or_else(|| panic!("`{job}` must clean stale coverage artifacts once"));
-        let first_suite = block
-            .find("make engine-test ARGS=\"--workspace")
-            .or_else(|| block.find("make test-renderers"))
-            .unwrap_or_else(|| panic!("`{job}` must run an instrumented suite"));
+        let first = block
+            .find(first_suite)
+            .unwrap_or_else(|| panic!("`{job}` must run `{first_suite}`"));
         assert!(
-            clean < first_suite,
+            clean < first,
             "`{job}` must clean coverage artifacts before its first suite"
         );
     }
     let merged = job_block(&release, "coverage");
     let merge = merged
         .find("make coverage-merge")
-        .expect("release coverage must merge both profiles");
+        .expect("release coverage must merge all three profiles");
     let canary = merged
         .find("make coverage-summary")
         .expect("release coverage must verify retained unit-test coverage");

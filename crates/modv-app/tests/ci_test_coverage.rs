@@ -108,9 +108,9 @@ fn trigger_block(contents: &str, trigger: &str) -> String {
 
 #[test]
 fn main_push_validation_skips_docs_only_commits() {
-    // release.yml's `validate` and `validate-e2e` run lint, all guards and the
-    // e2e suites on every main push. Without a path filter a docs-only commit
-    // pays for that full run, which the old path-filtered vmodv.yml job avoided.
+    // release.yml's three validation jobs run lint/unit/guard, renderer/GPU
+    // and e2e suites on every main push. Without a path filter a docs-only
+    // commit pays for that full run, which the old vmodv.yml job avoided.
     let root = repo_root();
     let release = read_text(&root.join(".github/workflows/release.yml"));
     let push = trigger_block(&release, "push");
@@ -171,7 +171,7 @@ fn job_block(contents: &str, job: &str) -> String {
 }
 
 #[test]
-fn gpu_shader_tests_run_before_e2e_in_the_same_job() {
+fn gpu_shader_tests_run_serially_in_the_renderer_job() {
     let root = repo_root();
     let makefile = read_text(&root.join("Makefile"));
     let shader_recipe = active_lines(&makefile, true)
@@ -198,23 +198,41 @@ fn gpu_shader_tests_run_before_e2e_in_the_same_job() {
          share one lavapipe device and virtual displays, so serial execution is required"
     );
 
-    for (name, file, job) in [
-        ("vmodv.yml", "vmodv.yml", "test"),
-        ("release.yml", "release.yml", "validate-e2e"),
+    for (name, file, renderer_job, e2e_job) in [
+        ("vmodv.yml", "vmodv.yml", "renderers", "e2e"),
+        (
+            "release.yml",
+            "release.yml",
+            "validate-renderers",
+            "validate-e2e",
+        ),
     ] {
         let workflow = read_text(&root.join(".github/workflows").join(file));
-        let block = job_block(&workflow, job);
-        let shader = block
+        let renderers = job_block(&workflow, renderer_job);
+        let renderer_suite = renderers
+            .lines()
+            .position(|line| line.contains("make test-renderers"))
+            .unwrap_or_else(|| panic!("{name}'s `{renderer_job}` job must run renderers"));
+        let shader = renderers
             .lines()
             .position(|line| line.contains("make test-shader-gpu"))
-            .unwrap_or_else(|| panic!("{name}'s `{job}` job must run `make test-shader-gpu`"));
-        let e2e = block
-            .lines()
-            .position(|line| line.contains("make test-e2e-vmodv"))
-            .unwrap_or_else(|| panic!("{name}'s `{job}` job must run `make test-e2e-vmodv`"));
+            .unwrap_or_else(|| panic!("{name}'s `{renderer_job}` job must run GPU shaders"));
         assert!(
-            shader < e2e,
-            "{name}'s `{job}` job runs the GPU shader tests after e2e; they must gate it"
+            renderer_suite < shader,
+            "{name}'s renderer and shader suites share lavapipe and must stay serial"
+        );
+        assert!(
+            !renderers.contains("make test-e2e-vmodv"),
+            "{name}'s `{renderer_job}` job must not run e2e; it is a parallel job"
+        );
+        let e2e = job_block(&workflow, e2e_job);
+        assert!(
+            e2e.contains("make test-e2e-vmodv"),
+            "{name}'s `{e2e_job}` job must run the real-binary suites"
+        );
+        assert!(
+            !e2e.contains("make test-renderers") && !e2e.contains("make test-shader-gpu"),
+            "{name}'s `{e2e_job}` job must not run renderer or shader suites"
         );
         let workspace_sweep = active_lines(&workflow, false)
             .find(|line| line.contains("engine-test ARGS=\"--workspace"))
@@ -234,11 +252,10 @@ fn gpu_shader_tests_run_before_e2e_in_the_same_job() {
 }
 
 #[test]
-fn renderers_tests_run_with_the_gpu_and_e2e_suites() {
-    // The Point10 volume simulations and ISF corpus checks in modv-renderers
-    // are the slowest part of the workspace. They exercise the same lavapipe
-    // device as the GPU shader and real-binary e2e suites, so they live on
-    // that leg instead of holding up the workspace sweep.
+fn renderers_tests_run_in_their_own_parallel_job() {
+    // Point10 volume simulations, ISF corpus checks and GPU shader units share
+    // one lavapipe device, so they stay serial together—but on a separate runner
+    // from lint/unit tests and the real-binary e2e suites.
     let root = repo_root();
     let makefile = read_text(&root.join("Makefile"));
     let recipe = recipe_for(&makefile, "test-renderers");
@@ -258,24 +275,25 @@ fn renderers_tests_run_with_the_gpu_and_e2e_suites() {
          shader step does not run the same tests twice"
     );
 
-    for (name, file, job) in [
-        ("vmodv.yml", "vmodv.yml", "test"),
-        ("release.yml", "release.yml", "validate-e2e"),
+    for (name, file, renderer_job, test_job) in [
+        ("vmodv.yml", "vmodv.yml", "renderers", "test"),
+        (
+            "release.yml",
+            "release.yml",
+            "validate-renderers",
+            "validate",
+        ),
     ] {
         let workflow = read_text(&root.join(".github/workflows").join(file));
-        let block = job_block(&workflow, job);
-        let renderers = block
-            .lines()
-            .position(|line| line.contains("make test-renderers"))
-            .unwrap_or_else(|| panic!("{name}'s `{job}` job must run `make test-renderers`"));
-        let shader = block
-            .lines()
-            .position(|line| line.contains("make test-shader-gpu"))
-            .unwrap_or_else(|| panic!("{name}'s `{job}` job must run `make test-shader-gpu`"));
+        let renderers = job_block(&workflow, renderer_job);
         assert!(
-            renderers < shader,
-            "{name}'s `{job}` job runs the renderers suite after the GPU shaders; \
-             both share the lavapipe device and must stay serial in one leg"
+            renderers.contains("make test-renderers") && renderers.contains("make test-shader-gpu"),
+            "{name}'s `{renderer_job}` job must own both renderer and GPU shader suites"
+        );
+        let test = job_block(&workflow, test_job);
+        assert!(
+            !test.contains("make test-renderers") && !test.contains("make test-shader-gpu"),
+            "{name}'s `{test_job}` job must not duplicate the renderer suites"
         );
         let workspace_sweep = active_lines(&workflow, false)
             .find(|line| line.contains("engine-test ARGS=\"--workspace"))
@@ -283,15 +301,21 @@ fn renderers_tests_run_with_the_gpu_and_e2e_suites() {
         assert!(
             workspace_sweep.contains("--exclude modv-renderers"),
             "{name}'s workspace sweep must exclude modv-renderers now that its \
-             own serial step runs in `{job}`; got:\n{workspace_sweep}"
+             own serial step runs in `{renderer_job}`; got:\n{workspace_sweep}"
         );
     }
 
     let release = read_text(&root.join(".github/workflows/release.yml"));
+    let renderers = job_block(&release, "validate-renderers");
     assert!(
-        !job_block(&release, "validate").contains("make test-renderers"),
-        "release.yml's `validate` job must not duplicate the modv-renderers suite; \
-         it runs in `validate-e2e` alongside the GPU and e2e suites"
+        renderers.contains("needs: version"),
+        "release renderer validation must run on every main push, not only releases"
+    );
+    assert!(
+        !renderers
+            .lines()
+            .any(|line| line.trim_start().starts_with("if:")),
+        "release renderer validation must not be gated on should_release"
     );
 }
 

@@ -507,15 +507,16 @@ coverage-lcov: docker-cargo-volume
 	@find "$(CURDIR)/crates" -maxdepth 1 -name '*.profraw' -delete
 	$(call run-cargo,llvm-cov report --lcov --output-path /app/coverage/lcov.info) > /dev/null
 
-# `actions/download-artifact` places the two profiles under
-# coverage/profiles/{validate,e2e}/ on the runner. lcov sums the per-line
-# counts; genhtml renders the combined tracefile as one browsable report.
+# `actions/download-artifact` places the three independent profiles under
+# coverage/profiles/{validate,renderers,e2e}/ on the runner. lcov sums the
+# per-line counts; genhtml renders the combined tracefile as one report.
 coverage-merge: docker-rust
 	@mkdir -p "$(CURDIR)/coverage"
 	$(DOCKER) run --rm --user "$(HOST_UID):$(HOST_GID)" -e HOME=/tmp \
 		-v "$(CURDIR)":/app -w /app \
 		"$(RUST_IMAGE)" \
 		bash -c 'lcov -a coverage/profiles/validate/lcov.info \
+			-a coverage/profiles/renderers/lcov.info \
 			-a coverage/profiles/e2e/lcov.info \
 			-o coverage/lcov.info \
 			&& genhtml coverage/lcov.info --output-directory coverage/html \

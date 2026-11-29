@@ -98,18 +98,15 @@ jobs:
         run: make engine-lint
 
   test:
-    name: Rust tests
+    name: Rust unit and guard tests
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    # release.yml's `validate` job runs the same full suite on main and gates
+    # release.yml's `validate` job runs the same suites on main and gates
     # publication on it. Skip that ref here (including manual runs) so tests
     # run once per commit; PRs and other branches still use this job.
     if: ${{ github.ref != 'refs/heads/main' }}
     env:
       DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain
-      # Run the canonical suites under cargo-llvm-cov; `coverage-report` below
-      # merges their profiles into an HTML artifact. All steps share this
-      # runner's target dir, so the object files still match the profiles.
       COVERAGE: "1"
     steps:
       - name: Checkout
@@ -141,36 +138,133 @@ jobs:
           cache-from: type=gha,scope=rust-toolchain
           cache-to: type=gha,mode=max,scope=rust-toolchain
 
-      # Start from a clean coverage target, then preserve each suite's
-      # instrumented binaries until the final report.
       - name: Clean stale coverage artifacts
         run: make coverage-clean
 
-      # Serial: the GPU/kittest suites share one lavapipe device and a
-      # virtual display. modv-app has its own lib step; modv-renderers runs
-      # with the GPU shader and e2e suites below so its slow volume/corpus
-      # tests do not hold up the workspace sweep.
+      # Serial: the GPU/kittest suites share one lavapipe device. Renderer and
+      # real-binary suites run in independent jobs below.
       - name: Workspace tests (modv-app, modv-renderers excluded, serial)
         run: make engine-test ARGS="--workspace --exclude modv-app --exclude modv-renderers -- --test-threads=1 --skip test_gpu"
 
       - name: modv-app unit tests (serial)
         run: make engine-test ARGS="-p modv-app --lib -- --test-threads=1"
 
-      # Static/packaging/CI guards: bundle fixtures, platform layouts,
-      # notices, release plumbing and the REL-03 coverage guard itself. The
-      # `--test` list lives in the Makefile's `test-static-guards` recipe so
-      # release.yml's validation runs exactly the same set.
       - name: modv-app static and packaging guard tests (serial)
         run: make test-static-guards
 
-      # Renderers (Point10 volume simulations, ISF corpus) and GPU shader
-      # units use the same lavapipe device as the e2e processes, so they run
-      # serially in this job immediately before e2e, never in parallel.
+      - name: Generate coverage profile
+        run: make coverage-lcov
+
+      - name: Upload coverage profile
+        uses: actions/upload-artifact@v4
+        with:
+          name: vmodv-coverage-test
+          path: coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 7
+
+  renderers:
+    name: Renderer and GPU shader tests (serial)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    if: ${{ github.ref != 'refs/heads/main' }}
+    env:
+      DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain
+      COVERAGE: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cargo-cache
+            crates/target
+          key: ${{ runner.os }}-ci-renderers-cargo-${{ hashFiles('crates/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-ci-renderers-cargo-
+            ${{ runner.os }}-ci-cargo-
+
+      - name: Prepare Linux runner
+        uses: ./.github/actions/prepare-linux-runner
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Rust toolchain image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: rust
+          tags: modv-rust:local
+          load: true
+          cache-from: type=gha,scope=rust-toolchain
+          cache-to: type=gha,mode=max,scope=rust-toolchain
+
+      - name: Clean stale coverage artifacts
+        run: make coverage-clean
+
+      # Point10 volume simulations, ISF corpus checks and GPU shader units
+      # share lavapipe, so these two suites stay serial on their own runner.
       - name: modv-renderers tests (serial)
         run: make test-renderers
 
       - name: GPU shader unit tests (serial)
         run: make test-shader-gpu
+
+      - name: Generate coverage profile
+        run: make coverage-lcov
+
+      - name: Upload coverage profile
+        uses: actions/upload-artifact@v4
+        with:
+          name: vmodv-coverage-renderers
+          path: coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 7
+
+  e2e:
+    name: VmodV e2e harness and parity tests (serial)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    if: ${{ github.ref != 'refs/heads/main' }}
+    env:
+      DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain
+      COVERAGE: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cargo-cache
+            crates/target
+          key: ${{ runner.os }}-ci-e2e-cargo-${{ hashFiles('crates/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-ci-e2e-cargo-
+            ${{ runner.os }}-ci-cargo-
+
+      - name: Prepare Linux runner
+        uses: ./.github/actions/prepare-linux-runner
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Rust toolchain image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: rust
+          tags: modv-rust:local
+          load: true
+          cache-from: type=gha,scope=rust-toolchain
+          cache-to: type=gha,mode=max,scope=rust-toolchain
+
+      - name: Clean stale coverage artifacts
+        run: make coverage-clean
 
       # Launches the real `modv` binary under Xvfb; lavapipe provides the
       # Vulkan adapter. One worker only because a process owns a virtual
@@ -178,14 +272,64 @@ jobs:
       - name: VmodV e2e harness and parity tests (serial)
         run: make test-e2e-vmodv
 
-      # Built after every suite: merging profiles while the instrumented
-      # binaries are still in the target dir keeps coverage mappings aligned.
-      - name: Generate line coverage report
-        run: make coverage-report
+      - name: Generate coverage profile
+        run: make coverage-lcov
 
-      # The build-push steps already write a Docker build summary here; put
-      # the coverage totals in the same job summary so they are visible
-      # without downloading the HTML artifact.
+      - name: Upload coverage profile
+        uses: actions/upload-artifact@v4
+        with:
+          name: vmodv-coverage-e2e
+          path: coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 7
+
+  coverage:
+    name: Merged line coverage report
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: ${{ github.ref != 'refs/heads/main' }}
+    needs: [test, renderers, e2e]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download unit and guard profile
+        uses: actions/download-artifact@v4
+        with:
+          name: vmodv-coverage-test
+          path: coverage/profiles/validate
+
+      - name: Download renderer profile
+        uses: actions/download-artifact@v4
+        with:
+          name: vmodv-coverage-renderers
+          path: coverage/profiles/renderers
+
+      - name: Download e2e profile
+        uses: actions/download-artifact@v4
+        with:
+          name: vmodv-coverage-e2e
+          path: coverage/profiles/e2e
+
+      - name: Prepare Linux runner
+        uses: ./.github/actions/prepare-linux-runner
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Rust toolchain image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: rust
+          tags: modv-rust:local
+          load: true
+          cache-from: type=gha,scope=rust-toolchain
+          cache-to: type=gha,mode=max,scope=rust-toolchain
+
+      - name: Merge coverage profiles
+        run: make coverage-merge
+
       - name: Add coverage summary
         run: make coverage-summary >> "$GITHUB_STEP_SUMMARY"
 
