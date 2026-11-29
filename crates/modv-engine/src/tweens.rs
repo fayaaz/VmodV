@@ -1286,14 +1286,19 @@ impl TweenRuntime {
             return;
         }
 
-        let calculated_bpm = ((60.0 * 60.0) / bpm) * self.descriptor.bpm_division;
+        let effective_bpm = if bpm.is_finite() && bpm > 0.0 {
+            bpm
+        } else {
+            120.0
+        };
+        let calculated_bpm = ((60.0 * 60.0) / effective_bpm) * self.descriptor.bpm_division;
         self.descriptor.duration = if self.descriptor.duration_as_total_time {
             calculated_bpm
         } else {
             calculated_bpm * self.descriptor.data.len() as f64
         };
 
-        self.rebuild(self.fps, bpm);
+        self.rebuild(self.fps, effective_bpm);
     }
 }
 
@@ -2187,6 +2192,14 @@ mod tests {
             build_tween_frames(&tween, 60.0, 0.0),
             build_tween_frames(&tween, 60.0, 120.0)
         );
+
+        let mut zero = TweenRuntime::new(tween.clone(), 60.0, 120.0);
+        let mut fallback = TweenRuntime::new(tween, 60.0, 120.0);
+        zero.update_bpm(0.0);
+        fallback.update_bpm(120.0);
+        assert!(zero.descriptor().duration.is_finite());
+        assert_eq!(zero.descriptor().duration, fallback.descriptor().duration);
+        assert_eq!(zero.frames(), fallback.frames());
     }
 
     // ————————————————— runtime —————————————————

@@ -1414,6 +1414,16 @@ impl Store {
                 for (prop, descriptor) in props {
                     if let Some(input_id) = descriptor.get("id").and_then(Value::as_str) {
                         pairs.push((format!("prop:{prop}"), input_id.to_string()));
+                        let type_name = descriptor
+                            .get("type")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        for key in modv_engine::inputs::data_type_input_keys(type_name) {
+                            pairs.push((
+                                format!("component:{prop}:{key}"),
+                                format!("{input_id}-{key}"),
+                            ));
+                        }
                     }
                 }
             }
@@ -1452,31 +1462,69 @@ impl Store {
         );
 
         for (key, old_input) in pairs {
-            let new_input = match key.strip_prefix("prop:") {
-                Some(prop) => duplicate
+            let new_input = if let Some(component) = key.strip_prefix("component:") {
+                let Some((prop, component)) = component.split_once(':') else {
+                    continue;
+                };
+                duplicate
                     .get("$props")
                     .and_then(|props| props.get(prop))
                     .and_then(|descriptor| descriptor.get("id"))
                     .and_then(Value::as_str)
-                    .map(str::to_string),
-                None => duplicate
+                    .map(|parent| format!("{parent}-{component}"))
+            } else if let Some(prop) = key.strip_prefix("prop:") {
+                duplicate
+                    .get("$props")
+                    .and_then(|props| props.get(prop))
+                    .and_then(|descriptor| descriptor.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            } else {
+                duplicate
                     .get("meta")
                     .and_then(|meta| meta.get(&key))
                     .and_then(Value::as_str)
-                    .map(str::to_string),
+                    .map(str::to_string)
             };
             let Some(new_input) = new_input else {
                 continue;
             };
 
+            let owned_descriptor = self
+                .state
+                .input_links
+                .get(&old_input)
+                .filter(|link| source_uses_tween_descriptor(link.source.as_deref()))
+                .and_then(|_| {
+                    tween_state_entries(&self.state.tweens)
+                        .into_iter()
+                        .find(|(id, descriptor)| {
+                            id.as_deref() == Some(old_input.as_str())
+                                || descriptor.get("id").and_then(Value::as_str)
+                                    == Some(old_input.as_str())
+                        })
+                        .map(|(_, descriptor)| descriptor)
+                });
             if let Some(link) = self.state.input_links.get(&old_input) {
                 let mut value = serde_json::to_value(link).unwrap_or(Value::Null);
                 if let Value::Object(map) = &mut value {
                     map.insert("inputId".to_string(), json!(new_input));
+                    if link.source.as_deref() == Some("tween") {
+                        map.insert(
+                            "location".to_string(),
+                            json!(format!("tweens.tweens['{new_input}'].value[0]")),
+                        );
+                    }
                 }
                 if let Some(map) = value.as_object() {
                     self.create_input_link(map)?;
                 }
+            }
+            if let Some(mut descriptor) = owned_descriptor
+                && let Some(map) = descriptor.as_object_mut()
+            {
+                map.insert("id".to_string(), json!(new_input));
+                self.create_tween(map)?;
             }
 
             let expression = self
@@ -3021,6 +3069,7 @@ impl Store {
                 // The detector owns the tempo again; a stale manual tempo would
                 // otherwise stick until its next confident frame.
                 self.beats.bpm = 0.0;
+                self.update_tween_bpm(0.0);
             }
         }
         self.bpm_source = source.to_string();
@@ -3159,6 +3208,7 @@ impl Store {
                 // a valid tempo to rebuild tween durations with, and the UI
                 // reads `bpm()` from the store, so no delta is needed.
                 self.beats.bpm = 0.0;
+                self.update_tween_bpm(0.0);
                 self.last_detected_bpm_at = None;
             }
         }
@@ -3181,6 +3231,7 @@ impl Store {
         // manually typed/tapped tempo is the user's and stays.
         if self.bpm_source == "beatdetektor" {
             self.beats.bpm = 0.0;
+            self.update_tween_bpm(0.0);
         }
         self.beats.kick = false;
         self.last_detected_bpm_at = None;
@@ -3437,6 +3488,16 @@ impl Store {
             .map_err(|error| invalid(ACTION, format!("invalid link record: {error}")))?;
         let value = serde_json::to_value(&record)
             .map_err(|error| invalid(ACTION, format!("link record: {error}")))?;
+        let previous_source = self
+            .state
+            .input_links
+            .get(&input_id)
+            .and_then(|link| link.source.as_deref());
+        if source_uses_tween_descriptor(previous_source)
+            && !source_uses_tween_descriptor(record.source.as_deref())
+        {
+            self.remove_owned_tween(&input_id);
+        }
         self.state.input_links.insert(input_id.clone(), record);
         self.deltas
             .push("inputs/ADD_INPUT_LINK", json!({ "inputLink": value }));
@@ -3465,6 +3526,11 @@ impl Store {
         map.insert(key.to_string(), value.clone());
         let updated: InputLink = serde_json::from_value(raw)
             .map_err(|error| invalid(ACTION, format!("invalid link update: {error}")))?;
+        if source_uses_tween_descriptor(link.source.as_deref())
+            && !source_uses_tween_descriptor(updated.source.as_deref())
+        {
+            self.remove_owned_tween(input_id);
+        }
         self.state.input_links.insert(input_id.to_string(), updated);
         self.deltas.push(
             "inputs/UPDATE_INPUT_LINK",
@@ -3487,11 +3553,16 @@ impl Store {
             .push("inputs/REMOVE_INPUT_LINK", json!({ "inputId": input_id }));
 
         if source_uses_tween_descriptor(link.as_ref().and_then(|link| link.source.as_deref())) {
-            self.remove_tween(input_id);
-            self.deltas
-                .push("tweens/REMOVE_TWEEN", json!({ "id": input_id }));
+            self.remove_owned_tween(input_id);
         }
         Ok(json!(true))
+    }
+
+    /// Remove a tween/draw descriptor from both persisted state and runtime.
+    pub(crate) fn remove_owned_tween(&mut self, id: &str) {
+        self.remove_tween(id);
+        self.tweens.remove(id);
+        self.deltas.push("tweens/REMOVE_TWEEN", json!({ "id": id }));
     }
 
     /// Remove a tween descriptor by id from the opaque `tweens` slot.
@@ -3876,6 +3947,10 @@ impl Store {
             self.warn_expression_failure(failure, "compile");
         }
         failures
+    }
+
+    pub(crate) fn remove_expression_cache_entry(&mut self, input_id: &str) {
+        self.expression_cache.remove(input_id);
     }
 
     fn warn_expression_failure(&mut self, failure: &ExpressionFailure, kind: &str) {
@@ -5480,21 +5555,15 @@ fn number_field(params: &Map<String, Value>, key: &str) -> Option<f64> {
 
 /// A finite `f32` from a JSON value (`None` for absent/NaN/±∞).
 fn finite_f32(value: Option<&Value>) -> Option<f32> {
-    value
-        .and_then(Value::as_f64)
-        .filter(|number| number.is_finite())
-        .map(|number| number as f32)
+    value.and_then(Value::as_f64).and_then(|number| {
+        let converted = number as f32;
+        converted.is_finite().then_some(converted)
+    })
 }
 
 /// A scalar audio feature: absent → `None`; present but invalid → `Some(0)`.
 fn scalar_field(value: Option<&Value>) -> Option<f32> {
-    value.map(|value| {
-        value
-            .as_f64()
-            .filter(|number| number.is_finite())
-            .map(|number| number as f32)
-            .unwrap_or(0.0)
-    })
+    value.map(|value| finite_f32(Some(value)).unwrap_or(0.0))
 }
 
 /// A fixed-length `f32` array; a different length is ignored entirely.
@@ -5505,11 +5574,7 @@ fn fixed_f32_array<const N: usize>(value: Option<&Value>) -> Option<[f32; N]> {
     }
     let mut out = [0.0; N];
     for (slot, entry) in out.iter_mut().zip(entries) {
-        *slot = entry
-            .as_f64()
-            .filter(|number| number.is_finite())
-            .map(|number| number as f32)
-            .unwrap_or(0.0);
+        *slot = finite_f32(Some(entry)).unwrap_or(0.0);
     }
     Some(out)
 }
@@ -5519,11 +5584,7 @@ fn padded_f32_array<const N: usize>(value: Option<&Value>) -> Option<[f32; N]> {
     let entries = value?.as_array()?;
     let mut out = [0.0; N];
     for (slot, entry) in out.iter_mut().zip(entries) {
-        *slot = entry
-            .as_f64()
-            .filter(|number| number.is_finite())
-            .map(|number| number as f32)
-            .unwrap_or(0.0);
+        *slot = finite_f32(Some(entry)).unwrap_or(0.0);
     }
     Some(out)
 }
@@ -7882,6 +7943,58 @@ mod tests {
     }
 
     #[test]
+    fn finite_f32_rejects_json_numbers_that_overflow_the_audio_payload() {
+        assert_eq!(finite_f32(Some(&json!(1e100))), None);
+        assert_eq!(finite_f32(Some(&json!(-1e100))), None);
+        assert_eq!(scalar_field(Some(&json!(1e100))), Some(0.0));
+        assert_eq!(
+            fixed_f32_array::<3>(Some(&json!([1e100, 0.25, -1e100]))),
+            Some([0.0, 0.25, 0.0])
+        );
+        assert_eq!(
+            padded_f32_array::<3>(Some(&json!([1e100, 0.25, -1e100, 1.0]))),
+            Some([0.0, 0.25, 0.0])
+        );
+    }
+
+    #[test]
+    fn set_bands_never_stores_an_infinite_f32_from_finite_json() {
+        let mut store = Store::new();
+        store
+            .dispatch(
+                "meyda/SET_BANDS",
+                json!({"bass": 0.4, "lanes": vec![0.5; 12], "rms": 0.25}),
+            )
+            .expect("seed valid audio");
+
+        store
+            .dispatch(
+                "meyda/SET_BANDS",
+                json!({
+                    "bass": 1e100,
+                    "lanes": [1e100, 0.25, -1e100],
+                    "wave": [1e100, 0.5],
+                    "rms": 1e100,
+                    "sampleRate": 1e100
+                }),
+            )
+            .expect("overflowing finite JSON is sanitised");
+
+        let audio = store.audio();
+        assert_eq!(
+            audio.bass, 0.4,
+            "an invalid scalar preserves the previous band"
+        );
+        assert_eq!(audio.lanes, [0.5; 12], "wrong lengths preserve the grid");
+        assert_eq!(audio.wave[0], 0.0);
+        assert_eq!(audio.wave[1], 0.5);
+        assert_eq!(audio.features.rms, 0.0);
+        assert!(audio.sample_rate.is_finite());
+        assert!(audio.wave.iter().all(|value| value.is_finite()));
+        assert!(audio.freq_mag.iter().all(|value| value.is_finite()));
+    }
+
+    #[test]
     fn set_bands_derives_wave_from_the_byte_time_domain_fallback() {
         let mut store = Store::new();
         store
@@ -8225,6 +8338,38 @@ mod tests {
     }
 
     #[test]
+    fn kick_threshold_and_meter_slot_boundaries_are_exact() {
+        let mut store = Store::new();
+        store.beats.kick = false;
+        for (beat, expected) in [(0.499_999_97, false), (0.5, true), (0.500_000_06, true)] {
+            store.audio.beat = beat;
+            assert_eq!(store.kick(), expected, "beat {beat}");
+        }
+
+        let mut snapshot = engine_snapshot();
+        snapshot.bands = [0.25, 0.0, 0.0];
+        store.set_engine_audio(&snapshot, false, Duration::ZERO);
+        assert_eq!(delta_types(&mut store), vec!["meyda/SET_BANDS"]);
+
+        snapshot.bands[0] = 0.5;
+        store.set_engine_audio(&snapshot, false, Duration::from_millis(99));
+        assert!(store.drain_deltas().is_empty());
+        snapshot.bands[0] = 0.75;
+        store.set_engine_audio(&snapshot, false, Duration::from_millis(100));
+        let deltas = store.drain_deltas();
+        assert_eq!(deltas.len(), 1);
+        assert_eq!(deltas[0].payload["bass"], json!(0.75));
+
+        snapshot.bands[0] = 1.0;
+        store.set_engine_audio(&snapshot, false, Duration::from_millis(199));
+        assert!(store.drain_deltas().is_empty());
+        store.flush_link_deltas();
+        let deltas = store.drain_deltas();
+        assert_eq!(deltas.len(), 1);
+        assert_eq!(deltas[0].payload["bass"], json!(1.0));
+    }
+
+    #[test]
     fn engine_audio_meter_deltas_are_throttled_to_ten_hertz() {
         let mut store = Store::new();
         let mut snapshot = engine_snapshot();
@@ -8268,6 +8413,84 @@ mod tests {
         // `updateBpm` writes `calculatedBpm * data.length` for a per-row
         // duration: (3600 / 120) * 32 * 2.
         assert_eq!(store.state().tweens[0]["duration"], json!(1920));
+    }
+
+    #[test]
+    fn clearing_detected_bpm_rebuilds_bpm_tweens_to_the_fallback_clock() {
+        let mut store = Store::new();
+        store.state.tweens = json!([modv_engine::scene_link_defaults::default_link_tween(
+            "t1", None
+        )]);
+        store.reload_tweens();
+        let mut detected = engine_snapshot();
+        detected.bpm = Some(128.0);
+        store.set_engine_audio(&detected, false, Duration::ZERO);
+        assert_eq!(store.state().tweens[0]["duration"], json!(1800));
+
+        store.set_engine_audio(&engine_snapshot(), false, Duration::from_millis(4_999));
+        assert_eq!(store.bpm(), 128.0);
+        assert_eq!(store.state().tweens[0]["duration"], json!(1800));
+        store.set_engine_audio(&engine_snapshot(), false, Duration::from_millis(5_000));
+        assert_eq!(store.bpm(), 0.0);
+        assert_eq!(store.state().tweens[0]["duration"], json!(1920));
+    }
+
+    #[test]
+    fn switching_to_detector_and_disabling_capture_rebuild_bpm_tweens() {
+        let mut store = Store::new();
+        store.state.tweens = json!([modv_engine::scene_link_defaults::default_link_tween(
+            "t1", None
+        )]);
+        store.reload_tweens();
+        store
+            .dispatch("beats/SET_BPM_SOURCE", json!({"source": "manual"}))
+            .expect("manual source");
+        store
+            .dispatch("beats/setBpm", json!({"bpm": 90, "source": "manual"}))
+            .expect("manual bpm");
+        assert_eq!(store.state().tweens[0]["duration"], json!(2560));
+
+        store
+            .dispatch("beats/SET_BPM_SOURCE", json!({"source": "beatdetektor"}))
+            .expect("detector source");
+        assert_eq!(store.bpm(), 0.0);
+        assert_eq!(store.state().tweens[0]["duration"], json!(1920));
+
+        let mut detected = engine_snapshot();
+        detected.bpm = Some(128.0);
+        store.set_engine_audio(&detected, false, Duration::ZERO);
+        assert_eq!(store.state().tweens[0]["duration"], json!(1800));
+        store.disable_engine_audio();
+        assert_eq!(store.bpm(), 0.0);
+        assert_eq!(store.state().tweens[0]["duration"], json!(1920));
+        let audio = store.audio();
+        assert_eq!([audio.bass, audio.mid, audio.treble, audio.beat], [0.0; 4]);
+        assert!(audio.wave.iter().all(|value| *value == 0.0));
+        assert!(audio.lanes.iter().all(|value| *value == 0.0));
+        assert!(audio.cells.iter().all(|value| *value == 0.0));
+    }
+
+    #[test]
+    fn disabling_engine_audio_preserves_a_manual_tempo_and_its_tween_clock() {
+        let mut store = Store::new();
+        store.state.tweens = json!([modv_engine::scene_link_defaults::default_link_tween(
+            "t1", None
+        )]);
+        store.reload_tweens();
+        store
+            .dispatch("beats/SET_BPM_SOURCE", json!({"source": "manual"}))
+            .expect("manual source");
+        store
+            .dispatch("beats/setBpm", json!({"bpm": 90, "source": "manual"}))
+            .expect("manual bpm");
+        let mut detected = engine_snapshot();
+        detected.bpm = Some(128.0);
+        store.set_engine_audio(&detected, true, Duration::ZERO);
+        assert_eq!(store.bpm(), 90.0);
+        store.disable_engine_audio();
+        assert_eq!(store.bpm(), 90.0);
+        assert!(!store.kick());
+        assert_eq!(store.state().tweens[0]["duration"], json!(2560));
     }
 
     #[test]
@@ -9513,6 +9736,108 @@ mod tests {
     }
 
     #[test]
+    fn recreating_a_tween_link_as_meyda_drops_the_old_descriptor() {
+        let mut store = Store::new();
+        store
+            .dispatch(
+                "inputs/addInput",
+                json!({"id": "input-replace", "type": "action", "location": "modules/updateProp"}),
+            )
+            .expect("addInput");
+        store
+            .dispatch(
+                "inputs/createInputLink",
+                json!({
+                    "inputId": "input-replace",
+                    "type": "state",
+                    "location": "beats.kick",
+                    "source": "tween"
+                }),
+            )
+            .expect("create tween link");
+        store
+            .dispatch(
+                "tweens/createTween",
+                json!({"id": "input-replace", "data": [[0.0], [1.0]], "duration": 2.0}),
+            )
+            .expect("createTween");
+        store.drain_deltas();
+
+        store
+            .dispatch(
+                "inputs/createInputLink",
+                json!({
+                    "inputId": "input-replace",
+                    "type": "getter",
+                    "location": "meyda/getFeature",
+                    "args": ["mid"],
+                    "source": "meyda"
+                }),
+            )
+            .expect("replace tween link");
+
+        assert_eq!(
+            store.state().input_links["input-replace"].source.as_deref(),
+            Some("meyda")
+        );
+        assert_eq!(store.state().tweens, json!([]));
+        let deltas = store.drain_deltas();
+        assert!(
+            deltas
+                .iter()
+                .any(|delta| delta.r#type == "tweens/REMOVE_TWEEN")
+        );
+    }
+
+    #[test]
+    fn updating_a_draw_link_source_drops_the_old_curve_descriptor() {
+        let mut store = Store::new();
+        store
+            .dispatch(
+                "inputs/addInput",
+                json!({"id": "input-draw-replace", "type": "action", "location": "modules/updateProp"}),
+            )
+            .expect("addInput");
+        store
+            .dispatch(
+                "inputs/createInputLink",
+                json!({
+                    "inputId": "input-draw-replace",
+                    "type": "state",
+                    "location": "draw.get.value",
+                    "source": "draw"
+                }),
+            )
+            .expect("create draw link");
+        store.state.tweens = json!([{
+            "id": "input-draw-replace",
+            "data": [[0.0, 0.0], [1.0, 1.0]]
+        }]);
+        store.drain_deltas();
+
+        store
+            .dispatch(
+                "inputs/updateInputLink",
+                json!({"inputId": "input-draw-replace", "key": "source", "value": "meyda"}),
+            )
+            .expect("replace draw source");
+
+        assert_eq!(
+            store.state().input_links["input-draw-replace"]
+                .source
+                .as_deref(),
+            Some("meyda")
+        );
+        assert_eq!(store.state().tweens, json!([]));
+        let deltas = store.drain_deltas();
+        assert!(
+            deltas
+                .iter()
+                .any(|delta| delta.r#type == "tweens/REMOVE_TWEEN")
+        );
+    }
+
+    #[test]
     fn removing_a_draw_link_drops_the_curve_descriptor() {
         let mut store = Store::new();
         store
@@ -10093,6 +10418,244 @@ mod tests {
             .find(|delta| delta.r#type == "fonts/SET_LOCAL_FONTS")
             .expect("the mirror receives the font list");
         assert_eq!(echoed.payload, fonts);
+    }
+
+    #[test]
+    fn removing_a_group_releases_owned_links_tweens_and_expressions() {
+        let mut store = Store::new();
+        let group = store
+            .dispatch("groups/createGroup", json!({"name": "Layer"}))
+            .expect("group");
+        let group_id = group["id"].as_str().unwrap().to_string();
+        let module = store
+            .dispatch("modules/makeActiveModule", json!({"moduleName": "Bands"}))
+            .expect("module");
+        let module_id = module["$id"].as_str().unwrap().to_string();
+        store
+            .dispatch(
+                "groups/ADD_MODULE_TO_GROUP",
+                json!({"groupId": group_id, "moduleId": module_id}),
+            )
+            .expect("add module");
+        let prop = module["$props"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .find(|(_, descriptor)| descriptor.get("id").is_some())
+            .map(|(prop, _)| prop.clone())
+            .expect("Bands has a prop input");
+        let input_id = module["$props"][&prop]["id"].as_str().unwrap().to_string();
+        store
+            .dispatch(
+                "inputs/createInputLink",
+                json!({
+                    "inputId": input_id,
+                    "type": "state",
+                    "location": "beats.kick",
+                    "source": "tween"
+                }),
+            )
+            .expect("tween link");
+        store.state.tweens = json!([{
+            "id": input_id,
+            "data": [[0.0], [1.0]],
+            "duration": 3.0
+        }]);
+        let expression_id = store
+            .dispatch(
+                "expressions/create",
+                json!({"inputId": input_id, "expression": "value * 2"}),
+            )
+            .expect("expression")
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(store.expression_cache.has(&input_id));
+        store.drain_deltas();
+
+        store
+            .dispatch("groups/removeGroup", json!({"groupId": group_id}))
+            .expect("removeGroup");
+
+        assert!(!store.state().inputs.contains_key(&input_id));
+        assert!(!store.state().input_links.contains_key(&input_id));
+        assert_eq!(store.state().tweens, json!([]));
+        assert!(
+            store
+                .state()
+                .expressions
+                .values()
+                .all(|assignment| assignment.input_id != input_id)
+        );
+        assert!(!store.expression_cache.has(&input_id));
+        let snapshot = serde_json::to_string(&store.snapshot()).expect("snapshot serialises");
+        assert!(!snapshot.contains(&input_id));
+        assert!(!snapshot.contains(&expression_id));
+        let deltas = store.drain_deltas();
+        for name in [
+            "inputs/REMOVE_INPUT",
+            "tweens/REMOVE_TWEEN",
+            "expressions/REMOVE_EXPRESSION",
+        ] {
+            assert!(deltas.iter().any(|delta| delta.r#type == name), "{name}");
+        }
+    }
+
+    #[test]
+    fn duplicate_module_copies_component_input_links_and_expressions() {
+        let mut store = Store::new();
+        let group = store
+            .dispatch("groups/createGroup", json!({"name": "Text layer"}))
+            .expect("group");
+        let group_id = group["id"].as_str().unwrap().to_string();
+        let module = store
+            .dispatch("modules/makeActiveModule", json!({"moduleName": "Text"}))
+            .expect("module");
+        let module_id = module["$id"].as_str().unwrap().to_string();
+        store
+            .dispatch(
+                "groups/ADD_MODULE_TO_GROUP",
+                json!({"groupId": group_id, "moduleId": module_id}),
+            )
+            .expect("add module");
+        let parent = module["$props"]["fillColor"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let source_red = format!("{parent}-r");
+        store
+            .dispatch(
+                "inputs/createInputLink",
+                json!({
+                    "inputId": source_red,
+                    "type": "getter",
+                    "location": "meyda/getFeature",
+                    "args": ["bass"],
+                    "source": "meyda"
+                }),
+            )
+            .expect("component link");
+        store
+            .dispatch(
+                "expressions/create",
+                json!({"inputId": source_red, "expression": "value * 0.5"}),
+            )
+            .expect("component expression");
+
+        let duplicate = store
+            .dispatch(
+                "groups/duplicateModule",
+                json!({"groupId": group_id, "moduleId": module_id}),
+            )
+            .expect("duplicateModule");
+        let duplicate_parent = duplicate["$props"]["fillColor"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let duplicate_red = format!("{duplicate_parent}-r");
+        assert_ne!(source_red, duplicate_red);
+        assert!(store.state().inputs.contains_key(&duplicate_red));
+        let link = store
+            .state()
+            .input_links
+            .get(&duplicate_red)
+            .expect("duplicate component link");
+        assert_eq!(link.source.as_deref(), Some("meyda"));
+        assert_eq!(link.args, Some(vec![json!("bass")]));
+        assert!(store.state().expressions.values().any(|assignment| {
+            assignment.input_id == duplicate_red && assignment.expression == "value * 0.5"
+        }));
+    }
+
+    #[test]
+    fn duplicate_module_clones_tween_links_and_descriptors_independently() {
+        let mut store = Store::new();
+        let group = store
+            .dispatch("groups/createGroup", json!({"name": "Tween layer"}))
+            .expect("group");
+        let group_id = group["id"].as_str().unwrap().to_string();
+        let module = store
+            .dispatch("modules/makeActiveModule", json!({"moduleName": "Bands"}))
+            .expect("module");
+        let module_id = module["$id"].as_str().unwrap().to_string();
+        store
+            .dispatch(
+                "groups/ADD_MODULE_TO_GROUP",
+                json!({"groupId": group_id, "moduleId": module_id}),
+            )
+            .expect("add module");
+        let prop = module["$props"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .find(|(_, descriptor)| descriptor.get("id").is_some())
+            .map(|(prop, _)| prop.clone())
+            .expect("prop input");
+        let source_input = module["$props"][&prop]["id"].as_str().unwrap().to_string();
+        store
+            .dispatch(
+                "inputs/createInputLink",
+                json!({
+                    "inputId": source_input,
+                    "type": "state",
+                    "location": "beats.kick",
+                    "source": "tween"
+                }),
+            )
+            .expect("tween link");
+        store
+            .dispatch(
+                "tweens/createTween",
+                json!({
+                    "id": source_input,
+                    "data": [[0.0], [0.25], [1.0]],
+                    "duration": 4.0,
+                    "easing": "easeInOut"
+                }),
+            )
+            .expect("descriptor");
+
+        let duplicate = store
+            .dispatch(
+                "groups/duplicateModule",
+                json!({"groupId": group_id, "moduleId": module_id}),
+            )
+            .expect("duplicateModule");
+        let duplicate_input = duplicate["$props"][&prop]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let link = store
+            .state()
+            .input_links
+            .get(&duplicate_input)
+            .expect("duplicate tween link");
+        assert_eq!(
+            link.location.as_deref(),
+            Some(format!("tweens.tweens['{duplicate_input}'].value[0]").as_str())
+        );
+        let descriptors = tween_state_entries(&store.state().tweens);
+        let source = descriptors
+            .iter()
+            .find(|(id, descriptor)| {
+                id.as_deref() == Some(source_input.as_str())
+                    || descriptor.get("id").and_then(Value::as_str) == Some(source_input.as_str())
+            })
+            .map(|(_, value)| value)
+            .expect("source descriptor");
+        let copied = descriptors
+            .iter()
+            .find(|(id, descriptor)| {
+                id.as_deref() == Some(duplicate_input.as_str())
+                    || descriptor.get("id").and_then(Value::as_str)
+                        == Some(duplicate_input.as_str())
+            })
+            .map(|(_, value)| value)
+            .expect("copied descriptor");
+        assert_eq!(copied["data"], source["data"]);
+        assert_eq!(copied["duration"], source["duration"]);
+        assert_eq!(copied["easing"], source["easing"]);
+        assert_ne!(copied, source);
     }
 
     #[test]

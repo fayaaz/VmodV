@@ -890,7 +890,10 @@ pub fn downscale_thumbnail(
     rgba: Vec<u8>,
     max: (u32, u32),
 ) -> Option<Thumbnail> {
-    if width == 0 || height == 0 || rgba.len() != (width as usize) * (height as usize) * 4 {
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))?;
+    if width == 0 || height == 0 || rgba.len() != expected {
         return None;
     }
     let (max_width, max_height) = (max.0.max(1), max.1.max(1));
@@ -1468,6 +1471,19 @@ mod tests {
     }
 
     #[test]
+    fn downscale_thumbnail_rejects_extreme_dimensions_without_panicking() {
+        let result = std::panic::catch_unwind(|| {
+            downscale_thumbnail(u32::MAX, u32::MAX, Vec::new(), THUMBNAIL_MAX_SIZE)
+        });
+
+        assert!(
+            result.is_ok(),
+            "extreme dimensions must return None instead of panicking"
+        );
+        assert_eq!(result.unwrap(), None, "an empty buffer must be rejected");
+    }
+
+    #[test]
     fn a_palette_thumbnail_is_one_stripe_per_colour() {
         let thumbnail = palette_thumbnail(&[
             [255, 0, 0, 255],
@@ -1593,6 +1609,14 @@ mod tests {
         out
     }
 
+    fn mp4_box_extended(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
+        let mut out = 1u32.to_be_bytes().to_vec();
+        out.extend_from_slice(kind);
+        out.extend((content.len() as u64 + 16).to_be_bytes());
+        out.extend_from_slice(content);
+        out
+    }
+
     fn mvhd_content(timescale: u32, duration: u32) -> Vec<u8> {
         let mut content = vec![0u8; 4];
         content.extend([0u8; 8]);
@@ -1605,6 +1629,24 @@ mod tests {
     fn tkhd_content(width: u32, height: u32) -> Vec<u8> {
         let mut content = vec![0u8; 76];
         // tkhd v0 width/height are 16.16 fixed point.
+        content.extend((width << 16).to_be_bytes());
+        content.extend((height << 16).to_be_bytes());
+        content
+    }
+
+    fn mvhd_content_v1(timescale: u32, duration: u64) -> Vec<u8> {
+        let mut content = vec![1u8, 0, 0, 0];
+        content.extend([0u8; 16]); // 64-bit creation and modification times
+        content.extend(timescale.to_be_bytes());
+        content.extend(duration.to_be_bytes());
+        content.extend([0u8; 80]);
+        content
+    }
+
+    fn tkhd_content_v1(width: u32, height: u32) -> Vec<u8> {
+        let mut content = vec![1u8, 0, 0, 0];
+        content.extend([0u8; 16]); // 64-bit creation and modification times
+        content.extend([0u8; 68]);
         content.extend((width << 16).to_be_bytes());
         content.extend((height << 16).to_be_bytes());
         content
@@ -1629,6 +1671,107 @@ mod tests {
         assert_eq!(metadata.duration_ms, Some(12_500));
     }
 
+    #[test]
+    fn coverage_mp4_version_1_headers_supply_duration_and_resolution() {
+        let mut moov = mp4_box(b"mvhd", &mvhd_content_v1(90_000, 90_000));
+        let tkhd = mp4_box(b"tkhd", &tkhd_content_v1(3840, 2160));
+        moov.extend(mp4_box(b"trak", &tkhd));
+
+        let metadata = mp4_metadata(&mp4_box(b"moov", &moov)).expect("version 1 metadata");
+
+        assert_eq!((metadata.width, metadata.height), (3840, 2160));
+        assert_eq!(metadata.duration_ms, Some(1_000));
+    }
+
+    #[test]
+    fn coverage_mp4_extended_sizes_and_zero_timescale_are_handled() {
+        let mut moov = mp4_box_extended(b"mvhd", &mvhd_content(0, 12_500));
+        let tkhd = mp4_box_extended(b"tkhd", &tkhd_content(640, 360));
+        moov.extend(mp4_box_extended(b"trak", &tkhd));
+        let bytes = mp4_box_extended(b"moov", &moov);
+
+        let mut offset = 0;
+        let (kind, content) = next_mp4_box(&bytes, &mut offset).expect("extended moov");
+        assert_eq!(kind, b"moov");
+        assert_eq!(offset, bytes.len());
+        assert_eq!(content, moov.as_slice());
+
+        let metadata = mp4_metadata(&bytes).expect("extended box metadata");
+        assert_eq!((metadata.width, metadata.height), (640, 360));
+        assert_eq!(
+            metadata.duration_ms, None,
+            "a zero timescale cannot produce a finite duration"
+        );
+
+        let mut to_end = 0u32.to_be_bytes().to_vec();
+        to_end.extend_from_slice(b"free");
+        to_end.extend_from_slice(b"rest of file");
+        let mut offset = 0;
+        let (kind, content) = next_mp4_box(&to_end, &mut offset).expect("size-to-end box");
+        assert_eq!(kind, b"free");
+        assert_eq!(content, b"rest of file" as &[u8]);
+        assert_eq!(offset, to_end.len());
+    }
+
+    #[test]
+    fn coverage_mp4_malformed_and_truncated_boxes_are_rejected() {
+        let mut too_small = mp4_box(b"free", b"payload");
+        too_small[0..4].copy_from_slice(&7u32.to_be_bytes());
+        let mut past_end = mp4_box(b"free", b"payload");
+        past_end[0..4].copy_from_slice(&u32::MAX.to_be_bytes());
+        let mut extended_too_small = 1u32.to_be_bytes().to_vec();
+        extended_too_small.extend_from_slice(b"free");
+        extended_too_small.extend(15u64.to_be_bytes());
+        let mut extended_past_end = 1u32.to_be_bytes().to_vec();
+        extended_past_end.extend_from_slice(b"free");
+        extended_past_end.extend(u64::MAX.to_be_bytes());
+
+        let cases = [
+            Vec::new(),
+            vec![0u8; 7],
+            too_small,
+            past_end,
+            1u32.to_be_bytes().to_vec(),
+            extended_too_small,
+            extended_past_end,
+        ];
+        for bytes in cases {
+            let mut offset = 0;
+            assert!(
+                next_mp4_box(&bytes, &mut offset).is_none(),
+                "malformed box accepted: {bytes:?}"
+            );
+        }
+
+        let complete = sample_mp4(16);
+        for length in 0..complete.len() {
+            let mut offset = 0;
+            let _ = next_mp4_box(&complete[..length], &mut offset);
+        }
+        assert!(
+            mp4_metadata(&complete[..complete.len() - 1]).is_none(),
+            "a truncated top-level moov is not metadata"
+        );
+
+        let mut truncated_moov = mp4_box(b"mvhd", &mvhd_content(1000, 1_000));
+        truncated_moov[0..4].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(mp4_metadata(&mp4_box(b"moov", &truncated_moov)).is_none());
+    }
+
+    #[test]
+    fn coverage_mp4_invalid_trak_does_not_hide_a_later_valid_trak() {
+        let invalid_tkhd = mp4_box(b"tkhd", &tkhd_content(0, 1080));
+        let valid_tkhd = mp4_box(b"tkhd", &tkhd_content(1280, 720));
+        let mut moov = mp4_box(b"mvhd", &mvhd_content(1000, 2_000));
+        moov.extend(mp4_box(b"trak", &invalid_tkhd));
+        moov.extend(mp4_box(b"trak", &valid_tkhd));
+
+        let metadata = mp4_metadata(&mp4_box(b"moov", &moov)).expect("later valid trak");
+
+        assert_eq!((metadata.width, metadata.height), (1280, 720));
+        assert_eq!(metadata.duration_ms, Some(2_000));
+    }
+
     fn ebml_id(id: &[u8], content: &[u8]) -> Vec<u8> {
         let mut out = id.to_vec();
         assert!(content.len() < 127);
@@ -1650,12 +1793,117 @@ mod tests {
         ebml_id(&[0x18, 0x53, 0x80, 0x67], &[info, tracks].concat())
     }
 
+    fn ebml_size_vint(length: usize) -> Vec<u8> {
+        let mut width = 1usize;
+        while length >= (1usize << (7 * width)) - 1 {
+            width += 1;
+        }
+        assert!(width <= 8, "EBML test element is too large");
+        let value = length as u64 | (1u64 << (7 * width));
+        value.to_be_bytes()[8 - width..].to_vec()
+    }
+
+    fn ebml_element(id: &[u8], content: &[u8]) -> Vec<u8> {
+        let mut out = id.to_vec();
+        out.extend(ebml_size_vint(content.len()));
+        out.extend_from_slice(content);
+        out
+    }
+
+    fn webm_with_info(info: &[u8], width: u64, height: u64) -> Vec<u8> {
+        let video = ebml_element(
+            &[0xE0],
+            &[
+                ebml_element(&[0xB0], &width.to_be_bytes()),
+                ebml_element(&[0xBA], &height.to_be_bytes()),
+            ]
+            .concat(),
+        );
+        let track = ebml_element(&[0xAE], &video);
+        let tracks = ebml_element(&[0x16, 0x54, 0xAE, 0x6B], &track);
+        ebml_element(
+            &[0x18, 0x53, 0x80, 0x67],
+            &[ebml_element(&[0x15, 0x49, 0xA9, 0x66], info), tracks].concat(),
+        )
+    }
+
     #[test]
     fn webm_headers_supply_duration_and_resolution() {
         let metadata = webm_metadata(&sample_webm()).expect("webm metadata");
         assert_eq!(metadata.width, 1920);
         assert_eq!(metadata.height, 1080);
         assert_eq!(metadata.duration_ms, Some(12_500));
+    }
+
+    #[test]
+    fn coverage_webm_multibyte_vints_and_float32_duration_are_parsed() {
+        assert_eq!(
+            read_ebml_vint(&[0x42, 0x34], 0, true),
+            Some((0x4234, 2)),
+            "multi-byte IDs retain their marker"
+        );
+        assert_eq!(
+            read_ebml_vint(&[0x40, 0x7F], 0, false),
+            Some((127, 2)),
+            "multi-byte sizes strip their marker"
+        );
+        assert_eq!(
+            read_ebml_vint(&[0x10, 0x00, 0x00, 0x01], 0, false),
+            Some((1, 4))
+        );
+
+        let scale = ebml_element(&[0x2A, 0xD7, 0xB1], &500_000_000u32.to_be_bytes());
+        let duration = ebml_element(&[0x44, 0x89], &2.5f32.to_be_bytes());
+        let mut info = [scale, duration].concat();
+        // A Void child pushes Info and Segment past the one-byte size-vint
+        // boundary while remaining valid EBML the metadata reader can skip.
+        info.extend(ebml_element(&[0xEC], &[0u8; 140]));
+        let bytes = webm_with_info(&info, 1920, 1080);
+        assert!(bytes.len() > 127);
+
+        let metadata = webm_metadata(&bytes).expect("multi-byte EBML metadata");
+        assert_eq!((metadata.width, metadata.height), (1920, 1080));
+        assert_eq!(metadata.duration_ms, Some(1_250));
+    }
+
+    #[test]
+    fn coverage_webm_duration_defaults_scale_and_clamps_negative_values() {
+        let duration = ebml_element(&[0x44, 0x89], &12_500.0f64.to_be_bytes());
+        let metadata =
+            webm_metadata(&webm_with_info(&duration, 640, 360)).expect("default TimecodeScale");
+        assert_eq!(
+            metadata.duration_ms,
+            Some(12_500),
+            "WebM's default TimecodeScale is 1,000,000 ns"
+        );
+
+        let negative = ebml_element(&[0x44, 0x89], &(-3.5f64).to_be_bytes());
+        let metadata = webm_metadata(&webm_with_info(&negative, 640, 360))
+            .expect("negative duration still has dimensions");
+        assert_eq!(metadata.duration_ms, Some(0));
+    }
+
+    #[test]
+    fn coverage_webm_oversized_width_and_truncated_vints_are_rejected() {
+        let width = ebml_element(&[0xB0], &u64::MAX.to_be_bytes());
+        let video = ebml_element(
+            &[0xE0],
+            &[width, ebml_element(&[0xBA], &1080u64.to_be_bytes())].concat(),
+        );
+        let track = ebml_element(&[0xAE], &video);
+        let tracks = ebml_element(&[0x16, 0x54, 0xAE, 0x6B], &track);
+        let bytes = ebml_element(&[0x18, 0x53, 0x80, 0x67], &tracks);
+
+        assert!(
+            webm_metadata(&bytes).is_none(),
+            "a width outside u32 cannot become truncated metadata"
+        );
+        assert_eq!(read_ebml_vint(&[0x80], 0, false), Some((0, 1)));
+        assert_eq!(read_ebml_vint(&[0x40], 0, false), None);
+        assert_eq!(read_ebml_vint(&[0x80], 1, false), None);
+
+        let complete = sample_webm();
+        assert!(webm_metadata(&complete[..complete.len() - 1]).is_none());
     }
 
     #[test]

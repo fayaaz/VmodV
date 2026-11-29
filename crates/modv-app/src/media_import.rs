@@ -107,6 +107,10 @@ impl ImportReport {
 /// Returns `None` when `<userData>/vmodv-project.json` already records the
 /// profile. Otherwise the folders are scanned, the flag is persisted and the
 /// concise summary (plus one line per name collision) is logged.
+///
+/// The flag is only recorded once the scan was complete and the Scene list was
+/// written: a capped scan, a failed `scenes.json` write or an unwritable
+/// settings file leaves the profile retryable on the next launch.
 pub fn import_profile_documents_once(
     store: &mut Store,
     media_root: &Path,
@@ -118,13 +122,22 @@ pub fn import_profile_documents_once(
         return None;
     }
 
-    let report = import_profile_documents(store, media_root, profile);
-    settings.mark_documents_imported(profile);
-    if let Err(error) = settings.write_to(settings_path) {
-        eprintln!(
-            "ui: WARN could not record the {profile:?} document import in {}: {error}",
-            settings_path.display()
-        );
+    let (report, scenes_persisted) = import_profile_documents_inner(
+        store, media_root, profile,
+        // A previous attempt may have added Scenes whose write failed; the
+        // rescan then sees only existing ids, so persist on every attempt.
+        true,
+    );
+    if !report.truncated && scenes_persisted {
+        let mut updated = settings.clone();
+        updated.mark_documents_imported(profile);
+        match updated.write_to(settings_path) {
+            Ok(()) => *settings = updated,
+            Err(error) => eprintln!(
+                "ui: WARN could not record the {profile:?} document import in {}: {error}",
+                settings_path.display()
+            ),
+        }
     }
     for path in &report.name_collisions {
         eprintln!(
@@ -148,6 +161,21 @@ pub fn import_profile_documents(
     media_root: &Path,
     profile: &str,
 ) -> ImportReport {
+    let (report, _) = import_profile_documents_inner(store, media_root, profile, false);
+    report
+}
+
+/// Scan and import, reporting whether the Scene list reached `scenes.json`.
+///
+/// `persist_without_imports` makes the write unconditional so the one-time
+/// import can finish a Scene list left unwritten by an earlier failed attempt;
+/// the plain rescan only writes when it actually added a Scene.
+fn import_profile_documents_inner(
+    store: &mut Store,
+    media_root: &Path,
+    profile: &str,
+    persist_without_imports: bool,
+) -> (ImportReport, bool) {
     let mut report = ImportReport::default();
     let mut existing_ids: BTreeSet<String> = BTreeSet::new();
     let mut existing_names: BTreeSet<String> = BTreeSet::new();
@@ -237,10 +265,14 @@ pub fn import_profile_documents(
         }
     }
 
-    if imported_any && let Err(error) = store.persist_scenes() {
+    let mut scenes_persisted = true;
+    if (imported_any || persist_without_imports)
+        && let Err(error) = store.persist_scenes()
+    {
         eprintln!("ui: WARN could not persist the imported Scenes: {error}");
+        scenes_persisted = false;
     }
-    report
+    (report, scenes_persisted)
 }
 
 /// Walk one folder depth-first in sorted order, collecting `.json` documents.
@@ -475,6 +507,29 @@ mod tests {
         }
     }
 
+    fn empty_fixture(profile: &str) -> Fixture {
+        let root = temp_dir("modv-media-import-boundary");
+        let user_data = root.join("user-data");
+        let media_root = user_data.join("media");
+        create_profile(&media_root, profile).expect("profile");
+        let settings_path = user_data.join(PROJECT_SETTINGS_FILENAME);
+        let settings = ProjectSettings {
+            profile: profile.to_string(),
+            ..Default::default()
+        };
+        settings.write_to(&settings_path).expect("settings");
+        let store_path = user_data.join("engine-state.json");
+
+        Fixture {
+            root,
+            user_data,
+            media_root,
+            settings_path,
+            store: Store::with_state_path(Some(&store_path)),
+            settings,
+        }
+    }
+
     fn scene_ids(store: &Store) -> Vec<String> {
         store
             .scenes_state()
@@ -701,6 +756,259 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(fixture.root);
+    }
+
+    #[test]
+    fn coverage_import_name_collisions_follow_sorted_documents() {
+        let mut fixture = empty_fixture("default");
+        let scene_dir = fixture.media_root.join("default/scene");
+        // The extension is case-insensitive too. Document a.json sorts first,
+        // so its trimmed/case-folded name reserves the collision key.
+        write_json(
+            &scene_dir.join("a.JSON"),
+            &scene_document("scene-first", "  Shared Name  "),
+        );
+        write_json(
+            &scene_dir.join("b.json"),
+            &scene_document("scene-second", "shared name"),
+        );
+
+        let report = import_profile_documents(&mut fixture.store, &fixture.media_root, "default");
+
+        assert_eq!(report.imported, ["Shared Name"]);
+        assert_eq!(
+            report.name_collisions,
+            vec![scene_dir.join("b.json")],
+            "the later document loses the case/space-insensitive name collision"
+        );
+        assert_eq!(scene_ids(&fixture.store), ["scene-first"]);
+        assert_eq!(scene_names(&fixture.store), ["  Shared Name  "]);
+
+        let rerun = import_profile_documents(&mut fixture.store, &fixture.media_root, "default");
+        assert!(rerun.imported.is_empty());
+        assert_eq!(rerun.name_collisions, vec![scene_dir.join("b.json")]);
+        assert_eq!(scene_ids(&fixture.store), ["scene-first"]);
+
+        let _ = std::fs::remove_dir_all(fixture.root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn coverage_import_scan_respects_depth_symlink_and_utf8_boundaries() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let mut fixture = empty_fixture("default");
+        let scene_dir = fixture.media_root.join("default/scene");
+        let mut at_limit = scene_dir.clone();
+        for index in 0..MAX_SCAN_DEPTH {
+            at_limit = at_limit.join(format!("d{index}"));
+        }
+        write_json(
+            &at_limit.join("allowed.json"),
+            &scene_document("scene-at-limit", "At Limit"),
+        );
+        write_json(
+            &at_limit.join("d8/too-deep.json"),
+            &scene_document("scene-too-deep", "Too Deep"),
+        );
+        write_json(
+            &scene_dir.join("root.json"),
+            &scene_document("scene-root", "Root"),
+        );
+
+        let outside = fixture.root.join("outside");
+        write_json(
+            &outside.join("outside.json"),
+            &scene_document("scene-outside", "Outside"),
+        );
+        std::os::unix::fs::symlink(&outside, scene_dir.join("linked-directory"))
+            .expect("directory symlink");
+        std::os::unix::fs::symlink(scene_dir.join("root.json"), scene_dir.join("linked.json"))
+            .expect("file symlink");
+
+        let invalid_name = OsString::from_vec(b"invalid-\xff.json".to_vec());
+        write_json(
+            &scene_dir.join(invalid_name),
+            &scene_document("scene-invalid-name", "Invalid Name"),
+        );
+        std::fs::write(scene_dir.join("invalid-utf8.json"), b"{\xff}").expect("invalid utf8");
+        // Valid JSON that is not a Scene is still reported as a preset rather
+        // than being allowed to abort or corrupt the surrounding scan.
+        write_json(&scene_dir.join("not-a-scene.json"), &json!([]));
+
+        let report = import_profile_documents(&mut fixture.store, &fixture.media_root, "default");
+
+        assert_eq!(report.imported, ["At Limit", "Root"]);
+        assert_eq!(
+            report.skipped_invalid, 1,
+            "invalid UTF-8 contents are skipped"
+        );
+        assert_eq!(
+            report.presets, 1,
+            "non-Scene JSON is reported, not imported"
+        );
+        assert!(!report.truncated);
+        assert_eq!(
+            scene_ids(&fixture.store),
+            ["scene-at-limit", "scene-root"],
+            "depth+1, symlinks and non-UTF-8 filenames stay outside the import"
+        );
+
+        let _ = std::fs::remove_dir_all(fixture.root);
+    }
+
+    #[test]
+    fn coverage_import_document_cap_is_shared_across_folders() {
+        let fixture = empty_fixture("default");
+        let scene_dir = fixture.media_root.join("default/scene");
+        let preset_dir = fixture.media_root.join("default/preset");
+        for index in 0..MAX_DOCUMENTS {
+            std::fs::write(scene_dir.join(format!("scene-{index:04}.json")), "{}")
+                .expect("capped scene document");
+        }
+        std::fs::write(preset_dir.join("a-preset.json"), "{}").expect("preset document");
+        std::fs::write(preset_dir.join("z-preset.json"), "{}").expect("preset document");
+
+        let mut documents = Vec::new();
+        let mut report = ImportReport::default();
+        walk_documents(&scene_dir, 0, &mut documents, &mut report);
+        assert_eq!(documents.len(), MAX_DOCUMENTS);
+        assert!(!report.truncated, "exactly the cap is a complete scan");
+        assert_eq!(
+            documents.last(),
+            Some(&scene_dir.join(format!("scene-{:04}.json", MAX_DOCUMENTS - 1)))
+        );
+
+        walk_documents(&preset_dir, 0, &mut documents, &mut report);
+        assert_eq!(
+            documents.len(),
+            MAX_DOCUMENTS,
+            "the cap is global to the import"
+        );
+        assert!(report.truncated, "the next folder cannot exceed the cap");
+        assert!(documents.iter().all(|path| path.starts_with(&scene_dir)));
+
+        let _ = std::fs::remove_dir_all(fixture.root);
+    }
+
+    #[test]
+    fn coverage_truncated_or_unpersisted_imports_are_not_marked_complete() {
+        let mut truncated = empty_fixture("default");
+        let preset_dir = truncated.media_root.join("default/preset");
+        for index in 0..=MAX_DOCUMENTS {
+            std::fs::write(preset_dir.join(format!("preset-{index:04}.json")), "{}")
+                .expect("capped preset document");
+        }
+
+        let report = import_profile_documents_once(
+            &mut truncated.store,
+            &truncated.media_root,
+            "default",
+            &mut truncated.settings,
+            &truncated.settings_path,
+        )
+        .expect("truncated import still returns its report");
+        assert!(report.truncated);
+        assert_eq!(report.presets, MAX_DOCUMENTS);
+        let truncated_marked_complete = truncated.settings.documents_imported("default");
+
+        let mut unpersisted = empty_fixture("default");
+        let blocked_parent = unpersisted.root.join("blocked-parent");
+        std::fs::write(&blocked_parent, "not a directory").expect("block persistence");
+        unpersisted.store.scenes_path = Some(blocked_parent.join("scenes.json"));
+        write_json(
+            &unpersisted
+                .media_root
+                .join("default/scene/recoverable.json"),
+            &scene_document("scene-recoverable", "Recoverable"),
+        );
+
+        let report = import_profile_documents_once(
+            &mut unpersisted.store,
+            &unpersisted.media_root,
+            "default",
+            &mut unpersisted.settings,
+            &unpersisted.settings_path,
+        )
+        .expect("failed persistence still returns its report");
+        assert_eq!(report.imported, ["Recoverable"]);
+        assert!(!blocked_parent.join("scenes.json").exists());
+        let unpersisted_marked_complete = unpersisted.settings.documents_imported("default");
+
+        let mut unrecorded = empty_fixture("default");
+        let blocked_settings_parent = unrecorded.root.join("blocked-settings-parent");
+        std::fs::write(&blocked_settings_parent, "not a directory").expect("block settings write");
+        unrecorded.settings_path = blocked_settings_parent.join(PROJECT_SETTINGS_FILENAME);
+        import_profile_documents_once(
+            &mut unrecorded.store,
+            &unrecorded.media_root,
+            "default",
+            &mut unrecorded.settings,
+            &unrecorded.settings_path,
+        )
+        .expect("failed settings write still returns its report");
+        let unrecorded_marked_complete = unrecorded.settings.documents_imported("default");
+
+        // Repair each failure and prove the one-time guard did not permanently
+        // suppress the retry. The Scene-persistence case must also finish the
+        // pending write even though the idempotent rescan sees the id already.
+        std::fs::remove_file(preset_dir.join(format!("preset-{MAX_DOCUMENTS:04}.json")))
+            .expect("remove overflowing preset");
+        let truncated_retry = import_profile_documents_once(
+            &mut truncated.store,
+            &truncated.media_root,
+            "default",
+            &mut truncated.settings,
+            &truncated.settings_path,
+        );
+        let truncated_retried = truncated_retry.is_some_and(|report| {
+            !report.truncated
+                && report.presets == MAX_DOCUMENTS
+                && truncated.settings.documents_imported("default")
+        });
+
+        std::fs::remove_file(&blocked_parent).expect("repair Scene persistence path");
+        let unpersisted_retry = import_profile_documents_once(
+            &mut unpersisted.store,
+            &unpersisted.media_root,
+            "default",
+            &mut unpersisted.settings,
+            &unpersisted.settings_path,
+        );
+        let unpersisted_retried = unpersisted_retry.is_some()
+            && blocked_parent.join("scenes.json").is_file()
+            && unpersisted.settings.documents_imported("default");
+
+        std::fs::remove_file(&blocked_settings_parent).expect("repair settings path");
+        let unrecorded_retry = import_profile_documents_once(
+            &mut unrecorded.store,
+            &unrecorded.media_root,
+            "default",
+            &mut unrecorded.settings,
+            &unrecorded.settings_path,
+        );
+        let unrecorded_retried = unrecorded_retry.is_some()
+            && ProjectSettings::read_from(&unrecorded.settings_path)
+                .expect("read repaired settings")
+                .is_some_and(|settings| settings.documents_imported("default"));
+
+        assert_eq!(
+            [
+                truncated_marked_complete,
+                unpersisted_marked_complete,
+                unrecorded_marked_complete,
+                truncated_retried,
+                unpersisted_retried,
+                unrecorded_retried,
+            ],
+            [false, false, false, true, true, true],
+            "a capped scan, unpersisted Scene list or unrecordable completion flag must remain retryable"
+        );
+
+        let _ = std::fs::remove_dir_all(truncated.root);
+        let _ = std::fs::remove_dir_all(unpersisted.root);
+        let _ = std::fs::remove_dir_all(unrecorded.root);
     }
 
     #[test]

@@ -360,15 +360,31 @@ mod tests {
     #[test]
     fn legacy_native_project_filename_is_read_as_a_fallback() {
         let root = temp_dir("modv-project-compat");
-        let legacy = root.join("vmodv-project.json");
+        let legacy = root.join("native-project.json");
         let saved = ProjectSettings {
             profile: "live".to_string(),
             ..Default::default()
         };
         saved.write_to(&legacy).expect("write legacy project");
         let current = root.join(PROJECT_SETTINGS_FILENAME);
+        assert!(!current.exists(), "fallback setup writes no current file");
         assert_eq!(
             ProjectSettings::read_from(&current).expect("read legacy project"),
+            Some(saved.clone())
+        );
+        let current_saved = ProjectSettings {
+            profile: "current".to_string(),
+            ..Default::default()
+        };
+        current_saved
+            .write_to(&current)
+            .expect("write current project");
+        assert_eq!(
+            ProjectSettings::read_from(&current).expect("read current project"),
+            Some(current_saved)
+        );
+        assert_eq!(
+            ProjectSettings::read_from(&legacy).expect("legacy remains intact"),
             Some(saved)
         );
         let _ = std::fs::remove_dir_all(root);

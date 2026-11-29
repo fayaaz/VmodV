@@ -353,12 +353,25 @@ mod tests {
     #[test]
     fn legacy_native_audio_filename_is_read_as_a_fallback() {
         let (directory, _path) = temp_path();
-        let legacy = directory.join("vmodv-audio.json");
+        let legacy = directory.join("native-audio.json");
         let saved = settings("input", Some("alsa:usb"));
         saved.write_to(&legacy).expect("write legacy audio");
         let current = directory.join(AUDIO_SETTINGS_FILENAME);
+        assert!(!current.exists(), "fallback setup writes no current file");
         assert_eq!(
             AudioSettings::read_from(&current).expect("read legacy audio"),
+            Some(saved.clone())
+        );
+        let current_saved = settings("system", None);
+        current_saved
+            .write_to(&current)
+            .expect("write current audio");
+        assert_eq!(
+            AudioSettings::read_from(&current).expect("read current audio"),
+            Some(current_saved)
+        );
+        assert_eq!(
+            AudioSettings::read_from(&legacy).expect("legacy remains intact"),
             Some(saved)
         );
         let _ = std::fs::remove_dir_all(directory);
@@ -462,6 +475,21 @@ mod tests {
             vec![
                 (AudioSourceSelection::System, None),
                 (AudioSourceSelection::Input, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_initial_plan_deduplicates_a_persisted_default_input() {
+        let saved = AudioSettings {
+            source: "input".to_string(),
+            device: None,
+        };
+        assert_eq!(
+            initial_plan(AudioSourceSelection::Renderer, None, false, Some(&saved)),
+            vec![
+                (AudioSourceSelection::Input, None),
+                (AudioSourceSelection::System, None),
             ]
         );
     }

@@ -2652,7 +2652,23 @@ impl Store {
     }
 
     fn remove_input(&mut self, input_id: &str) {
-        self.state.input_links.shift_remove(input_id);
+        let link = self.state.input_links.shift_remove(input_id);
+        if source_uses_tween_descriptor(link.as_ref().and_then(|link| link.source.as_deref())) {
+            self.remove_owned_tween(input_id);
+        }
+        let expression_ids: Vec<String> = self
+            .state
+            .expressions
+            .iter()
+            .filter(|(_, assignment)| assignment.input_id == input_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in expression_ids {
+            self.state.expressions.shift_remove(&id);
+            self.remove_expression_cache_entry(input_id);
+            self.deltas
+                .push("expressions/REMOVE_EXPRESSION", json!({ "id": id }));
+        }
         self.state.inputs.shift_remove(input_id);
         self.deltas
             .push("inputs/REMOVE_INPUT_LINK", json!({ "inputId": input_id }));
@@ -6751,6 +6767,85 @@ mod tests {
         assert_eq!(other.scenes_state().scenes.len(), 1);
         assert_eq!(other.scenes_state().scenes[0]["id"], json!("scene-a"));
         assert_eq!(other.scenes_state().performance["order"], json!("random"));
+    }
+
+    #[test]
+    fn playlist_merge_preserves_runtime_config_and_invalid_import_is_atomic() {
+        let mut store = Store::new();
+        seed_scene(&mut store, two_row_scene("scene-a"));
+        store
+            .dispatch(
+                "scenes/updatePerformance",
+                json!({
+                    "config": {
+                        "enabled": true,
+                        "currentSceneId": "scene-a",
+                        "rowNames": ["Background"],
+                        "order": "in-order"
+                    }
+                }),
+            )
+            .expect("performance");
+        store.drain_deltas();
+        let playlist = json!({
+            "type": "modv-scenes-playlist",
+            "version": 1,
+            "scenes": [two_row_scene("scene-b")],
+            "performance": {"order": "random"}
+        });
+
+        store
+            .dispatch(
+                "scenes/importPlaylist",
+                json!({"playlist": playlist, "mode": "merge"}),
+            )
+            .expect("merge import");
+        assert_eq!(
+            store
+                .scenes_state()
+                .scenes
+                .iter()
+                .map(|scene| scene["id"].as_str())
+                .collect::<Vec<_>>(),
+            vec![Some("scene-a"), Some("scene-b")]
+        );
+        let performance = &store.scenes_state().performance;
+        assert_eq!(performance["enabled"], json!(true));
+        assert_eq!(performance["currentSceneId"], json!("scene-a"));
+        assert_eq!(performance["rowNames"], json!(["Background"]));
+        assert_eq!(performance["order"], json!("random"));
+        let deltas = store.drain_deltas();
+        assert!(
+            deltas
+                .iter()
+                .any(|delta| delta.r#type == "scenes/REPLACE_SCENES")
+        );
+        assert!(
+            deltas
+                .iter()
+                .any(|delta| delta.r#type == "scenes/UPDATE_PERFORMANCE")
+        );
+
+        let scenes_before = store.scenes_state().scenes.clone();
+        let performance_before = store.scenes_state().performance.clone();
+        let revision_before = store.scene_list_revision();
+        assert!(
+            store
+                .dispatch("scenes/importPlaylist", json!({"mode": "merge"}))
+                .is_err()
+        );
+        assert!(
+            store
+                .dispatch(
+                    "scenes/importPlaylist",
+                    json!({"playlist": json!({"scenes": "bad"})})
+                )
+                .is_err()
+        );
+        assert_eq!(store.scenes_state().scenes, scenes_before);
+        assert_eq!(store.scenes_state().performance, performance_before);
+        assert_eq!(store.scene_list_revision(), revision_before);
+        assert!(store.drain_deltas().is_empty());
     }
 
     #[test]

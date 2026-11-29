@@ -245,6 +245,10 @@ pub struct QueuedRequest {
     /// The parsed command.
     pub command: Command,
     client: u64,
+    /// Monotonic per-client order assigned by the socket thread. The reply
+    /// carries it back so responses can be written in request order even when
+    /// the winit loop answers them out of order.
+    seq: u64,
     reply: Sender<Reply>,
 }
 
@@ -255,6 +259,7 @@ impl QueuedRequest {
         self.reply
             .send(Reply {
                 client: self.client,
+                seq: self.seq,
                 line: response_line(&self.id, &result),
             })
             .is_ok()
@@ -266,6 +271,7 @@ impl QueuedRequest {
 #[allow(dead_code)]
 struct Reply {
     client: u64,
+    seq: u64,
     line: String,
 }
 
@@ -277,7 +283,10 @@ pub fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<u6
     if width == 0 || height == 0 {
         return Err("screenshot dimensions must be non-zero".to_string());
     }
-    let expected = width as usize * height as usize * 4;
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| format!("screenshot dimensions {width}x{height} are too large"))?;
     if rgba.len() != expected {
         return Err(format!(
             "screenshot buffer is {} bytes, expected {expected} for {width}x{height} RGBA",
@@ -481,41 +490,105 @@ struct Client {
     stream: UnixStream,
     input: Vec<u8>,
     output: VecDeque<u8>,
-    /// One slot per received line, filled when its response is ready. This
-    /// keeps responses in request order even when a parse error is known
-    /// immediately and a store request waits for the next frame.
-    responses: VecDeque<Option<String>>,
+    /// One slot per received line, keyed by request sequence and filled when
+    /// its response is ready. This keeps responses in request order even when
+    /// a parse error is known immediately and a store request waits for the
+    /// next frame, or the winit loop answers requests out of order.
+    responses: VecDeque<(u64, Option<String>)>,
+    /// Sequence assigned to the next line read from this client.
+    next_seq: u64,
     closed: bool,
 }
 
 #[cfg(unix)]
 impl Client {
-    fn expect_response(&mut self) {
-        self.responses.push_back(None);
+    fn reserve_seq(&mut self) -> u64 {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        seq
+    }
+
+    fn expect_response(&mut self, seq: u64) {
+        self.responses.push_back((seq, None));
     }
 
     fn queue_immediate(&mut self, line: String) {
-        self.responses.push_back(Some(line));
+        let seq = self.reserve_seq();
+        self.responses.push_back((seq, Some(line)));
         self.drain_responses();
     }
 
-    fn deliver(&mut self, line: String) {
-        if let Some(slot) = self.responses.iter_mut().find(|slot| slot.is_none()) {
-            *slot = Some(line);
+    fn deliver(&mut self, seq: u64, line: String) {
+        if let Some(slot) = self
+            .responses
+            .iter_mut()
+            .find(|(slot_seq, _)| *slot_seq == seq)
+        {
+            slot.1 = Some(line);
         } else {
             // Should be unreachable (one reply per request); keep the line
             // rather than dropping it if a bug ever answers twice.
-            self.responses.push_back(Some(line));
+            self.responses.push_back((seq, Some(line)));
         }
         self.drain_responses();
     }
 
     fn drain_responses(&mut self) {
-        while matches!(self.responses.front(), Some(Some(_))) {
-            if let Some(Some(line)) = self.responses.pop_front() {
+        while matches!(self.responses.front(), Some((_, Some(_)))) {
+            if let Some((_, Some(line))) = self.responses.pop_front() {
                 self.send_line(&line);
             }
         }
+    }
+
+    /// Split every complete line out of the input buffer and queue it.
+    ///
+    /// The byte limit applies to each individual line (and bounds an
+    /// unterminated partial line), never to the aggregate buffer, so a client
+    /// sending many valid requests is not disconnected by their total size.
+    /// Returns `false` when the request channel is gone, which is fatal for
+    /// the server.
+    fn process_input(&mut self, requests: &Sender<QueuedRequest>, reply: &Sender<Reply>) -> bool {
+        while let Some(position) = self.input.iter().position(|byte| *byte == b'\n') {
+            let line_len = position;
+            let line: Vec<u8> = self.input.drain(..=position).collect();
+            if line_len > MAX_LINE_BYTES {
+                self.closed = true;
+                return true;
+            }
+            let text = String::from_utf8_lossy(&line[..line.len() - 1]);
+            let text = text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            match parse_request(text) {
+                Ok(request) => {
+                    let seq = self.reserve_seq();
+                    self.expect_response(seq);
+                    // A disconnected winit loop is a fatal condition for the
+                    // server: stop accepting and let Drop clean up.
+                    if requests
+                        .send(QueuedRequest {
+                            id: request.id,
+                            command: request.command,
+                            client: self.id,
+                            seq,
+                            reply: reply.clone(),
+                        })
+                        .is_err()
+                    {
+                        return false;
+                    }
+                }
+                Err(error) => {
+                    self.queue_immediate(response_line(&error.id, &Err(error.message)));
+                }
+            }
+        }
+        if self.input.len() > MAX_LINE_BYTES {
+            self.closed = true;
+        }
+        true
     }
 
     fn send_line(&mut self, line: &str) {
@@ -578,6 +651,7 @@ fn serve(
                         input: Vec::new(),
                         output: VecDeque::new(),
                         responses: VecDeque::new(),
+                        next_seq: 0,
                         closed: false,
                     });
                     next_client += 1;
@@ -602,8 +676,10 @@ fn serve(
                     }
                     Ok(read) => {
                         client.input.extend_from_slice(&scratch[..read]);
-                        if client.input.len() > MAX_LINE_BYTES {
-                            client.closed = true;
+                        if !client.process_input(&requests, &reply_tx) {
+                            return;
+                        }
+                        if client.closed {
                             break;
                         }
                     }
@@ -615,41 +691,12 @@ fn serve(
                     }
                 }
             }
-            while let Some(position) = client.input.iter().position(|byte| *byte == b'\n') {
-                let line: Vec<u8> = client.input.drain(..=position).collect();
-                let text = String::from_utf8_lossy(&line[..line.len() - 1]);
-                let text = text.trim();
-                if text.is_empty() {
-                    continue;
-                }
-                match parse_request(text) {
-                    Ok(request) => {
-                        client.expect_response();
-                        // A disconnected winit loop is a fatal condition for
-                        // the server: stop accepting and let Drop clean up.
-                        if requests
-                            .send(QueuedRequest {
-                                id: request.id,
-                                command: request.command,
-                                client: client.id,
-                                reply: reply_tx.clone(),
-                            })
-                            .is_err()
-                        {
-                            return;
-                        }
-                    }
-                    Err(error) => {
-                        client.queue_immediate(response_line(&error.id, &Err(error.message)));
-                    }
-                }
-            }
         }
 
         // 3. Move replies from the winit loop onto their client's buffer.
         while let Ok(reply) = replies.try_recv() {
             if let Some(client) = clients.iter_mut().find(|client| client.id == reply.client) {
-                client.deliver(reply.line);
+                client.deliver(reply.seq, reply.line);
             }
         }
         // 4. A flush request waits until the reply channel has been drained
@@ -664,7 +711,7 @@ fn serve(
         if let Some(ack) = pending_flush.take() {
             while let Ok(reply) = replies.try_recv() {
                 if let Some(client) = clients.iter_mut().find(|client| client.id == reply.client) {
-                    client.deliver(reply.line);
+                    client.deliver(reply.seq, reply.line);
                 }
             }
             for client in &mut clients {
@@ -681,7 +728,7 @@ fn serve(
     // Best effort final flush; Drop follows immediately.
     while let Ok(reply) = replies.try_recv() {
         if let Some(client) = clients.iter_mut().find(|client| client.id == reply.client) {
-            client.deliver(reply.line);
+            client.deliver(reply.seq, reply.line);
         }
     }
     for client in &mut clients {
@@ -822,6 +869,264 @@ mod tests {
 
         let error = write_png(&path, 2, 2, &[0; 4]).expect_err("short buffer");
         assert!(error.contains("expected 16"), "{error}");
+    }
+
+    #[test]
+    fn write_png_rejects_extreme_dimensions_without_panicking() {
+        let dir = temp_dir("png-extreme");
+        let path = dir.join("frame.png");
+        let result = std::panic::catch_unwind(|| write_png(&path, u32::MAX, u32::MAX, &[]));
+
+        assert!(result.is_ok(), "extreme dimensions must return an error");
+        assert!(result.unwrap().is_err(), "an empty buffer must be rejected");
+        assert!(
+            !path.exists(),
+            "a rejected screenshot must not create a file"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    fn start_server(tag: &str) -> (PathBuf, ControlServer) {
+        let dir = temp_dir(tag);
+        let path = dir.join("control.sock");
+        let server = ControlServer::bind(&path).expect("bind control server");
+        (dir, server)
+    }
+
+    #[cfg(unix)]
+    fn wait_for_requests(server: &ControlServer, count: usize) -> Vec<QueuedRequest> {
+        let mut requests = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while requests.len() < count && Instant::now() < deadline {
+            while let Some(request) = server.try_recv() {
+                requests.push(request);
+            }
+            if requests.len() < count {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert_eq!(requests.len(), count, "timed out waiting for requests");
+        requests
+    }
+
+    #[cfg(unix)]
+    fn padded_request(id: Value, length: usize) -> Vec<u8> {
+        let mut line = serde_json::to_vec(&json!({
+            "id": id,
+            "cmd": "dispatch",
+            "action": "scenes/tick"
+        }))
+        .expect("serialise request");
+        assert!(line.len() <= length, "request prefix exceeds {length}");
+        line.resize(length, b' ');
+        line
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn server_keeps_reverse_async_replies_in_request_order() {
+        let (dir, server) = start_server("reply-order");
+        let mut client = UnixStream::connect(server.path()).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        client
+            .write_all(b"{\"id\":1,\"cmd\":\"state\"}\n{\"id\":2,\"cmd\":\"state\"}\n{\"id\":3,\"cmd\":\"state\"}\n")
+            .expect("write requests");
+
+        let requests = wait_for_requests(&server, 3);
+        assert_eq!(
+            requests
+                .iter()
+                .map(|request| &request.id)
+                .collect::<Vec<_>>(),
+            vec![&json!(1), &json!(2), &json!(3)]
+        );
+        for request in requests.into_iter().rev() {
+            let id = request.id.clone();
+            assert!(request.respond(Ok(json!({"echo": id}))));
+        }
+
+        let mut reader = BufReader::new(client);
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("ordered response");
+            let response: Value = serde_json::from_str(line.trim_end()).expect("response JSON");
+            assert_eq!(response["ok"], json!(true));
+            ids.push(response["id"].clone());
+        }
+        assert_eq!(ids, vec![json!(1), json!(2), json!(3)]);
+
+        drop(reader);
+        drop(server);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn server_accepts_fragmented_lines_and_ignores_blank_lines() {
+        let (dir, server) = start_server("framing-fragmented");
+        let mut client = UnixStream::connect(server.path()).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        let mut wire = b"\n \t\r\n".to_vec();
+        wire.extend_from_slice(b"{\"id\":51,\"cmd\":\"state\"}\n");
+        for chunk in wire.chunks(3) {
+            client.write_all(chunk).expect("write fragment");
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let mut requests = wait_for_requests(&server, 1);
+        let request = requests.pop().expect("one non-blank request");
+        assert_eq!(request.id, json!(51));
+        assert_eq!(request.command, Command::State);
+        assert!(request.respond(Ok(json!({"connected": true}))));
+
+        let mut reader = BufReader::new(client);
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("response");
+        let response: Value = serde_json::from_str(line.trim_end()).expect("response JSON");
+        assert_eq!(response["id"], json!(51));
+
+        drop(reader);
+        drop(server);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn server_accepts_a_line_exactly_at_the_byte_limit() {
+        let (dir, server) = start_server("framing-exact-limit");
+        let mut client = UnixStream::connect(server.path()).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        let mut line = padded_request(json!(61), MAX_LINE_BYTES);
+        line.push(b'\n');
+        let written = client.write_all(&line);
+
+        let mut requests = wait_for_requests(&server, 1);
+        written.expect("an exactly-limit line must be accepted");
+        let request = requests.pop().expect("exactly-limit request");
+        assert_eq!(request.id, json!(61));
+        assert_eq!(
+            request.command,
+            Command::Dispatch {
+                action: "scenes/tick".to_string(),
+                payload: Value::Null,
+            }
+        );
+        assert!(request.respond(Ok(json!({"accepted": true}))));
+
+        let mut reader = BufReader::new(client);
+        let mut line = String::new();
+        let read = reader
+            .read_line(&mut line)
+            .expect("read exactly-limit response");
+        assert!(
+            read > 0,
+            "an exactly-limit line must keep the connection open"
+        );
+        let response: Value = serde_json::from_str(line.trim_end()).expect("response JSON");
+        assert_eq!(response["id"], json!(61));
+
+        drop(reader);
+        drop(server);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn server_accepts_multiple_valid_lines_whose_aggregate_exceeds_the_limit() {
+        let (dir, server) = start_server("framing-aggregate");
+        let mut client = UnixStream::connect(server.path()).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        let mut wire = padded_request(json!(71), MAX_LINE_BYTES - 1);
+        wire.push(b'\n');
+        wire.extend_from_slice(b"{\"id\":72,\"cmd\":\"ping\"}\n");
+        assert!(wire.len() > MAX_LINE_BYTES);
+        let written = client.write_all(&wire);
+
+        let mut requests = wait_for_requests(&server, 2);
+        written.expect("individually-valid lines must not be capped by their aggregate");
+        assert_eq!(
+            requests
+                .iter()
+                .map(|request| &request.id)
+                .collect::<Vec<_>>(),
+            vec![&json!(71), &json!(72)]
+        );
+        assert_eq!(requests[1].command, Command::Ping);
+        for request in requests.drain(..) {
+            assert!(request.respond(Ok(json!({"accepted": true}))));
+        }
+
+        let mut reader = BufReader::new(client);
+        for expected in [json!(71), json!(72)] {
+            let mut line = String::new();
+            let read = reader
+                .read_line(&mut line)
+                .expect("read aggregate response");
+            assert!(read > 0, "valid lines must keep the connection open");
+            let response: Value = serde_json::from_str(line.trim_end()).expect("response JSON");
+            assert_eq!(response["id"], expected);
+        }
+
+        drop(reader);
+        drop(server);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn server_rejects_a_single_line_over_the_byte_limit() {
+        let (dir, server) = start_server("framing-over-limit");
+        let mut client = UnixStream::connect(server.path()).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        let mut line = padded_request(json!(81), MAX_LINE_BYTES + 1);
+        line.push(b'\n');
+        let _ = client.write_all(&line);
+
+        let mut requests = Vec::new();
+        let mut eof = false;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !eof && Instant::now() < deadline {
+            while let Some(request) = server.try_recv() {
+                requests.push(request);
+            }
+            let mut byte = [0u8; 1];
+            match client.read(&mut byte) {
+                Ok(0) => eof = true,
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
+                    ) =>
+                {
+                    eof = true;
+                }
+                Err(error) => panic!("could not read rejected connection: {error}"),
+            }
+            if !eof {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert!(requests.is_empty(), "an over-limit line must not be queued");
+        assert!(eof, "an over-limit line must close the connection");
+
+        drop(client);
+        drop(server);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[cfg(unix)]

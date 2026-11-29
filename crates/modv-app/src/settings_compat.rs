@@ -50,12 +50,27 @@ mod tests {
     fn uses_the_legacy_file_only_when_the_new_file_is_absent() {
         let root = dir("fallback");
         let current = root.join("vmodv-layout.json");
-        let legacy = root.join("vmodv-layout.json");
-        std::fs::write(&legacy, "{}").expect("write legacy");
+        let legacy = root.join("native-layout.json");
+        std::fs::write(&legacy, r#"{"source":"legacy"}"#).expect("write legacy");
 
+        assert!(
+            !current.exists(),
+            "the fallback setup writes no current file"
+        );
+        let files: Vec<String> = std::fs::read_dir(&root)
+            .expect("read temp dir")
+            .map(|entry| {
+                entry
+                    .expect("directory entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(files, vec!["native-layout.json"]);
         assert_eq!(read_path(&current), legacy);
 
-        std::fs::write(&current, "{}").expect("write current");
+        std::fs::write(&current, r#"{"source":"current"}"#).expect("write current");
         assert_eq!(read_path(&current), current);
 
         let _ = std::fs::remove_dir_all(root);

@@ -513,13 +513,45 @@ mod tests {
 
     #[test]
     fn legacy_native_layout_filename_is_read_as_a_fallback() {
-        let (directory, _path) = temp_path();
-        let legacy = directory.join("vmodv-layout.json");
+        let (directory, current) = temp_path();
+        let legacy = directory.join("native-layout.json");
         let saved = LayoutSettings::default();
         saved.write_to(&legacy).expect("write legacy layout");
-        let current = directory.join(LAYOUT_SETTINGS_FILENAME);
+
+        assert!(
+            !current.exists(),
+            "the fallback setup writes no current file"
+        );
+        let files: Vec<String> = std::fs::read_dir(&directory)
+            .expect("read temp dir")
+            .map(|entry| {
+                entry
+                    .expect("directory entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(files, vec!["native-layout.json"]);
         assert_eq!(
             LayoutSettings::read_from(&current).expect("read legacy layout"),
+            Some(saved.clone())
+        );
+
+        let current_saved = LayoutSettings {
+            groups_width: 333.0,
+            ..LayoutSettings::default()
+        };
+        current_saved
+            .write_to(&current)
+            .expect("write current layout");
+        assert_eq!(
+            LayoutSettings::read_from(&current).expect("read current layout"),
+            Some(current_saved),
+            "the current file takes precedence over the legacy file"
+        );
+        assert_eq!(
+            LayoutSettings::read_from(&legacy).expect("read unchanged legacy layout"),
             Some(saved)
         );
         let _ = std::fs::remove_dir_all(directory);
@@ -700,6 +732,115 @@ mod tests {
             (centre - MIN_CENTRE_WIDTH * 600.0 / MIN_TOTAL_WIDTH).abs() < 1e-3,
             "the centre scales with the same proportion"
         );
+    }
+
+    #[test]
+    fn clamp_invariants_hold_across_boundary_invalid_and_greedy_layouts() {
+        let greedy = LayoutSettings {
+            groups_width: 5000.0,
+            inspector_width: 5000.0,
+            dock_width: 5000.0,
+            live_height: 10_000.0,
+            gallery_height: 10_000.0,
+            ..LayoutSettings::default()
+        };
+        let greedy_docked = LayoutSettings {
+            tabs: BTreeMap::from([("audio".to_string(), "docked".to_string())]),
+            ..greedy.clone()
+        };
+        let invalid = LayoutSettings {
+            groups_width: f32::NAN,
+            inspector_width: f32::INFINITY,
+            dock_width: -1.0,
+            live_height: f32::NAN,
+            gallery_height: -10.0,
+            tabs: BTreeMap::from([
+                ("audio".to_string(), "docked".to_string()),
+                ("media".to_string(), "sideways".to_string()),
+                ("future-tab".to_string(), "floating".to_string()),
+            ]),
+            windows: BTreeMap::from([
+                ("about".to_string(), bounds(f32::NAN, 0.0, 300.0, 200.0)),
+                ("shortcuts".to_string(), bounds(0.0, 0.0, -1.0, 200.0)),
+                ("tempo".to_string(), bounds(-50.0, 5000.0, 300.0, 200.0)),
+            ]),
+        };
+        let layouts = [LayoutSettings::default(), greedy, greedy_docked, invalid];
+        let widths = [
+            f32::NAN,
+            -1.0,
+            0.0,
+            1.0,
+            MIN_TOTAL_WIDTH - 1.0,
+            MIN_TOTAL_WIDTH,
+            MIN_TOTAL_WIDTH_WITH_DOCK,
+            1280.0,
+        ];
+        let heights = [f32::NAN, -1.0, 0.0, 1.0, 259.0, 900.0];
+
+        for (layout_index, layout) in layouts.iter().enumerate() {
+            for available_width in widths {
+                for available_height in heights {
+                    let context = format!(
+                        "layout {layout_index}, available {available_width:?}x{available_height:?}"
+                    );
+                    let clamped = layout.clamp_to(available_width, available_height);
+                    for (name, value) in [
+                        ("groups", clamped.groups_width),
+                        ("inspector", clamped.inspector_width),
+                        ("dock", clamped.dock_width),
+                        ("live", clamped.live_height),
+                        ("gallery", clamped.gallery_height),
+                    ] {
+                        assert!(value.is_finite() && value >= 0.0, "{name}: {context}");
+                    }
+
+                    let dock_visible = clamped
+                        .tabs
+                        .values()
+                        .any(|placement| TabPlacement::from_key(placement) == TabPlacement::Docked);
+                    let usable_width = if available_width.is_finite() && available_width > 0.0 {
+                        available_width
+                    } else if dock_visible {
+                        MIN_TOTAL_WIDTH_WITH_DOCK
+                    } else {
+                        MIN_TOTAL_WIDTH
+                    };
+                    let usable_height = if available_height.is_finite() && available_height > 0.0 {
+                        available_height
+                    } else {
+                        0.0
+                    };
+                    let centre = usable_width
+                        - clamped.groups_width
+                        - clamped.inspector_width
+                        - if dock_visible {
+                            clamped.dock_width
+                        } else {
+                            0.0
+                        };
+                    assert!(centre >= -0.001, "negative centre: {context}");
+                    let section_budget = (usable_height - MIN_SCENES_HEIGHT).max(0.0);
+                    assert!(
+                        clamped.live_height + clamped.gallery_height <= section_budget + 0.001,
+                        "sections exceed their budget: {context}"
+                    );
+                    for bounds in clamped.windows.values() {
+                        assert!(bounds.is_usable(), "unusable window: {context}");
+                        assert!(bounds.x >= 0.0 && bounds.y >= 0.0, "offscreen: {context}");
+                        assert!(
+                            bounds.x + bounds.width <= usable_width.max(MIN_WINDOW_WIDTH) + 0.001
+                                && bounds.y + bounds.height
+                                    <= usable_height.max(MIN_WINDOW_HEIGHT) + 0.001,
+                            "window exceeds the clamped area: {context}"
+                        );
+                    }
+
+                    let reclamped = clamped.clone().clamp_to(available_width, available_height);
+                    assert_eq!(clamped, reclamped, "clamp must be idempotent: {context}");
+                }
+            }
+        }
     }
 
     #[test]

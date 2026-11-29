@@ -313,13 +313,27 @@ mod tests {
     #[test]
     fn legacy_native_media_filename_is_read_as_a_fallback() {
         let (directory, _path) = temp_path();
-        let legacy = directory.join("vmodv-media.json");
+        let legacy = directory.join("native-media.json");
         let mut saved = MediaSettings::default();
         saved.add("/dev/video0");
         saved.write_to(&legacy).expect("write legacy media");
         let current = directory.join(MEDIA_SETTINGS_FILENAME);
+        assert!(!current.exists(), "fallback setup writes no current file");
         assert_eq!(
             MediaSettings::read_from(&current).expect("read legacy media"),
+            Some(saved.clone())
+        );
+        let mut current_saved = MediaSettings::default();
+        current_saved.add("/dev/video1");
+        current_saved
+            .write_to(&current)
+            .expect("write current media");
+        assert_eq!(
+            MediaSettings::read_from(&current).expect("read current media"),
+            Some(current_saved)
+        );
+        assert_eq!(
+            MediaSettings::read_from(&legacy).expect("legacy remains intact"),
             Some(saved)
         );
         let _ = std::fs::remove_dir_all(directory);

@@ -1047,6 +1047,80 @@ mod tests {
     }
 
     #[test]
+    fn getter_maps_every_spectral_and_perceptual_scalar() {
+        let mut audio = audio();
+        audio.features.spectral_centroid = 1.0;
+        audio.features.spectral_flatness = 2.0;
+        audio.features.spectral_slope = 3.0;
+        audio.features.spectral_rolloff = 4.0;
+        audio.features.spectral_spread = 5.0;
+        audio.features.spectral_skewness = 6.0;
+        audio.features.spectral_kurtosis = 7.0;
+        audio.features.perceptual_spread = 8.0;
+        audio.features.perceptual_sharpness = 9.0;
+
+        for (feature, expected) in [
+            ("spectralCentroid", 1.0),
+            ("spectralFlatness", 2.0),
+            ("spectralSlope", 3.0),
+            ("spectralRolloff", 4.0),
+            ("spectralSpread", 5.0),
+            ("spectralSkewness", 6.0),
+            ("spectralKurtosis", 7.0),
+            ("perceptualSpread", 8.0),
+            ("perceptualSharpness", 9.0),
+            ("band0", 0.25),
+            ("band1", 0.5),
+            ("band2", 0.75),
+        ] {
+            assert_eq!(feature_value(feature, &audio), Some(expected), "{feature}");
+        }
+        for feature in [
+            "band3",
+            "band-1",
+            "lane12",
+            "lanes/-1",
+            "cell16",
+            "cells/nope",
+        ] {
+            assert_eq!(feature_value(feature, &audio), None, "{feature}");
+        }
+    }
+
+    #[test]
+    fn getter_smoothing_uses_the_exact_lerp_sequence_and_zero_is_a_noop() {
+        let link: InputLink = serde_json::from_value(json!({
+            "id": "input",
+            "type": "getter",
+            "location": "meyda/getFeature",
+            "args": ["bass", "smooth", 0.25],
+            "source": "meyda"
+        }))
+        .expect("link");
+        let mut frame = audio();
+        frame.bass = 0.8;
+        let mut smoothing = HashMap::from([("smooth".to_string(), 0.2)]);
+
+        for expected in [0.35, 0.4625, 0.546875] {
+            let value = resolve_getter(&link, &frame, &mut smoothing).expect("smoothed value");
+            assert!((value - expected).abs() < 1e-6, "{value} != {expected}");
+        }
+
+        let zero: InputLink = serde_json::from_value(json!({
+            "id": "input",
+            "type": "getter",
+            "location": "meyda/getFeature",
+            "args": ["bass", "smooth", 0.0],
+            "source": "meyda"
+        }))
+        .expect("zero link");
+        let raw = resolve_getter(&zero, &frame, &mut smoothing).expect("raw feature");
+        assert!((raw - 0.8).abs() < 1e-6);
+        let stored = smoothing.get("smooth").copied().expect("smoothing state");
+        assert!((stored - 0.546875).abs() < 1e-6);
+    }
+
+    #[test]
     fn getter_maps_lanes_and_cells() {
         for (feature, expected) in [
             ("lane0", 0.11),

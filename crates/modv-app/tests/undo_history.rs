@@ -205,6 +205,145 @@ fn a_continuous_prop_drag_is_one_undo_step() {
 }
 
 #[test]
+fn component_paths_do_not_coalesce_into_one_undo_step() {
+    let mut store = Store::new();
+    let module = store
+        .dispatch("modules/makeActiveModule", json!({ "moduleName": "Text" }))
+        .expect("makeActiveModule dispatches");
+    let module_id = module["$id"].as_str().expect("module id").to_string();
+    let set_component = |store: &mut Store, path: &str, value: f64| {
+        store
+            .dispatch(
+                "modules/updateProp",
+                json!({
+                    "moduleId": module_id,
+                    "prop": "fillColor",
+                    "data": { "path": path, "value": value }
+                }),
+            )
+            .expect("component update dispatches");
+    };
+    let red = |store: &Store| store.state().modules[&module_id].props["fillColor"]["r"].as_f64();
+    let green = |store: &Store| store.state().modules[&module_id].props["fillColor"]["g"].as_f64();
+
+    set_component(&mut store, "[r]", 0.2);
+    store.clear_history();
+    set_component(&mut store, "[r]", 0.4);
+    set_component(&mut store, "[g]", 0.6);
+
+    store
+        .dispatch("history/undo", json!({}))
+        .expect("undo green");
+    assert_eq!(red(&store), Some(0.4));
+    assert_eq!(green(&store), Some(1.0));
+    store.dispatch("history/undo", json!({})).expect("undo red");
+    assert_eq!(red(&store), Some(0.2));
+    assert_eq!(green(&store), Some(1.0));
+}
+
+#[test]
+fn undo_and_redo_restore_owned_links_expressions_and_tweens() {
+    let mut store = Store::new();
+    let group = store
+        .dispatch("groups/createGroup", json!({"id": "g1", "name": "Layer"}))
+        .expect("group");
+    let group_id = group["id"].as_str().unwrap().to_string();
+    let module = store
+        .dispatch("modules/makeActiveModule", json!({"moduleName": "Bands"}))
+        .expect("module");
+    let module_id = module["$id"].as_str().unwrap().to_string();
+    store
+        .dispatch(
+            "groups/ADD_MODULE_TO_GROUP",
+            json!({"groupId": group_id, "moduleId": module_id}),
+        )
+        .expect("add module");
+    let input_id = module["$props"]
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|descriptor| descriptor.get("id").is_some())
+        .and_then(|descriptor| descriptor.get("id"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap()
+        .to_string();
+    store
+        .dispatch(
+            "inputs/createInputLink",
+            json!({
+                "inputId": input_id,
+                "type": "state",
+                "location": "beats.kick",
+                "source": "tween"
+            }),
+        )
+        .expect("link");
+    store
+        .dispatch(
+            "tweens/createTween",
+            json!({"id": input_id, "data": [[0.0], [1.0]]}),
+        )
+        .expect("tween");
+    store
+        .dispatch(
+            "expressions/create",
+            json!({"inputId": input_id, "expression": "value * 2"}),
+        )
+        .expect("expression");
+    let before = store.snapshot();
+    store.clear_history();
+
+    store
+        .dispatch("groups/removeGroup", json!({"groupId": group_id}))
+        .expect("removeGroup");
+    store.dispatch("history/undo", json!({})).expect("undo");
+    assert_eq!(store.snapshot(), before);
+    assert!(store.state().inputs.contains_key(&input_id));
+    assert!(store.state().input_links.contains_key(&input_id));
+    assert!(store.state().tweens.as_array().is_some_and(|tweens| {
+        tweens
+            .iter()
+            .any(|tween| tween["id"].as_str() == Some(input_id.as_str()))
+    }));
+    assert!(
+        store
+            .state()
+            .expressions
+            .values()
+            .any(|assignment| assignment.input_id == input_id)
+    );
+
+    store.dispatch("history/redo", json!({})).expect("redo");
+    assert!(
+        !store
+            .state()
+            .groups
+            .iter()
+            .any(|group| group.id == group_id)
+    );
+    assert!(!store.state().modules.contains_key(&module_id));
+    assert!(!store.state().inputs.contains_key(&input_id));
+}
+
+#[test]
+fn clear_history_discards_both_undo_and_redo() {
+    let mut store = Store::new();
+    create_group(&mut store, "g1", "Before");
+    rename_group(&mut store, "g1", "After");
+    store.dispatch("history/undo", json!({})).expect("undo");
+    assert_eq!(group_name(&store, "g1"), Some("Before"));
+
+    store.clear_history();
+    store
+        .dispatch("history/undo", json!({}))
+        .expect("empty undo");
+    store
+        .dispatch("history/redo", json!({}))
+        .expect("empty redo");
+    assert_eq!(group_name(&store, "g1"), Some("Before"));
+}
+
+#[test]
 fn history_is_bounded_to_one_hundred_entries() {
     let mut store = Store::new();
     // 101 recorded creates; only the newest 100 prior-graph snapshots survive.

@@ -1066,7 +1066,7 @@ mod tests {
     #[test]
     fn legacy_native_plugins_filename_is_read_as_a_fallback() {
         let dir = temp_dir("modv-plugins-compat");
-        let legacy = dir.join("vmodv-plugins.json");
+        let legacy = dir.join("native-plugins.json");
         let saved = PluginSettings {
             enabled: true,
             consented: true,
@@ -1074,8 +1074,21 @@ mod tests {
         };
         saved.write_to(&legacy).expect("write legacy plugins");
         let current = dir.join(PLUGIN_SETTINGS_FILENAME);
+        assert!(!current.exists(), "fallback setup writes no current file");
         assert_eq!(
             PluginSettings::read_from(&current).expect("read legacy plugins"),
+            Some(saved.clone())
+        );
+        let current_saved = PluginSettings::default();
+        current_saved
+            .write_to(&current)
+            .expect("write current plugins");
+        assert_eq!(
+            PluginSettings::read_from(&current).expect("read current plugins"),
+            Some(current_saved)
+        );
+        assert_eq!(
+            PluginSettings::read_from(&legacy).expect("legacy remains intact"),
             Some(saved)
         );
         let _ = std::fs::remove_dir_all(dir);

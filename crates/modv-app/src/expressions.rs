@@ -176,6 +176,13 @@ impl ExpressionCache {
         }
     }
 
+    /// Drop one compiled assignment when its owning Input is removed.
+    pub fn remove(&mut self, input_id: &str) {
+        if let Some(compiled) = self.by_input.remove(input_id) {
+            self.release(&compiled.handle);
+        }
+    }
+
     /// `true` when `input_id` has a compiled expression.
     pub fn has(&self, input_id: &str) -> bool {
         self.by_input.contains_key(input_id)
@@ -543,6 +550,51 @@ mod tests {
     }
 
     #[test]
+    fn resolves_group_paths_and_module_data_dollar_props() {
+        let mut state = state_with_module("m-1", json!({}), json!({}));
+        let module = state.modules.get_mut("m-1").expect("module");
+        module.data = json!({"nested": {"values": [3, 4]}});
+        module.dollar_props = json!({"speed": {"id": "in-speed", "value": 2.5}});
+        let mut store = crate::store_ops::Store::new();
+        store
+            .dispatch(
+                "groups/createGroup",
+                json!({"name": "Group", "alpha": 0.625}),
+            )
+            .expect("group");
+        state.groups = store.state().groups.clone();
+        let beats = BeatsState::default();
+
+        for path in ["groups.groups[0].alpha", "groups[0].alpha"] {
+            assert_eq!(resolve_input_value(&state, &beats, path), json!(0.625));
+        }
+        assert_eq!(
+            resolve_input_value(
+                &state,
+                &beats,
+                "modules.active[\"m-1\"].data.nested.values[1]"
+            ),
+            json!(4)
+        );
+        assert_eq!(
+            resolve_input_value(&state, &beats, "modules.active[\"m-1\"].$props.speed.value"),
+            json!(2.5)
+        );
+        for path in [
+            "groups.groups[1].alpha",
+            "groups[0].missing",
+            "modules.active[\"m-1\"].data.missing",
+            "modules.active[\"m-1\"].$props.speed.value[9]",
+        ] {
+            assert_eq!(
+                resolve_input_value(&state, &beats, path),
+                Value::Null,
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
     fn resolves_inputs_beats_and_osc() {
         let mut state = EngineState::new();
         state.inputs.insert(
@@ -607,6 +659,58 @@ mod tests {
         assert_eq!(
             cache
                 .apply("in-2", &json!(3), &json!(3), &json!({}), 0.0)
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn rebuild_replaces_removed_and_invalid_duplicate_assignments() {
+        let mut state = EngineState::new();
+        state
+            .expressions
+            .insert("ex-1".into(), assignment("ex-1", "in-1", "value + 1"));
+        let mut cache = ExpressionCache::new();
+        assert!(cache.rebuild(&state).is_empty());
+        assert_eq!(
+            cache
+                .apply("in-1", &json!(1), &json!(1), &json!({}), 0.0)
+                .unwrap(),
+            Some(json!(2))
+        );
+
+        state
+            .expressions
+            .insert("ex-1".into(), assignment("ex-1", "in-1", "value + 10"));
+        assert!(cache.rebuild(&state).is_empty());
+        assert_eq!(
+            cache
+                .apply("in-1", &json!(1), &json!(1), &json!({}), 0.0)
+                .unwrap(),
+            Some(json!(11))
+        );
+
+        state
+            .expressions
+            .insert("bad".into(), assignment("bad", "in-1", "value +"));
+        let failures = cache.rebuild(&state);
+        assert_eq!(failures.len(), 1);
+        assert_eq!(cache.assignment_id_for("in-1"), Some("ex-1"));
+        assert_eq!(
+            cache
+                .apply("in-1", &json!(1), &json!(1), &json!({}), 0.0)
+                .unwrap(),
+            Some(json!(11))
+        );
+
+        state.expressions.shift_remove("ex-1");
+        state.expressions.shift_remove("bad");
+        cache.remove("in-1");
+        assert!(!cache.has("in-1"));
+        assert!(cache.is_empty());
+        assert_eq!(
+            cache
+                .apply("in-1", &json!(1), &json!(1), &json!({}), 0.0)
                 .unwrap(),
             None
         );

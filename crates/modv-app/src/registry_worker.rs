@@ -114,6 +114,40 @@ mod tests {
     }
 
     #[test]
+    fn coverage_registry_rescan_discards_stale_and_returns_current_once() {
+        let stale = Arc::new(ModuleRegistry::builtin());
+        let current = Arc::new(ModuleRegistry::builtin());
+        let (stale_sender, stale_receiver) = channel();
+        let mut rescan = RegistryRescan {
+            generation: 2,
+            receiver: Some(stale_receiver),
+        };
+        stale_sender
+            .send((1, Arc::clone(&stale)))
+            .expect("stale result");
+
+        assert!(
+            rescan.try_result().is_none(),
+            "a result from generation 1 cannot supersede generation 2"
+        );
+
+        // A request installs a fresh receiver. Inject the current generation's
+        // completed result directly so the test needs no filesystem scan/thread.
+        let (current_sender, current_receiver) = channel();
+        rescan.receiver = Some(current_receiver);
+        current_sender
+            .send((2, Arc::clone(&current)))
+            .expect("current result");
+
+        let accepted = rescan.try_result().expect("current generation is accepted");
+        assert!(Arc::ptr_eq(&accepted, &current));
+        assert!(
+            rescan.try_result().is_none(),
+            "a completed result is consumed only once"
+        );
+    }
+
+    #[test]
     fn a_background_rescan_returns_the_new_registry() {
         let dir = inline_isf_dir();
         let mut rescan = RegistryRescan::new();

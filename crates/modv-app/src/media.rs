@@ -1256,6 +1256,81 @@ mod tests {
     }
 
     #[test]
+    fn coverage_repeated_failed_restarts_preserve_status_counters_and_backoff() {
+        let source_id = "file:broken";
+        let mut media = fake_hub(&[(
+            source_id,
+            VideoSourceKind::File {
+                // Rejected before a pipeline is built: no camera, network or GPU.
+                uri: "relative-not-a-uri.mp4".to_string(),
+            },
+        )]);
+        {
+            let entry = media.entries.get_mut(source_id).expect("fake entry");
+            entry.running = false;
+            entry.attempts = 0;
+            entry.retry_at = Some(Instant::now());
+            entry.last_error = Some("original pipeline failure".to_string());
+            entry.logged_failure = true;
+            entry.last_size = (320, 240);
+            entry.last_frames = 41;
+            entry.last_dropped = 7;
+        }
+
+        for expected_attempts in 1..=3 {
+            media.entries.get_mut(source_id).unwrap().retry_at = Some(Instant::now());
+            let before = Instant::now();
+            poll_health_now(&mut media);
+            let after = Instant::now();
+
+            let entry = media
+                .entries
+                .get(source_id)
+                .expect("entry survives failures");
+            assert_eq!(entry.attempts, expected_attempts);
+            assert!(!entry.running);
+            assert!(entry.logged_failure, "one failure episode is not re-logged");
+            assert!(
+                entry
+                    .last_error
+                    .as_deref()
+                    .is_some_and(|error| !error.is_empty())
+            );
+            assert!(!media.hub.is_running(source_id));
+
+            let delay = restart_delay(expected_attempts);
+            let retry_at = entry
+                .retry_at
+                .expect("failed restart schedules another retry");
+            assert!(
+                retry_at >= before + delay,
+                "{retry_at:?} < {before:?} + {delay:?}"
+            );
+            assert!(
+                retry_at <= after + delay,
+                "{retry_at:?} > {after:?} + {delay:?}"
+            );
+
+            let statuses = media.statuses();
+            assert_eq!(statuses.len(), 1);
+            let status = &statuses[0];
+            assert_eq!(status.source_id, source_id);
+            assert_eq!(status.kind, "file");
+            assert_eq!(status.index, 0);
+            assert_eq!(status.state, "starting");
+            assert_eq!((status.width, status.height), (320, 240));
+            assert_eq!(status.frames, 41);
+            assert_eq!(status.dropped, 7);
+            assert!(status.last_error.is_some());
+            assert_eq!(media.ids(), [source_id]);
+        }
+
+        assert_eq!(restart_delay(1), RESTART_BASE_DELAY);
+        assert_eq!(restart_delay(2), RESTART_BASE_DELAY * 2);
+        assert_eq!(restart_delay(3), RESTART_BASE_DELAY * 4);
+    }
+
+    #[test]
     fn unaligned_rows_are_padded_for_the_upload() {
         // 322 * 4 = 1288 bytes; the next 256-byte multiple is 1536.
         let mut frame = VideoFrame::with_size(322, 3);

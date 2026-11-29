@@ -1419,6 +1419,29 @@ mod tests {
     }
 
     #[test]
+    fn scene_prewarm_targets_merge_registry_defaults_and_dedupe_heavy_modules() {
+        let store = Store::new();
+        let scene = json!({
+            "id": "prewarm",
+            "groups": [{
+                "name": "Background",
+                "modules": [
+                    {"$moduleName": "Plane9 Sun", "props": {"quality": "balanced"}},
+                    {"$moduleName": "Plane9 Sun", "props": {"quality": "full"}},
+                    {"$moduleName": "Bands", "props": {"quality": "full"}}
+                ]
+            }]
+        });
+        let targets = store.scene_row_prewarm_targets(&scene, 0, &["Background".to_string()]);
+        assert_eq!(targets.len(), 1, "light and duplicate modules are skipped");
+        let target = &targets[0];
+        assert_eq!(target.kind, PrewarmKind::Point10);
+        assert_eq!(target.name, "Plane9 Sun");
+        assert_eq!(target.quality, "balanced", "the first Scene override wins");
+        assert!(target.heavy);
+    }
+
+    #[test]
     fn start_performance_applies_every_row_and_starts_dwells() {
         let mut store = store_with_scenes();
         store
@@ -1757,6 +1780,82 @@ mod tests {
         assert!(
             store.row_transition(0).is_some(),
             "the deadline forces the row regardless of the roll"
+        );
+    }
+
+    #[test]
+    fn one_engine_audio_frame_drives_input_links_and_the_phrase_scene_tick() {
+        let mut store = store_with_scenes();
+        store
+            .dispatch(
+                "scenes/updatePerformance",
+                json!({"config": {"minSeconds": 1, "maxSeconds": 2, "allowedTransitions": ["None"]}}),
+            )
+            .expect("timing");
+        store
+            .dispatch("scenes/startPerformance", json!({}))
+            .expect("start");
+        store.performance.rows.get_mut(&0).unwrap().dwell_target = 2.0;
+        store.performance.rows.get_mut(&1).unwrap().dwell_target = 60.0;
+        advance(&mut store, 2.0);
+
+        let group = store
+            .state()
+            .groups
+            .iter()
+            .find(|group| {
+                group.name == "Background"
+                    && group.scene_id.as_deref() == Some("scene-a")
+                    && group.transition_ghost != Some(true)
+            })
+            .expect("live background group");
+        let module_id = group.modules[0].clone();
+        let module = store.state().modules.get(&module_id).expect("live module");
+        let prop = module
+            .dollar_props
+            .as_object()
+            .expect("module props")
+            .iter()
+            .find(|(_, descriptor)| descriptor.get("id").is_some())
+            .map(|(prop, _)| prop.clone())
+            .expect("a controllable prop");
+        let input_id = module.dollar_props[&prop]["id"]
+            .as_str()
+            .expect("input id")
+            .to_string();
+        store
+            .dispatch(
+                "inputs/createInputLink",
+                json!({
+                    "inputId": input_id,
+                    "type": "getter",
+                    "location": "meyda/getFeature",
+                    "args": ["bass"],
+                    "source": "meyda"
+                }),
+            )
+            .expect("audio link");
+
+        let mut snapshot = modv_media::audio::analyser::AudioAnalyser::new(48_000.0).frame(0.0);
+        snapshot.bands = [0.8, 0.2, 0.1];
+        snapshot.phrase_drop = true;
+        store.set_engine_audio(&snapshot, false, std::time::Duration::ZERO);
+        let frame = store.audio().clone();
+        store.update_input_links(&frame, std::time::Duration::ZERO);
+        store
+            .dispatch(
+                "scenes/tick",
+                json!({"delta": 50, "phraseFlipped": snapshot.phrase_drop}),
+            )
+            .expect("phrase tick");
+
+        let value = store.state().modules[&module_id].props[&prop]
+            .as_f64()
+            .expect("audio-driven numeric prop");
+        assert!((value - 0.8).abs() < 1e-6);
+        assert!(
+            store.row_transition(0).is_some(),
+            "the same frame's phrase pulse advances the row at its deadline"
         );
     }
 

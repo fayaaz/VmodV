@@ -5549,18 +5549,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["global", "full", "balanced", "performance"]
         );
-        assert_eq!(
-            quality
-                .enum_members
-                .iter()
-                .map(|m| m.label.as_str())
-                .collect::<Vec<_>>(),
-            quality
-                .enum_members
-                .iter()
-                .map(|m| m.label.as_str())
-                .collect::<Vec<_>>()
-        );
+        let labels: std::collections::HashSet<&str> = quality
+            .enum_members
+            .iter()
+            .map(|member| member.label.as_str())
+            .collect();
+        assert_eq!(labels.len(), quality.enum_members.len());
+        assert!(labels.iter().all(|label| !label.is_empty()));
 
         let mode = view
             .props

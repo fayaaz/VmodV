@@ -80,7 +80,8 @@ impl RenderSettings {
                 .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
         }
         let temporary = path.with_extension("json.tmp");
-        let text = serde_json::to_string_pretty(self)
+        let document = Self::new(self.scale);
+        let text = serde_json::to_string_pretty(&document)
             .map_err(|error| format!("could not serialise render settings: {error}"))?;
         std::fs::write(&temporary, text)
             .map_err(|error| format!("could not write {}: {error}", temporary.display()))?;
@@ -96,17 +97,87 @@ mod tests {
 
     #[test]
     fn legacy_native_render_filename_is_read_as_a_fallback() {
-        let path = temp_path("compat");
-        let directory = path.parent().expect("parent directory");
-        let legacy = directory.join("vmodv-render.json");
+        let directory = std::env::temp_dir().join(format!(
+            "modv-render-settings-compat-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("create temp dir");
+        let current = directory.join(RENDER_SETTINGS_FILENAME);
+        let legacy = directory.join("native-render.json");
         let saved = RenderSettings { scale: 0.5 };
         saved.write_to(&legacy).expect("write legacy render");
-        let current = directory.join(RENDER_SETTINGS_FILENAME);
+
+        assert!(
+            !current.exists(),
+            "the fallback setup writes no current file"
+        );
+        let files: Vec<String> = std::fs::read_dir(&directory)
+            .expect("read temp dir")
+            .map(|entry| {
+                entry
+                    .expect("directory entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(files, vec!["native-render.json"]);
         assert_eq!(
             RenderSettings::read_from(&current).expect("read legacy render"),
             Some(saved)
         );
-        let _ = std::fs::remove_file(legacy);
+
+        let current_saved = RenderSettings { scale: 0.75 };
+        current_saved
+            .write_to(&current)
+            .expect("write current render");
+        assert_eq!(
+            RenderSettings::read_from(&current).expect("read current render"),
+            Some(current_saved),
+            "the current file takes precedence over the legacy file"
+        );
+        assert_eq!(
+            RenderSettings::read_from(&legacy).expect("read unchanged legacy"),
+            Some(saved)
+        );
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn write_to_persists_only_clamped_finite_scales() {
+        let path = temp_path("write-clamps-scale");
+        for (scale, expected) in [
+            (f32::NAN, MAX_SCALE),
+            (f32::INFINITY, MAX_SCALE),
+            (f32::NEG_INFINITY, MAX_SCALE),
+            (-1.0, MIN_SCALE),
+            (0.01, MIN_SCALE),
+            (4.0, MAX_SCALE),
+            (0.75, 0.75),
+        ] {
+            let _ = std::fs::remove_file(&path);
+            RenderSettings { scale }
+                .write_to(&path)
+                .expect("the document writes");
+
+            let text = std::fs::read_to_string(&path).expect("read raw document");
+            let document: serde_json::Value =
+                serde_json::from_str(&text).expect("written document is JSON");
+            assert_eq!(
+                document["scale"].as_f64(),
+                Some(expected as f64),
+                "scale {scale:?} must be persisted as {expected}"
+            );
+            assert_eq!(
+                RenderSettings::read_from(&path).expect("written document reads back"),
+                Some(RenderSettings { scale: expected })
+            );
+        }
+        let _ = std::fs::remove_file(path);
     }
 
     fn temp_path(name: &str) -> std::path::PathBuf {

@@ -46,11 +46,18 @@ impl SavedWindow {
         if !self.is_usable() {
             return None;
         }
+        // A positive fractional size can still round down to zero pixels,
+        // which no window server can honour.
+        let width = self.width.round();
+        let height = self.height.round();
+        if width <= 0.0 || height <= 0.0 {
+            return None;
+        }
         Some(Self {
             x: self.x.round(),
             y: self.y.round(),
-            width: self.width.round(),
-            height: self.height.round(),
+            width,
+            height,
             display_id: self.display_id,
             maximized: self.maximized,
             fullscreen: self.fullscreen,
@@ -244,6 +251,39 @@ mod tests {
         assert!(state.main_window.is_none());
         assert!(state.windows.contains_key("output-0"));
         assert!(!state.windows.contains_key("bad"));
+    }
+
+    #[test]
+    fn sanitised_rejects_sizes_that_round_to_zero_and_preserves_valid_geometry() {
+        assert_eq!(window(0.0, 0.0, 0.4, 10.0).sanitised(), None);
+        assert_eq!(window(0.0, 0.0, 10.0, 0.4).sanitised(), None);
+        assert_eq!(
+            window(0.0, 0.0, 0.5, 0.5).sanitised(),
+            Some(window(0.0, 0.0, 1.0, 1.0)),
+            "a half-point size rounds to a usable one-point window"
+        );
+
+        let saved = SavedWindow {
+            x: 10.4,
+            y: -20.6,
+            width: 800.4,
+            height: 600.6,
+            display_id: Some(7),
+            maximized: true,
+            fullscreen: true,
+        };
+        assert_eq!(
+            saved.sanitised(),
+            Some(SavedWindow {
+                x: 10.0,
+                y: -21.0,
+                width: 800.0,
+                height: 601.0,
+                display_id: Some(7),
+                maximized: true,
+                fullscreen: true,
+            })
+        );
     }
 
     #[test]
