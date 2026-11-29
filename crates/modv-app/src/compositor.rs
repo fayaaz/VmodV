@@ -2194,6 +2194,16 @@ impl Compositor {
                     // contributions are from this same frame, so there is no
                     // latency. `main` is unregistered during `render_groups`,
                     // so these composites only touch the Group target.
+                    //
+                    // Composed Output is current-frame-only: without Clearing,
+                    // replaying onto the previous frame's target would feed the
+                    // stale canvas back into the chain, so start transparent.
+                    // The `clearing` branch above already did this when set.
+                    if !group.clearing
+                        && let Some(texture) = self.surfaces.get(&target_id)
+                    {
+                        self.clear_texture(texture, "group-clear-composition");
+                    }
                     let mut graph = FrameGraph::new();
                     for (source, alpha, blend) in &contributions {
                         graph.push(PassNode::Composite {
@@ -7774,6 +7784,101 @@ void main() {
         let mut compositor = Compositor::with_registry(&engine.device, &engine.queue, registry);
         compositor.resize(SIZE, SIZE);
         compositor
+    }
+
+    #[test]
+    fn composition_inherit_isf_chain_without_clearing_has_no_frame_feedback() {
+        let Some(engine) = try_engine() else {
+            return;
+        };
+        let Some(registry) = corpus_registry() else {
+            return;
+        };
+        let mut compositor = isf_compositor(engine, registry);
+
+        // Solid Color writes [64, 128, 192, 255]. Background's partial alpha
+        // makes the current-frame Composed Output contribution [32, 64, 96, 128].
+        let mut state = EngineState::new();
+        state.groups.push(group_with(
+            "group-bg",
+            "Background",
+            &["module-bg"],
+            GROUP_ENABLED,
+            0.5,
+            true,
+            false,
+            json!(-1),
+        ));
+        // `group_with` pins pipeline=false. Clearing must not be necessary for
+        // Composed Output to replace the previous frame's Effects canvas.
+        state.groups.push(group_with(
+            "group-fx",
+            "Effects",
+            &["module-invert-1", "module-invert-2"],
+            GROUP_ENABLED,
+            1.0,
+            false,
+            true,
+            json!("vmodv:composition"),
+        ));
+        state.modules.insert(
+            "module-bg".to_string(),
+            isf_module(
+                "module-bg",
+                "Solid Color",
+                json!({ "Color": [0.25, 0.5, 0.75, 1.0] }),
+            ),
+        );
+        state.modules.insert(
+            "module-invert-1".to_string(),
+            isf_module("module-invert-1", "Color Invert", json!({})),
+        );
+        state.modules.insert(
+            "module-invert-2".to_string(),
+            isf_module("module-invert-2", "Color Invert", json!({})),
+        );
+
+        let mut frames = Vec::new();
+        for frame_index in 0..2 {
+            let mut frame = frame_info();
+            frame.frame_index = frame_index;
+            compositor
+                .render_frame(&state, &frame)
+                .expect("static ISF chain frame renders");
+            let main = compositor.read_main_rgba8().expect("main reads back");
+            assert!(
+                isf_non_black_pixels(&main) > 0,
+                "frame {frame_index}: the static ISF chain rendered black"
+            );
+            frames.push((main, read_group_texture(&compositor, "group-fx")));
+        }
+
+        let (first_main, first_fx) = &frames[0];
+        let (second_main, second_fx) = &frames[1];
+        // Two inversions restore the replayed RGB. Each canvas-sampling ISF
+        // filter also multiplies alpha by its input alpha, so the Effects target
+        // is [32, 64, 96, 16], not the stale prior-frame target.
+        for (frame_index, fx) in [first_fx, second_fx].into_iter().enumerate() {
+            assert_pixels_close(
+                fx,
+                [32, 64, 96, 16],
+                2,
+                &format!(
+                    "frame {frame_index}: two Color Invert effects must consume only this frame's Composed Output"
+                ),
+            );
+        }
+        let changed_pixels = first_main
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(second_main.as_chunks::<4>().0)
+            .filter(|(before, after)| (0..4).any(|channel| before[channel] != after[channel]))
+            .count();
+        assert_eq!(
+            changed_pixels, 0,
+            "a static chain with Clearing off must not feed the previous Effects output back into frame 2"
+        );
     }
 
     /// A unique temp directory for the image-input tests.
