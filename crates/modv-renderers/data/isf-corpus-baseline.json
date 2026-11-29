@@ -1,7 +1,7 @@
 {
   "failed": [],
   "overridden": [],
-  "total": 446,
+  "total": 447,
   "translated": [
     "ACMX audio1",
     "ACMX audio2",
@@ -62,6 +62,7 @@
     "Cant Find My Way Out",
     "Channel Slide",
     "Checkerboard",
+    "Chroma Key",
     "Chroma Zoom",
     "Circle",
     "Circle Crop",

@@ -245,7 +245,7 @@ mod tests {
             return;
         }
         let stems = translated_stems();
-        assert_eq!(stems.len(), 446, "corpus size changed");
+        assert_eq!(stems.len(), 447, "corpus size changed");
 
         // Keep the exception list honest: small, and only naming shaders that
         // actually exist in the baseline. A stale/typo'd entry or an attempt

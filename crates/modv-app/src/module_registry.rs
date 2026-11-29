@@ -63,7 +63,7 @@
 //!
 //! The built-in registry covers the legacy Gallery set: 15 ported 2D modules,
 //! 54 Point10 scenes and 33 shader modules, plus the VmodV-only `Video` 2D
-//! module and the 446 `.fs` shaders of the ISF corpus (549 total). Names match
+//! module and the 447 `.fs` shaders of the ISF corpus (550 total). Names match
 //! the JS registrations
 //! (`X Drips`, `Texture 2D`, `Grid Stretch`, …) so presets cross over
 //! unchanged. `module_registry_matches_the_legacy_manifest` compares this
@@ -74,7 +74,7 @@
 //!
 //! ## ISF corpus (WS-4)
 //!
-//! The 446 `.fs` shaders under `resources/isf`
+//! The 447 `.fs` shaders under `resources/isf`
 //! are not compiled into the binary: [`ModuleRegistry::build`] scans a
 //! directory at startup and registers one [`IsfDefinition`] per parsable
 //! shader (name = file stem, matching the JS `getIsfModuleName`). The scan is
@@ -1540,14 +1540,15 @@ impl ModuleRegistry {
                     meta.insert("previewWithOutput".to_string(), json!(true));
                 }
                 // App-side metadata the ISF header format has no field for.
-                // Colour Key removes canvas pixels, which only works when the
+                // The pixel-removal filters (Colour Key and its chroma-key
+                // sibling) remove canvas pixels, which only works when the
                 // module replaces the canvas rather than being layered over
                 // it; ordinary canvas-sampling ISFs keep the implicit `normal`
                 // default.
-                if definition.name == COLOUR_KEY_MODULE_NAME {
+                if PIXEL_REMOVAL_MODULE_NAMES.contains(&definition.name.as_str()) {
                     meta.insert(
                         "defaultCompositeOperation".to_string(),
-                        json!(COLOUR_KEY_DEFAULT_COMPOSITE_OPERATION),
+                        json!(PIXEL_REMOVAL_DEFAULT_COMPOSITE_OPERATION),
                     );
                     let note = "Defaults to copy blend so keyed pixels replace the canvas \
                                 instead of being blended over it.";
@@ -1818,22 +1819,23 @@ impl ModuleRegistry {
     }
 }
 
-/// The ISF module whose keyed pixels only become visible when its output
-/// replaces the canvas: `copy` keeps the shader's alpha, while
+/// The ISF pixel-removal modules whose keyed pixels only become visible when
+/// their output replaces the canvas: `copy` keeps the shader's alpha, while
 /// `normal`/`source-over` re-composites the removed pixels back in.
-const COLOUR_KEY_MODULE_NAME: &str = "Colour Key";
+const PIXEL_REMOVAL_MODULE_NAMES: [&str; 2] = ["Colour Key", "Chroma Key"];
 
-/// The blend [`COLOUR_KEY_MODULE_NAME`] needs, published as the registry meta
-/// field `defaultCompositeOperation`.
-const COLOUR_KEY_DEFAULT_COMPOSITE_OPERATION: &str = "copy";
+/// The blend [`PIXEL_REMOVAL_MODULE_NAMES`] need, published as the registry
+/// meta field `defaultCompositeOperation`.
+const PIXEL_REMOVAL_DEFAULT_COMPOSITE_OPERATION: &str = "copy";
 
-/// Migrate a legacy Colour Key `meta` object to its copy-blend default.
+/// Migrate a legacy pixel-removal module's `meta` object to its copy-blend
+/// default.
 ///
 /// Preset/Scene documents and the browser's `localStorage` snapshot predate
-/// `defaultCompositeOperation`: a Colour Key saved then kept the JS `normal`
-/// (or its alias `source-over`) default, which layers the keyed output over the
-/// pixels it removed and makes the key invisible. Migration is one-time and
-/// idempotent:
+/// `defaultCompositeOperation`: a Colour/Chroma Key saved then kept the JS
+/// `normal` (or its alias `source-over`) default, which layers the keyed output
+/// over the pixels it removed and makes the key invisible. Migration is
+/// one-time and idempotent:
 ///
 /// * any other module is left untouched;
 /// * a meta that already carries `defaultCompositeOperation` is authoritative —
@@ -1842,7 +1844,7 @@ const COLOUR_KEY_DEFAULT_COMPOSITE_OPERATION: &str = "copy";
 ///   explicit non-normal blend is preserved, and the `copy` marker is added
 ///   either way so a later deliberate `normal` is never migrated again.
 pub fn migrate_legacy_colour_key_meta(module_name: &str, meta: &mut Map<String, Value>) {
-    if module_name != COLOUR_KEY_MODULE_NAME {
+    if !PIXEL_REMOVAL_MODULE_NAMES.contains(&module_name) {
         return;
     }
     if meta.contains_key("defaultCompositeOperation") {
@@ -1854,12 +1856,12 @@ pub fn migrate_legacy_colour_key_meta(module_name: &str, meta: &mut Map<String, 
     ) {
         meta.insert(
             "compositeOperation".to_string(),
-            json!(COLOUR_KEY_DEFAULT_COMPOSITE_OPERATION),
+            json!(PIXEL_REMOVAL_DEFAULT_COMPOSITE_OPERATION),
         );
     }
     meta.insert(
         "defaultCompositeOperation".to_string(),
-        json!(COLOUR_KEY_DEFAULT_COMPOSITE_OPERATION),
+        json!(PIXEL_REMOVAL_DEFAULT_COMPOSITE_OPERATION),
     );
 }
 
@@ -1883,7 +1885,8 @@ pub fn migrate_legacy_colour_key_modules(modules: &mut Map<String, Value>) {
     }
 }
 
-/// Apply the Colour Key migration to a document's top-level `modules` object.
+/// Apply the pixel-removal (Colour/Chroma Key) migration to a document's
+/// top-level `modules` object.
 ///
 /// Preset, Scene and `engine-state.json` documents share that layout; every
 /// other key (and every other module) is left byte-for-byte unchanged.
@@ -3383,6 +3386,73 @@ mod tests {
         );
     }
 
+    #[test]
+    fn chroma_key_defaults_to_copy_blend_like_colour_key() {
+        let Some(corpus) = corpus_dir() else {
+            eprintln!("skipping ISF metadata test: the corpus is missing");
+            return;
+        };
+        let registry = ModuleRegistry::build(Some(&corpus));
+
+        assert_eq!(
+            registry.kind("Chroma Key"),
+            Some(ModuleKind::Isf),
+            "Chroma Key should be registered from the corpus shader"
+        );
+        let chroma_key = registry
+            .isf_definition("Chroma Key")
+            .expect("Chroma Key is registered");
+        assert_eq!(chroma_key.meta.filter_type, "filter");
+        assert!(chroma_key.meta.preview_with_output);
+        assert_eq!(
+            chroma_key.prop("inputImage").map(|prop| prop.type_),
+            Some(IsfPropType::Texture)
+        );
+        assert_eq!(
+            chroma_key.prop("keyColor").map(|prop| prop.type_),
+            Some(IsfPropType::Vec4)
+        );
+        for control in ["tolerance", "softness", "spill"] {
+            assert_eq!(
+                chroma_key.prop(control).map(|prop| prop.type_),
+                Some(IsfPropType::Float),
+                "Chroma Key must expose the {control} float control"
+            );
+        }
+
+        let meta = registry
+            .meta_fields("Chroma Key")
+            .expect("Chroma Key has module metadata");
+        assert_eq!(
+            meta.get("defaultCompositeOperation"),
+            Some(&json!("copy")),
+            "Chroma Key must advertise its pixel-removal copy default to module creation and Help"
+        );
+        let description = meta
+            .get("description")
+            .and_then(Value::as_str)
+            .expect("Chroma Key has a user-facing description")
+            .to_ascii_lowercase();
+        assert!(
+            description.contains("copy") && description.contains("default"),
+            "Chroma Key's description must mention its copy-blend default: {description}"
+        );
+
+        let mut legacy_meta = Map::new();
+        legacy_meta.insert("compositeOperation".to_string(), json!("normal"));
+        migrate_legacy_colour_key_meta("Chroma Key", &mut legacy_meta);
+        assert_eq!(
+            legacy_meta.get("compositeOperation"),
+            Some(&json!("copy")),
+            "legacy Chroma Key modules must migrate away from source-over compositing"
+        );
+        assert_eq!(
+            legacy_meta.get("defaultCompositeOperation"),
+            Some(&json!("copy")),
+            "migrated Chroma Key metadata must record the copy default"
+        );
+    }
+
     fn registry_temp_dir(prefix: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "{prefix}-{}-{}",
@@ -3964,7 +4034,7 @@ void main() { gl_FragColor = vec4(1.0); }
     }
 
     /// Assert set equality (and no duplicate registrations) and print the
-    /// symmetric difference on failure instead of two 446-entry lists.
+    /// symmetric difference on failure instead of two 447-entry lists.
     fn assert_same_module_names(group: &str, actual: Vec<String>, expected: Vec<String>) {
         use std::collections::BTreeSet;
 
@@ -4033,7 +4103,7 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            33 + 16 + 54 + 446 + milkdrop_count,
+            33 + 16 + 54 + 447 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
     }
@@ -4109,12 +4179,12 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            33 + 16 + 54 + 446 + milkdrop_count,
+            33 + 16 + 54 + 447 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
         assert_eq!(
             manifest["counts"]["total"].as_u64(),
-            Some(549),
+            Some(550),
             "manifest total"
         );
     }

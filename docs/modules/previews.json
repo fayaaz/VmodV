@@ -6262,6 +6262,100 @@
     },
     "textureBindings": []
   },
+  "chroma-key": {
+    "wgsl": "struct IsfUniforms {\n    DATE: vec4<f32>,\n    RENDERSIZE: vec2<f32>,\n    PASSINDEX: i32,\n    FRAMEINDEX: i32,\n    TIME: f32,\n    TIMEDELTA: f32,\n    keyColor: vec4<f32>,\n    tolerance: f32,\n    softness: f32,\n    spill: f32,\n    _inputImage_imgSize: vec2<f32>,\n    _inputImage_imgRect: vec4<f32>,\n    _inputImage_flip: i32,\n}\n\nstruct FragmentOutput {\n    @location(0) isf_FragColor: vec4<f32>,\n}\n\n@group(0) @binding(0) \nvar<uniform> global: IsfUniforms;\nvar<private> isf_FragNormCoord_1: vec2<f32>;\nvar<private> isf_FragColor: vec4<f32>;\n@group(0) @binding(1) \nvar isf_tex_inputImage: texture_2d<f32>;\n@group(0) @binding(2) \nvar isf_smp_inputImage: sampler;\n\nfn chroma_of(colour: vec3<f32>) -> vec2<f32> {\n    var colour_1: vec3<f32>;\n    var sum: f32;\n\n    colour_1 = colour;\n    let _e32 = colour_1;\n    let _e34 = colour_1;\n    let _e37 = colour_1;\n    sum = max(((_e32.x + _e34.y) + _e37.z), 0.0001f);\n    let _e43 = colour_1;\n    let _e45 = sum;\n    return (_e43.xy / vec2(_e45));\n}\n\nfn main_1() {\n    var src: vec4<f32>;\n    var srcAlpha: f32;\n    var straight: vec3<f32>;\n    var local: vec3<f32>;\n    var keyStraight: vec3<f32>;\n    var chromaDistance: f32;\n    var matte: f32;\n    var luma: f32;\n    var rgb: vec3<f32>;\n    var outAlpha: f32;\n\n    let _e30 = isf_FragNormCoord_1;\n    let _e31 = textureSample(isf_tex_inputImage, isf_smp_inputImage, _e30);\n    src = _e31;\n    let _e33 = src;\n    srcAlpha = max(_e33.w, 0.0001f);\n    let _e38 = src;\n    let _e40 = srcAlpha;\n    straight = (_e38.xyz / vec3(_e40));\n    let _e44 = global.keyColor;\n    if (_e44.w > 0.0001f) {\n        let _e48 = global.keyColor;\n        let _e50 = global.keyColor;\n        local = (_e48.xyz / vec3(_e50.w));\n    } else {\n        let _e54 = global.keyColor;\n        local = _e54.xyz;\n    }\n    let _e57 = local;\n    keyStraight = _e57;\n    let _e59 = straight;\n    let _e60 = chroma_of(_e59);\n    let _e61 = keyStraight;\n    let _e62 = chroma_of(_e61);\n    chromaDistance = distance(_e60, _e62);\n    let _e65 = global.tolerance;\n    let _e66 = global.tolerance;\n    let _e67 = global.softness;\n    let _e71 = chromaDistance;\n    matte = smoothstep(_e65, (_e66 + max(_e67, 0.0001f)), _e71);\n    let _e74 = straight;\n    luma = dot(_e74, vec3<f32>(0.2126f, 0.7152f, 0.0722f));\n    let _e81 = straight;\n    let _e82 = luma;\n    let _e85 = matte;\n    let _e87 = global.spill;\n    rgb = mix(_e81, vec3(_e82), vec3(((1f - _e85) * _e87)));\n    let _e92 = srcAlpha;\n    let _e93 = matte;\n    outAlpha = (_e92 * _e93);\n    let _e96 = rgb;\n    let _e97 = outAlpha;\n    let _e98 = (_e96 * _e97);\n    let _e99 = outAlpha;\n    isf_FragColor = vec4<f32>(_e98.x, _e98.y, _e98.z, _e99);\n    return;\n}\n\n@fragment \nfn main(@location(0) isf_FragNormCoord: vec2<f32>) -> FragmentOutput {\n    isf_FragNormCoord_1 = isf_FragNormCoord;\n    main_1();\n    let _e37 = isf_FragColor;\n    return FragmentOutput(_e37);\n}\n",
+    "vertex": "\nstruct IsfVertexOut {\n    @builtin(position) position: vec4<f32>,\n    @location(0) isf_FragNormCoord: vec2<f32>,\n}\n\n@vertex\nfn vs_main(@builtin(vertex_index) index: u32) -> IsfVertexOut {\n    var positions = array<vec2<f32>, 3>(\n        vec2<f32>(-1.0, -1.0),\n        vec2<f32>(3.0, -1.0),\n        vec2<f32>(-1.0, 3.0),\n    );\n    let position = positions[index];\n    var out: IsfVertexOut;\n    out.position = vec4<f32>(position, 0.0, 1.0);\n    out.isf_FragNormCoord = vec2<f32>((position.x + 1.0) * 0.5, (1.0 - position.y) * 0.5);\n    return out;\n}\n",
+    "uniformLayout": {
+      "size": 128,
+      "members": [
+        {
+          "name": "DATE",
+          "kind": "vec4",
+          "source": "date",
+          "offset": 0
+        },
+        {
+          "name": "RENDERSIZE",
+          "kind": "vec2",
+          "source": "renderSize",
+          "offset": 16
+        },
+        {
+          "name": "PASSINDEX",
+          "kind": "int",
+          "source": "passIndex",
+          "offset": 24
+        },
+        {
+          "name": "FRAMEINDEX",
+          "kind": "int",
+          "source": "frameIndex",
+          "offset": 28
+        },
+        {
+          "name": "TIME",
+          "kind": "float",
+          "source": "time",
+          "offset": 32
+        },
+        {
+          "name": "TIMEDELTA",
+          "kind": "float",
+          "source": "timeDelta",
+          "offset": 36
+        },
+        {
+          "name": "keyColor",
+          "kind": "vec4",
+          "source": "input:keyColor",
+          "offset": 48
+        },
+        {
+          "name": "tolerance",
+          "kind": "float",
+          "source": "input:tolerance",
+          "offset": 64
+        },
+        {
+          "name": "softness",
+          "kind": "float",
+          "source": "input:softness",
+          "offset": 68
+        },
+        {
+          "name": "spill",
+          "kind": "float",
+          "source": "input:spill",
+          "offset": 72
+        },
+        {
+          "name": "_inputImage_imgSize",
+          "kind": "vec2",
+          "source": "imageSize:inputImage",
+          "offset": 80
+        },
+        {
+          "name": "_inputImage_imgRect",
+          "kind": "vec4",
+          "source": "imageRect:inputImage",
+          "offset": 96
+        },
+        {
+          "name": "_inputImage_flip",
+          "kind": "int",
+          "source": "imageFlip:inputImage",
+          "offset": 112
+        }
+      ]
+    },
+    "textureBindings": [
+      {
+        "name": "inputImage",
+        "texture": 1,
+        "sampler": 2
+      }
+    ]
+  },
   "chroma-zoom": {
     "wgsl": "struct IsfUniforms {\n    DATE: vec4<f32>,\n    RENDERSIZE: vec2<f32>,\n    PASSINDEX: i32,\n    FRAMEINDEX: i32,\n    TIME: f32,\n    TIMEDELTA: f32,\n    master_zoom: f32,\n    red_zoom: f32,\n    green_zoom: f32,\n    blue_zoom: f32,\n    center: vec2<f32>,\n    _inputImage_imgSize: vec2<f32>,\n    _inputImage_imgRect: vec4<f32>,\n    _inputImage_flip: i32,\n}\n\nstruct FragmentOutput {\n    @location(0) isf_FragColor: vec4<f32>,\n}\n\n@group(0) @binding(0) \nvar<uniform> global: IsfUniforms;\nvar<private> isf_FragNormCoord_1: vec2<f32>;\nvar<private> isf_FragColor: vec4<f32>;\n@group(0) @binding(1) \nvar isf_tex_inputImage: texture_2d<f32>;\n@group(0) @binding(2) \nvar isf_smp_inputImage: sampler;\n\nfn main_1() {\n    var loc: vec2<f32>;\n    var modifiedCenter: vec2<f32>;\n    var locR: vec2<f32>;\n    var locG: vec2<f32>;\n    var locB: vec2<f32>;\n    var outPix: vec4<f32>;\n    var local: vec4<f32>;\n    var local_1: vec4<f32>;\n    var local_2: vec4<f32>;\n    var local_3: vec4<f32>;\n\n    let _e34 = isf_FragNormCoord_1;\n    loc = _e34;\n    let _e35 = global.center;\n    modifiedCenter = _e35;\n    let _e36 = loc;\n    let _e37 = modifiedCenter;\n    let _e40 = global.red_zoom;\n    let _e41 = global.master_zoom;\n    let _e45 = modifiedCenter;\n    locR = (((_e36 - _e37) * (1f / (_e40 * _e41))) + _e45);\n    let _e48 = loc;\n    let _e49 = modifiedCenter;\n    let _e52 = global.green_zoom;\n    let _e53 = global.master_zoom;\n    let _e57 = modifiedCenter;\n    locG = (((_e48 - _e49) * (1f / (_e52 * _e53))) + _e57);\n    let _e60 = loc;\n    let _e61 = modifiedCenter;\n    let _e64 = global.blue_zoom;\n    let _e65 = global.master_zoom;\n    let _e69 = modifiedCenter;\n    locB = (((_e60 - _e61) * (1f / (_e64 * _e65))) + _e69);\n    let _e74 = global._inputImage_flip;\n    if (_e74 != 0i) {\n        let _e77 = locR;\n        let _e79 = global._inputImage_imgSize;\n        let _e82 = locR;\n        let _e84 = global._inputImage_imgSize;\n        let _e89 = global._inputImage_imgSize;\n        let _e92 = global._inputImage_imgRect;\n        let _e95 = global._inputImage_imgRect;\n        let _e98 = global._inputImage_imgRect;\n        let _e100 = locR;\n        let _e102 = global._inputImage_imgSize;\n        let _e105 = locR;\n        let _e107 = global._inputImage_imgSize;\n        let _e112 = global._inputImage_imgSize;\n        let _e115 = global._inputImage_imgRect;\n        let _e119 = global._inputImage_imgRect;\n        let _e123 = textureSample(isf_tex_inputImage, isf_smp_inputImage, vec2<f32>((((vec2<f32>((_e77.x * _e79.x), (_e82.y * _e84.y)).x / _e89.x) * _e92.z) + _e95.x), ((_e98.w - ((vec2<f32>((_e100.x * _e102.x), (_e105.y * _e107.y)).y / _e112.y) * _e115.w)) + _e119.y)));\n        local = _e123;\n    } else {\n        let _e124 = locR;\n        let _e126 = global._inputImage_imgSize;\n        let _e129 = locR;\n        let _e131 = global._inputImage_imgSize;\n        let _e136 = global._inputImage_imgSize;\n        let _e139 = global._inputImage_imgRect;\n        let _e142 = global._inputImage_imgRect;\n        let _e145 = locR;\n        let _e147 = global._inputImage_imgSize;\n        let _e150 = locR;\n        let _e152 = global._inputImage_imgSize;\n        let _e157 = global._inputImage_imgSize;\n        let _e160 = global._inputImage_imgRect;\n        let _e163 = global._inputImage_imgRect;\n        let _e167 = textureSample(isf_tex_inputImage, isf_smp_inputImage, vec2<f32>((((vec2<f32>((_e124.x * _e126.x), (_e129.y * _e131.y)).x / _e136.x) * _e139.z) + _e142.x), (((vec2<f32>((_e145.x * _e147.x), (_e150.y * _e152.y)).y / _e157.y) * _e160.w) + _e163.y)));\n        local = _e167;\n    }\n    let _e169 = local;\n    outPix.x = _e169.x;\n    let _e172 = global._inputImage_flip;\n    if (_e172 != 0i) {\n        let _e175 = locG;\n        let _e177 = global._inputImage_imgSize;\n        let _e180 = locG;\n        let _e182 = global._inputImage_imgSize;\n        let _e187 = global._inputImage_imgSize;\n        let _e190 = global._inputImage_imgRect;\n        let _e193 = global._inputImage_imgRect;\n        let _e196 = global._inputImage_imgRect;\n        let _e198 = locG;\n        let _e200 = global._inputImage_imgSize;\n        let _e203 = locG;\n        let _e205 = global._inputImage_imgSize;\n        let _e210 = global._inputImage_imgSize;\n        let _e213 = global._inputImage_imgRect;\n        let _e217 = global._inputImage_imgRect;\n        let _e221 = textureSample(isf_tex_inputImage, isf_smp_inputImage, vec2<f32>((((vec2<f32>((_e175.x * _e177.x), (_e180.y * _e182.y)).x / _e187.x) * _e190.z) + _e193.x), ((_e196.w - ((vec2<f32>((_e198.x * _e200.x), (_e203.y * _e205.y)).y / _e210.y) * _e213.w)) + _e217.y)));\n        local_1 = _e221;\n    } else {\n        let _e222 = locG;\n        let _e224 = global._inputImage_imgSize;\n        let _e227 = locG;\n        let _e229 = global._inputImage_imgSize;\n        let _e234 = global._inputImage_imgSize;\n        let _e237 = global._inputImage_imgRect;\n        let _e240 = global._inputImage_imgRect;\n        let _e243 = locG;\n        let _e245 = global._inputImage_imgSize;\n        let _e248 = locG;\n        let _e250 = global._inputImage_imgSize;\n        let _e255 = global._inputImage_imgSize;\n        let _e258 = global._inputImage_imgRect;\n        let _e261 = global._inputImage_imgRect;\n        let _e265 = textureSample(isf_tex_inputImage, isf_smp_inputImage, vec2<f32>((((vec2<f32>((_e222.x * _e224.x), (_e227.y * _e229.y)).x / _e234.x) * _e237.z) + _e240.x), (((vec2<f32>((_e243.x * _e245.x), (_e248.y * _e250.y)).y / _e255.y) * _e258.w) + _e261.y)));\n        local_1 = _e265;\n    }\n    let _e267 = local_1;\n    outPix.y = _e267.y;\n    let _e270 = global._inputImage_flip;\n    if (_e270 != 0i) {\n        let _e273 = locB;\n        let _e275 = global._inputImage_imgSize;\n        let _e278 = locB;\n        let _e280 = global._inputImage_imgSize;\n        let _e285 = global._inputImage_imgSize;\n        let _e288 = global._inputImage_imgRect;\n        let _e291 = global._inputImage_imgRect;\n        let _e294 = global._inputImage_imgRect;\n        let _e296 = locB;\n        let _e298 = global._inputImage_imgSize;\n        let _e301 = locB;\n        let _e303 = global._inputImage_imgSize;\n        let _e308 = global._inputImage_imgSize;\n        let _e311 = global._inputImage_imgRect;\n        let _e315 = global._inputImage_imgRect;\n        let _e319 = textureSample(isf_tex_inputImage, isf_smp_inputImage, vec2<f32>((((vec2<f32>((_e273.x * _e275.x), (_e278.y * _e280.y)).x / _e285.x) * _e288.z) + _e291.x), ((_e294.w - ((vec2<f32>((_e296.x * _e298.x), (_e301.y * _e303.y)).y / _e308.y) * _e311.w)) + _e315.y)));\n        local_2 = _e319;\n    } else {\n        let _e320 = locB;\n        let _e322 = global._inputImage_imgSize;\n        let _e325 = locB;\n        let _e327 = global._inputImage_imgSize;\n        let _e332 = global._inputImage_imgSize;\n        let _e335 = global._inputImage_imgRect;\n        let _e338 = global._inputImage_imgRect;\n        let _e341 = locB;\n        let _e343 = global._inputImage_imgSize;\n        let _e346 = locB;\n        let _e348 = global._inputImage_imgSize;\n        let _e353 = global._inputImage_imgSize;\n        let _e356 = global._inputImage_imgRect;\n        let _e359 = global._inputImage_imgRect;\n        let _e363 = textureSample(isf_tex_inputImage, isf_smp_inputImage, vec2<f32>((((vec2<f32>((_e320.x * _e322.x), (_e325.y * _e327.y)).x / _e332.x) * _e335.z) + _e338.x), (((vec2<f32>((_e341.x * _e343.x), (_e346.y * _e348.y)).y / _e353.y) * _e356.w) + _e359.y)));\n        local_2 = _e363;\n    }\n    let _e365 = local_2;\n    outPix.z = _e365.z;\n    let _e368 = loc;\n    let _e370 = modifiedCenter;\n    let _e374 = global.master_zoom;\n    let _e377 = modifiedCenter;\n    loc.x = (((_e368.x - _e370.x) * (1f / _e374)) + _e377.x);\n    let _e381 = loc;\n    let _e383 = modifiedCenter;\n    let _e387 = global.master_zoom;\n    let _e390 = modifiedCenter;\n    loc.y = (((_e381.y - _e383.y) * (1f / _e387)) + _e390.y);\n    let _e394 = global._inputImage_flip;\n    if (_e394 != 0i) {\n        let _e397 = loc;\n        let _e399 = global._inputImage_imgSize;\n        let _e402 = loc;\n        let _e404 = global._inputImage_imgSize;\n        let _e409 = global._inputImage_imgSize;\n        let _e412 = global._inputImage_imgRect;\n        let _e415 = global._inputImage_imgRect;\n        let _e418 = global._inputImage_imgRect;\n        let _e420 = loc;\n        let _e422 = global._inputImage_imgSize;\n        let _e425 = loc;\n        let _e427 = global._inputImage_imgSize;\n        let _e432 = global._inputImage_imgSize;\n        let _e435 = global._inputImage_imgRect;\n        let _e439 = global._inputImage_imgRect;\n        let _e443 = textureSample(isf_tex_inputImage, isf_smp_inputImage, vec2<f32>((((vec2<f32>((_e397.x * _e399.x), (_e402.y * _e404.y)).x / _e409.x) * _e412.z) + _e415.x), ((_e418.w - ((vec2<f32>((_e420.x * _e422.x), (_e425.y * _e427.y)).y / _e432.y) * _e435.w)) + _e439.y)));\n        local_3 = _e443;\n    } else {\n        let _e444 = loc;\n        let _e446 = global._inputImage_imgSize;\n        let _e449 = loc;\n        let _e451 = global._inputImage_imgSize;\n        let _e456 = global._inputImage_imgSize;\n        let _e459 = global._inputImage_imgRect;\n        let _e462 = global._inputImage_imgRect;\n        let _e465 = loc;\n        let _e467 = global._inputImage_imgSize;\n        let _e470 = loc;\n        let _e472 = global._inputImage_imgSize;\n        let _e477 = global._inputImage_imgSize;\n        let _e480 = global._inputImage_imgRect;\n        let _e483 = global._inputImage_imgRect;\n        let _e487 = textureSample(isf_tex_inputImage, isf_smp_inputImage, vec2<f32>((((vec2<f32>((_e444.x * _e446.x), (_e449.y * _e451.y)).x / _e456.x) * _e459.z) + _e462.x), (((vec2<f32>((_e465.x * _e467.x), (_e470.y * _e472.y)).y / _e477.y) * _e480.w) + _e483.y)));\n        local_3 = _e487;\n    }\n    let _e489 = local_3;\n    outPix.w = _e489.w;\n    let _e491 = outPix;\n    isf_FragColor = _e491;\n    return;\n}\n\n@fragment \nfn main(@location(0) isf_FragNormCoord: vec2<f32>) -> FragmentOutput {\n    isf_FragNormCoord_1 = isf_FragNormCoord;\n    main_1();\n    let _e39 = isf_FragColor;\n    return FragmentOutput(_e39);\n}\n",
     "vertex": "\nstruct IsfVertexOut {\n    @builtin(position) position: vec4<f32>,\n    @location(0) isf_FragNormCoord: vec2<f32>,\n}\n\n@vertex\nfn vs_main(@builtin(vertex_index) index: u32) -> IsfVertexOut {\n    var positions = array<vec2<f32>, 3>(\n        vec2<f32>(-1.0, -1.0),\n        vec2<f32>(3.0, -1.0),\n        vec2<f32>(-1.0, 3.0),\n    );\n    let position = positions[index];\n    var out: IsfVertexOut;\n    out.position = vec4<f32>(position, 0.0, 1.0);\n    out.isf_FragNormCoord = vec2<f32>((position.x + 1.0) * 0.5, (1.0 - position.y) * 0.5);\n    return out;\n}\n",

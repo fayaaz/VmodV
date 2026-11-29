@@ -2,11 +2,11 @@
   "schema": 1,
   "source": "ModuleRegistry + modv_renderers::isf (see tools/gen-module-docs.sh)",
   "counts": {
-    "total": 454,
+    "total": 455,
     "2d": 16,
     "point10": 54,
     "shader": 33,
-    "isf": 351
+    "isf": 352
   },
   "modules": [
     {
@@ -4792,6 +4792,75 @@
         }
       ],
       "source": "resources/isf/Checkerboard.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "chroma-key",
+      "name": "Chroma Key",
+      "kind": "isf",
+      "category": "filter",
+      "author": "VmodV",
+      "version": null,
+      "description": "Chroma key: pixels whose hue and saturation match Key Colour become transparent, so luminance changes are tolerated. The copy-blend default lets the keyed result replace the canvas.",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "inputImage",
+          "label": "inputImage",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "keyColor",
+          "label": "Key Colour",
+          "type": "vec4",
+          "default": [
+            0,
+            1,
+            0,
+            1
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "tolerance",
+          "label": "Tolerance",
+          "type": "float",
+          "default": 0.28,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "softness",
+          "label": "Softness",
+          "type": "float",
+          "default": 0.08,
+          "min": 0.0,
+          "max": 0.5,
+          "step": 0.01
+        },
+        {
+          "name": "spill",
+          "label": "Spill Suppression",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/Chroma Key.fs",
       "preview": {
         "kind": "isf",
         "simplified": false,

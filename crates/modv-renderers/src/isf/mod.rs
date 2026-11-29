@@ -15,7 +15,7 @@
 //!
 //! # Why a translator at all
 //!
-//! The corpus is 446 `.fs` files (77 with a `.vs` sidecar), 58 multi-pass
+//! The corpus is 447 `.fs` files (77 with a `.vs` sidecar), 58 multi-pass
 //! shaders, 53 with a `PERSISTENT` buffer, 17 with a `FLOAT` buffer and 289
 //! with an `image` input. Hand porting them is not an option;
 //! `docs/isf-translation-notes.md` records the verified path: preprocess ES →

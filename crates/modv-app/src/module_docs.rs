@@ -6,12 +6,12 @@
 //! output is a single JSON document checked into `docs/modules/`, which the
 //! static Pages site reads; no build step runs on the Pages side.
 //!
-//! Live browser previews cover the 33 WGSL shader modules and the 446 ISF
+//! Live browser previews cover the 33 WGSL shader modules and the 447 ISF
 //! shaders. The 2D canvas modules and Point10 scenes have no portable WGSL
 //! representation, so they are catalogued with full metadata but no preview.
 //! ISF transitions are registered (and previewable in the app) but are omitted
 //! from the published catalogue: they are Scene-level effects, not standalone
-//! modules, so the static site only projects the 351 non-transition ISFs.
+//! modules, so the static site only projects the 352 non-transition ISFs.
 
 use std::fs;
 use std::path::Path;
