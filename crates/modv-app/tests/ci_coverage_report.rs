@@ -96,8 +96,9 @@ fn rust_toolchain_image_includes_coverage_tools() {
          need no network at test time"
     );
     assert!(
-        rust_stage.contains("--version 0.6.14"),
-        "cargo-llvm-cov must be version-pinned so coverage output is reproducible"
+        rust_stage.contains("--version 0.9.2"),
+        "cargo-llvm-cov must be pinned to a version that discovers Rust's \
+         current unit-test binaries; older releases silently omit their coverage"
     );
 }
 
@@ -109,9 +110,9 @@ fn makefile_can_instrument_tests_and_build_the_report() {
         "Makefile must expose a COVERAGE switch (off by default, on in CI)"
     );
     assert!(
-        makefile.contains("llvm-cov --no-report"),
-        "the test wrapper must instrument each suite without reporting until \
-         all suites have finished"
+        makefile.contains("llvm-cov --no-clean --lcov --output-path"),
+        "the test wrapper must preserve earlier suites' instrumented binaries \
+         and emit an LCOV profile for each instrumented run"
     );
 
     let recipe = makefile_recipe(&makefile, "coverage-report");
@@ -140,10 +141,9 @@ fn pr_ci_measures_coverage_and_publishes_the_html_artifact() {
     let report = test
         .find("make coverage-report")
         .expect("the `test` job must run `make coverage-report` after its suites");
-    // Every suite contributes its own profraw file; merging before any one of
-    // them has run would silently drop that suite's coverage. COVERAGE=1 at
-    // job level instruments all `make` test steps, and `--no-report` lets the
-    // profiles accumulate in the shared target dir until this single merge.
+    // Every suite contributes its own profile. COVERAGE=1 instruments all
+    // `make` test steps, and `--no-clean` keeps earlier unit-test binaries
+    // available to the final report instead of silently dropping their hits.
     for suite in [
         "make engine-test ARGS=\"--workspace",
         "make engine-test ARGS=\"-p modv-app --lib",
@@ -332,6 +332,81 @@ fn coverage_reports_are_summarised_in_the_actions_job_summary() {
              produced coverage/lcov.info"
         );
     }
+}
+
+#[test]
+fn coverage_runs_keep_each_suites_instrumented_artifacts() {
+    let makefile = read_text(&repo_root().join("Makefile"));
+    assert!(
+        makefile.contains("llvm-cov --no-clean --lcov --output-path"),
+        "coverage test runs must preserve earlier suites' instrumented binaries; \
+         cargo-llvm-cov cleans old coverage artifacts by default"
+    );
+    let clean = makefile_recipe(&makefile, "coverage-clean");
+    assert!(
+        clean.contains("llvm-cov clean") && clean.contains("--workspace"),
+        "CI must clear stale coverage artifacts once before the first suite; got:\n{clean}"
+    );
+}
+
+#[test]
+fn ci_cleans_once_then_verifies_unit_test_coverage_was_retained() {
+    let root = repo_root();
+    let makefile = read_text(&root.join("Makefile"));
+    let pr = read_text(&root.join(".github/workflows/vmodv.yml"));
+    let pr_test = job_block(&pr, "test");
+    let pr_clean = pr_test
+        .find("make coverage-clean")
+        .expect("PR coverage must start from a clean coverage target");
+    let pr_first_suite = pr_test
+        .find("make engine-test ARGS=\"--workspace")
+        .expect("PR workflow must run the workspace suite");
+    assert!(
+        pr_clean < pr_first_suite,
+        "coverage artifacts must be cleaned before the first instrumented suite"
+    );
+    let pr_report = pr_test
+        .find("make coverage-report")
+        .expect("PR workflow must generate coverage");
+    let pr_canary = pr_test
+        .find("make coverage-summary")
+        .expect("PR workflow must prove that unit-test coverage survived");
+    assert!(
+        pr_report < pr_canary,
+        "the unit-coverage canary must inspect the finished LCOV report"
+    );
+    let summary_recipe = makefile_recipe(&makefile, "coverage-summary");
+    assert!(
+        summary_recipe.contains("--require-function-hit snapshot_to_frame"),
+        "the shared coverage summary must run the unit-test retention canary"
+    );
+
+    let release = read_text(&root.join(".github/workflows/release.yml"));
+    for job in ["validate", "validate-e2e"] {
+        let block = job_block(&release, job);
+        let clean = block
+            .find("make coverage-clean")
+            .unwrap_or_else(|| panic!("`{job}` must clean stale coverage artifacts once"));
+        let first_suite = block
+            .find("make engine-test ARGS=\"--workspace")
+            .or_else(|| block.find("make test-renderers"))
+            .unwrap_or_else(|| panic!("`{job}` must run an instrumented suite"));
+        assert!(
+            clean < first_suite,
+            "`{job}` must clean coverage artifacts before its first suite"
+        );
+    }
+    let merged = job_block(&release, "coverage");
+    let merge = merged
+        .find("make coverage-merge")
+        .expect("release coverage must merge both profiles");
+    let canary = merged
+        .find("make coverage-summary")
+        .expect("release coverage must verify retained unit-test coverage");
+    assert!(
+        merge < canary,
+        "the release canary must inspect the merged LCOV report"
+    );
 }
 
 #[test]

@@ -68,12 +68,13 @@ CARGO_VOLUME ?= modv-cargo
 HOST_UID ?= $(shell id -u)
 HOST_GID ?= $(shell id -g)
 DOCKER_RUN_ARGS ?=
-# COVERAGE=1 instruments the canonical test suites with cargo-llvm-cov; the
-# resulting profiles are merged by `make coverage-report` at the end of the
-# job. Off locally so ordinary `make engine-test` stays fast.
+# COVERAGE=1 instruments the canonical test suites with cargo-llvm-cov. CI
+# cleans once with `coverage-clean`, then preserves every suite's instrumented
+# binaries until the final report. Off locally so ordinary tests stay fast.
 COVERAGE ?= 0
+COVERAGE_PROFILE ?= lcov.info
 ifeq ($(COVERAGE),1)
-TEST_WRAPPER := llvm-cov --no-report
+TEST_WRAPPER := llvm-cov --no-clean --lcov --output-path /app/coverage/$(COVERAGE_PROFILE)
 else
 TEST_WRAPPER :=
 endif
@@ -124,7 +125,7 @@ GUI_RUN_ARGS := --net=host --shm-size=1g --ulimit core=0 $(DRI_ARGS) $(GUI_ENV) 
 MIN_FREE_GB ?= 20
 
 .DEFAULT_GOAL := build
-.PHONY: build appimage vmodv-appimage-check vmodv-deb vmodv-deb-check clean dev vmodv vmodv-debug vmodv-shot lint format test-e2e test-e2e-vmodv coverage-report coverage-lcov coverage-merge coverage-summary engine engine-test engine-lint engine-run rave-reencode shell docker-rust docker-wasm docker-cargo-volume docker-package docker-reset disk-guard disk-clean disk-clean-targets version web-check web-build web-serve
+.PHONY: build appimage vmodv-appimage-check vmodv-deb vmodv-deb-check clean dev vmodv vmodv-debug vmodv-shot lint format test-e2e test-e2e-vmodv coverage-clean coverage-report coverage-lcov coverage-merge coverage-summary engine engine-test engine-lint engine-run rave-reencode shell docker-rust docker-wasm docker-cargo-volume docker-package docker-reset disk-guard disk-clean disk-clean-targets version web-check web-build web-serve
 
 disk-guard:
 	@free=$$(df -Pk "$(CURDIR)" | awk 'NR==2 {print int($$4/1048576)}'); \
@@ -480,6 +481,14 @@ test-e2e-vmodv: docker-cargo-volume
 
 test-e2e: test-e2e-vmodv
 
+# Remove stale coverage objects/profiles once at the start of a CI job. Later
+# instrumented suites use --no-clean so their binaries remain available to the
+# final report; cleaning before every suite silently dropped unit-test coverage.
+coverage-clean: docker-cargo-volume
+	$(call run-cargo,llvm-cov clean --workspace)
+	@rm -rf "$(CURDIR)/coverage"
+	@mkdir -p "$(CURDIR)/coverage"
+
 # Merge all profiles recorded by the COVERAGE=1 suites into browsable HTML
 # plus LCOV/JSON. Run in the same job/target dir as those suites so the object
 # files still carry the coverage mappings that match the profiles.
@@ -516,7 +525,8 @@ coverage-merge: docker-rust
 # Docker build summary the build-push steps already write. Pure host python3
 # (like tools/vmodv-shot.sh): no container or coverage re-run needed.
 coverage-summary:
-	@python3 tools/coverage-summary.py "$(CURDIR)/coverage/lcov.info"
+	@python3 tools/coverage-summary.py "$(CURDIR)/coverage/lcov.info" \
+		--require-function-hit snapshot_to_frame
 
 shell: docker-cargo-volume
 	$(DOCKER) run --rm -it --user "$(HOST_UID):$(HOST_GID)" -e HOME=/tmp \

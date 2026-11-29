@@ -141,6 +141,11 @@ jobs:
           cache-from: type=gha,scope=rust-toolchain
           cache-to: type=gha,mode=max,scope=rust-toolchain
 
+      # Start from a clean coverage target, then preserve each suite's
+      # instrumented binaries until the final report.
+      - name: Clean stale coverage artifacts
+        run: make coverage-clean
+
       # Serial: the GPU/kittest suites share one lavapipe device and a
       # virtual display. modv-app has its own lib step; modv-renderers runs
       # with the GPU shader and e2e suites below so its slow volume/corpus

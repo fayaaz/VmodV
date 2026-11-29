@@ -140,6 +140,11 @@ jobs:
       - name: Clippy and rustfmt
         run: make engine-lint
 
+      # Clean once, then retain every suite's instrumented binaries for the
+      # final LCOV report. Cleaning before each suite drops unit-test coverage.
+      - name: Clean stale coverage artifacts
+        run: make coverage-clean
+
       # Same split as vmodv.yml: the GPU/kittest suites share one lavapipe
       # device, so the workspace runs serial and modv-app is run separately.
       # modv-renderers and the GPU shader units run in validate-e2e alongside
@@ -209,6 +214,11 @@ jobs:
           load: true
           cache-from: type=gha,scope=rust-toolchain
           cache-to: type=gha,mode=max,scope=rust-toolchain
+
+      # Start clean, then preserve renderer, shader and e2e coverage artifacts
+      # together for this leg's LCOV profile.
+      - name: Clean stale coverage artifacts
+        run: make coverage-clean
 
       # The renderers' Point10 volume simulations and ISF corpus checks share
       # the lavapipe device with the shader units and the real-binary suites,
