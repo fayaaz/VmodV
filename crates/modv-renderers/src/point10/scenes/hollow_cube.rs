@@ -2542,8 +2542,8 @@ mod tests {
             docs["counts"]["point10"]
         );
         check!(
-            docs["counts"]["total"].as_u64() == Some(549),
-            "G: generated catalogue total must be 549, got {:?}",
+            docs["counts"]["total"].as_u64() == Some(454),
+            "G: generated catalogue total must be 454, got {:?}",
             docs["counts"]["total"]
         );
         let doc_point10: Vec<&str> = docs["modules"]

@@ -9,6 +9,9 @@
 //! Live browser previews cover the 33 WGSL shader modules and the 446 ISF
 //! shaders. The 2D canvas modules and Point10 scenes have no portable WGSL
 //! representation, so they are catalogued with full metadata but no preview.
+//! ISF transitions are registered (and previewable in the app) but are omitted
+//! from the published catalogue: they are Scene-level effects, not standalone
+//! modules, so the static site only projects the 351 non-transition ISFs.
 
 use std::fs;
 use std::path::Path;
@@ -204,39 +207,36 @@ pub fn build_document(isf_dir: &Path) -> Value {
             .cmp(&b["name"].as_str().unwrap_or_default().to_ascii_lowercase())
     });
 
-    let counts = [
+    json!({
+        "schema": SCHEMA,
+        "source": "ModuleRegistry + modv_renderers::isf (see tools/gen-module-docs.sh)",
+        "counts": count_modules(&modules),
+        "modules": modules,
+    })
+}
+
+/// Count the modules actually present in a document, with `total` first so the
+/// front page can read it without summing.
+fn count_modules(modules: &[Value]) -> Map<String, Value> {
+    let mut counts = Map::new();
+    counts.insert("total".into(), Value::from(modules.len()));
+    for (key, kind) in [
         ("2d", ModuleKind::TwoD),
         ("point10", ModuleKind::Point10),
         ("shader", ModuleKind::Shader),
         ("isf", ModuleKind::Isf),
-    ]
-    .into_iter()
-    .map(|(key, kind)| {
-        (
-            key.to_string(),
+    ] {
+        counts.insert(
+            key.into(),
             Value::from(
                 modules
                     .iter()
                     .filter(|module| module["kind"] == kind.as_str())
                     .count(),
             ),
-        )
-    })
-    .collect::<Map<_, _>>();
-    let total: usize = modules.len();
-    // Keep `total` first so the front page can read it without summing.
-    let mut ordered_counts = Map::new();
-    ordered_counts.insert("total".to_string(), Value::from(total));
-    for (key, value) in counts {
-        ordered_counts.insert(key, value);
+        );
     }
-
-    json!({
-        "schema": SCHEMA,
-        "source": "ModuleRegistry + modv_renderers::isf (see tools/gen-module-docs.sh)",
-        "counts": ordered_counts,
-        "modules": modules,
-    })
+    counts
 }
 
 /// Split a [`build_document`] into the two documents the static site loads.
@@ -244,13 +244,20 @@ pub fn build_document(isf_dir: &Path) -> Value {
 /// `modules.json` is the small catalogue shown on page load; WGSL lives in
 /// `previews.json`, fetched only when someone opens a live preview. Keeping
 /// the shaders out of the initial payload makes the front page fast even with
-/// 494 compilable modules. Both the generator and the catalogue guards use
-/// this projection so they cannot disagree about which file holds what.
+/// hundreds of compilable modules. Both the generator and the catalogue
+/// guards use this projection so they cannot disagree about which file holds
+/// what; `build_document` stays the full registry view for those guards.
 pub fn split_documents(document: &Value) -> (Value, Value) {
     let mut metadata = document.clone();
     let mut previews = Map::new();
 
     if let Some(modules) = metadata["modules"].as_array_mut() {
+        // Transitions need two Scene frames and a progress value, so they are
+        // useful through the transition picker rather than as standalone
+        // catalogue cards. They stay registered (and in `build_document`),
+        // only the published projection drops them.
+        modules.retain(|module| module["category"].as_str() != Some("transition"));
+
         for module in modules.iter_mut() {
             let id = module["id"].as_str().unwrap_or_default().to_string();
             let Some(preview) = module["preview"].as_object_mut() else {
@@ -264,6 +271,12 @@ pub fn split_documents(document: &Value) -> (Value, Value) {
             }
             previews.insert(id, Value::Object(shader));
         }
+    }
+
+    // The counts must describe what the site actually publishes, not the
+    // registry document the projection started from.
+    if let Some(modules) = metadata["modules"].as_array() {
+        metadata["counts"] = Value::Object(count_modules(modules));
     }
 
     (metadata, Value::Object(previews))

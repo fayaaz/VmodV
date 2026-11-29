@@ -252,8 +252,9 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
         );
     }
 
-    // A — fixture/catalogue counts move from 52/503 to 54/549. XML line 6 is
-    // the exact 4.0 licence arm, not the 3.0 arm.
+    // A — the fixture pins 54/549 while the published catalogue pins 54/454
+    // (ISF transitions are registered but not catalogued). XML line 6 is the
+    // exact 4.0 licence arm, not the 3.0 arm.
     let manifest: serde_json::Value = serde_json::from_str(
         &fs::read_to_string(repo_root.join("tests/fixtures/module-parity.json"))
             .expect("read module-parity.json"),
@@ -307,13 +308,13 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
         catalogue["counts"]["point10"]
     );
     check!(
-        catalogue["counts"]["total"].as_u64() == Some(549),
-        "A: catalogue total is {:?}, expected 549",
+        catalogue["counts"]["total"].as_u64() == Some(454),
+        "A: catalogue total is {:?}, expected 454",
         catalogue["counts"]["total"]
     );
     check!(
-        catalogue["modules"].as_array().map(Vec::len) == Some(549),
-        "A: catalogue modules array must contain 549 entries"
+        catalogue["modules"].as_array().map(Vec::len) == Some(454),
+        "A: catalogue modules array must contain 454 entries"
     );
     let catalogue_matches: Vec<_> = catalogue["modules"]
         .as_array()

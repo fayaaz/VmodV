@@ -182,7 +182,8 @@ fn plane9_evil_box_fidelity_red_contract() {
     }
 
     // A/G — the parity fixture and generated catalogue are data contracts, not
-    // implementation details. Both currently pin 54/549.
+    // implementation details. The fixture pins 54/549; the published catalogue
+    // pins 54/454 (ISF transitions are registered but not catalogued).
     let manifest: serde_json::Value = serde_json::from_str(
         &fs::read_to_string(repo_root.join("tests/fixtures/module-parity.json"))
             .expect("read module-parity.json"),
@@ -229,8 +230,8 @@ fn plane9_evil_box_fidelity_red_contract() {
         catalogue["counts"]["point10"]
     );
     check!(
-        catalogue["counts"]["total"].as_u64() == Some(549),
-        "G: catalogue total is {:?}, expected 549",
+        catalogue["counts"]["total"].as_u64() == Some(454),
+        "G: catalogue total is {:?}, expected 454",
         catalogue["counts"]["total"]
     );
     let catalogue_matches: Vec<_> = catalogue["modules"]

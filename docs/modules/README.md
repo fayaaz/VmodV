@@ -55,11 +55,19 @@ uses a split runtime:
   draws it with dummy input/FFT textures. Browsers without WebGPU get a
   metadata card instead of a canvas.
 
-The catalogue's preview shim only draws a single fragment pass, so 436 of 506
-modules get a live preview. The 16 2D canvas modules and 54 Point10 scenes are
-catalogued with full metadata but are not drawn by this shim; they render in
-the browser shell at the site root, which runs the real compositor and registry
-(shader, 2D and Point10 modules).
+The catalogue's preview shim only draws a single fragment pass, so 384 of 454
+published modules get a live preview. The 16 2D canvas modules and 54 Point10
+scenes are catalogued with full metadata but are not drawn by this shim; they
+render in the browser shell at the site root, which runs the real compositor
+and registry (shader, 2D and Point10 modules).
+
+ISF transitions are deliberately absent from the generated catalogue. They
+need two Scene frames and a `progress` value, so they are useful through the
+Scene transition picker rather than as standalone cards with a single-input
+preview. All 95 remain registered and fully usable in the app (and in the
+browser shell, which embeds the corpus directly) — only the static catalogue
+projection in `module_docs.rs::split_documents` omits them. Consequently the
+catalogue's `isf` count is 351 rather than the 446 registered ISF shaders.
 
 Multi-pass and persistent-buffer ISF shaders are marked `simplified`: the
 catalogue draws pass 0 rather than replaying the full pass graph, which would

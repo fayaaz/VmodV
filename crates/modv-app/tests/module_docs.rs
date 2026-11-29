@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use modv_app::module_docs::{build_document, write_documents};
+use modv_app::module_docs::{build_document, split_documents, write_documents};
 
 fn corpus() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -193,4 +193,48 @@ fn document_is_deterministic() {
         first, second,
         "the catalogue must be byte-stable across runs"
     );
+}
+
+/// Transition shaders are Scene-level effects: they stay registered for the
+/// transition picker, but the static catalogue should only publish modules
+/// that can be browsed and previewed on their own.
+#[test]
+fn published_catalogue_excludes_transition_modules() {
+    let full = build_document(corpus());
+    assert_eq!(
+        full["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|module| module["category"] == "transition")
+            .count(),
+        95,
+        "every transition remains in the registry document"
+    );
+
+    let (metadata, previews) = split_documents(&full);
+    let modules = metadata["modules"].as_array().unwrap();
+    assert!(
+        modules
+            .iter()
+            .all(|module| module["category"] != "transition"),
+        "the published catalogue must not list transition modules"
+    );
+    assert_eq!(metadata["counts"]["total"], 454);
+    assert_eq!(metadata["counts"]["2d"], 16);
+    assert_eq!(metadata["counts"]["point10"], 54);
+    assert_eq!(metadata["counts"]["shader"], 33);
+    assert_eq!(metadata["counts"]["isf"], 351);
+    assert_eq!(previews.as_object().unwrap().len(), 384);
+
+    for id in ["fade", "crosszoom", "plane9-crossfade", "rotate-scale-fade"] {
+        assert!(
+            !modules.iter().any(|module| module["id"] == id),
+            "{id} must not be published"
+        );
+        assert!(
+            previews.get(id).is_none(),
+            "{id} preview must not be published"
+        );
+    }
 }

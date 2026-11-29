@@ -328,8 +328,9 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         );
     }
 
-    // A — the fixture and catalogue counts are pinned at 54/549. XML line 6
-    // is the exact 3.0 licence arm, not the 4.0 arm.
+    // A — the fixture pins 54/549 and the published catalogue 54/454 (ISF
+    // transitions are registered but not catalogued). XML line 6 is the exact
+    // 3.0 licence arm, not the 4.0 arm.
     let manifest: serde_json::Value = serde_json::from_str(
         &fs::read_to_string(repo_root.join("tests/fixtures/module-parity.json"))
             .expect("read module-parity.json"),
@@ -376,9 +377,9 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
     .expect("parse docs/modules/modules.json");
     check!(
         catalogue["counts"]["point10"].as_u64() == Some(54)
-            && catalogue["counts"]["total"].as_u64() == Some(549)
-            && catalogue["modules"].as_array().map(Vec::len) == Some(549),
-        "A: catalogue counts/modules must be 54/549/549, got {:?} and {:?}",
+            && catalogue["counts"]["total"].as_u64() == Some(454)
+            && catalogue["modules"].as_array().map(Vec::len) == Some(454),
+        "A: catalogue counts/modules must be 54/454/454, got {:?} and {:?}",
         catalogue["counts"],
         catalogue["modules"].as_array().map(Vec::len)
     );
