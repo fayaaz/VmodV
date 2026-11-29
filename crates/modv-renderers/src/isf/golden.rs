@@ -25,7 +25,7 @@
 use std::path::PathBuf;
 
 use super::runtime::read_texture;
-use super::{IsfFrameUniforms, IsfRuntime, IsfValues, parse_isf};
+use super::{IsfFrameUniforms, IsfRuntime, IsfValue, IsfValues, parse_isf};
 use crate::test_gpu::gpu;
 
 /// The canonical golden frame size. Keep in sync with `examples/isf_golden.rs`.
@@ -69,13 +69,14 @@ fn render_frame(stem: &str) -> (Vec<u8>, [u32; 2]) {
 }
 
 fn render_frame_at(stem: &str, frame: IsfFrameUniforms) -> (Vec<u8>, [u32; 2]) {
-    render_frame_at_size(stem, frame, GOLDEN_SIZE)
+    render_frame_at_size(stem, frame, GOLDEN_SIZE, &IsfValues::new())
 }
 
 fn render_frame_at_size(
     stem: &str,
     frame: IsfFrameUniforms,
     size: [u32; 2],
+    values: &IsfValues,
 ) -> (Vec<u8>, [u32; 2]) {
     let (device, queue) = gpu().expect("golden test requires a GPU adapter");
     let destination = device.create_texture(&wgpu::TextureDescriptor {
@@ -103,15 +104,7 @@ fn render_frame_at_size(
 
     let view = destination.create_view(&wgpu::TextureViewDescriptor::default());
     runtime
-        .draw(
-            &mut compiled,
-            &view,
-            size,
-            frame,
-            &IsfValues::new(),
-            &[],
-            &[],
-        )
+        .draw(&mut compiled, &view, size, frame, values, &[], &[])
         .expect("the golden frame draws");
     (
         read_texture(runtime.device(), runtime.queue(), &destination).expect("read the frame back"),
@@ -191,6 +184,78 @@ fn the_pool_rooms_matches_the_golden_frame() {
     run_golden(stem, golden);
 }
 
+/// Render-level guards for the maze pruning optimisation. These PNGs were
+/// captured from the pre-optimisation shader; the cases exercise the open
+/// corridor, dense rooms/doorways, panel flicker and density-off branches.
+#[test]
+fn back_the_way_you_came_optimizations_preserve_rendered_frames() {
+    if gpu().is_none() {
+        eprintln!("skipping Back The Way You Came optimisation goldens: no GPU adapter");
+        return;
+    }
+    let frame = |time: f32| IsfFrameUniforms {
+        time,
+        time_delta: 1.0 / 60.0,
+        frame_index: (time * 60.0) as i32,
+        date: [2026.0, 11.0, 29.0, 43_200.0],
+    };
+    let values = |items: &[(&str, f64)]| {
+        items
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), IsfValue::Float(*value)))
+            .collect::<IsfValues>()
+    };
+    let cases: Vec<(&str, IsfFrameUniforms, IsfValues, &[u8])> = vec![
+        (
+            "default",
+            frame(12.5),
+            IsfValues::new(),
+            include_bytes!("../../data/golden/back-the-way-you-came-opt-default.png"),
+        ),
+        (
+            "dense rooms and doors",
+            frame(27.25),
+            values(&[
+                ("uDensity", 1.0),
+                ("uRooms", 1.0),
+                ("uDoors", 1.0),
+                ("uCell", 3.5),
+                ("uYaw", 0.65),
+                ("uPattern", 1.0),
+            ]),
+            include_bytes!("../../data/golden/back-the-way-you-came-opt-dense.png"),
+        ),
+        (
+            "panel flicker",
+            frame(41.75),
+            values(&[
+                ("uFlicker", 1.0),
+                ("uLightOn", 1.0),
+                ("uZones", 0.0),
+                ("uVHS", 0.0),
+            ]),
+            include_bytes!("../../data/golden/back-the-way-you-came-opt-flicker.png"),
+        ),
+        (
+            "empty corridor",
+            frame(19.5),
+            values(&[("uDensity", 0.0)]),
+            include_bytes!("../../data/golden/back-the-way-you-came-opt-empty.png"),
+        ),
+    ];
+
+    for (name, frame, values, golden_bytes) in cases {
+        let (rendered, size) = render_frame_at_size(SHADERS[0].0, frame, [192, 108], &values);
+        let golden = decode_golden(golden_bytes);
+        let (mean_abs, max_delta, outliers) = compare(&rendered, &golden);
+        assert!(
+            mean_abs <= MAX_MEAN_ABS_DELTA && outliers <= MAX_OUTLIER_FRACTION,
+            "Back The Way You Came optimisation changed {name} at {size:?}: \
+             mean |delta| {mean_abs:.3}/255, max {max_delta}/255, outliers {outliers:.3}%"
+        );
+    }
+}
+
 #[test]
 fn back_the_way_you_came_survives_long_engine_uptime() {
     if gpu().is_none() {
@@ -206,7 +271,7 @@ fn back_the_way_you_came_survives_long_engine_uptime() {
         frame_index: 600_000,
         date: [2026.0, 11.0, 29.0, 43_200.0],
     };
-    let (pixels, _) = render_frame_at_size(SHADERS[0].0, frame, [320, 180]);
+    let (pixels, _) = render_frame_at_size(SHADERS[0].0, frame, [320, 180], &IsfValues::new());
     let (pixels, _) = pixels.as_chunks::<4>();
     let total = pixels.len();
     let black = pixels

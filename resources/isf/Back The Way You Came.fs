@@ -498,22 +498,21 @@ vec3 maze2(vec2 q){
         for (int i = 0; i < 3; i++){
             vec2 id = base + vec2(float(i) - 1.0, float(j) - 1.0);
             vec2 c  = (id + 0.5)*C;
-            vec4 h  = hash42(id);
-            vec4 g  = hash42(id + 57.31);
 
-            // one lane of cells is held open for the camera to walk
+            // The forced corridor and density-off cells contribute only the
+            // +90 sentinel, so neither their second hash nor any SDF work can
+            // affect the result.
             float lane = step(pw, abs(c.x - px));
-            float on   = step(h.x, uDensity)*lane;
+            if (lane < 0.5) continue;
+            vec4 h = hash42(id);
+            float on = step(h.x, uDensity);
+            if (on < 0.5) continue;
+            vec4 g = hash42(id + 57.31);
 
             float horiz = step(0.5, h.y);
             vec2 dirL = mix(vec2(0.0, 1.0), vec2(1.0, 0.0), horiz);   // along the wall
             vec2 dirT = mix(vec2(1.0, 0.0), vec2(0.0, 1.0), horiz);   // through it
-
             float pil = step(0.88, g.x);                              // sometimes a pillar
-            float len = mix((0.62 + 0.38*h.z)*0.5*C, 0.26, pil);
-            float th  = mix(0.085, 0.26, pil);
-            vec2  ctr = c + dirL*((h.w - 0.5)*(C - 2.0*len))
-                          + dirT*((g.y - 0.5)*0.70*(C - 2.0*th));
 
             // Some cells are a closed ROOM instead of a free-standing partition:
             // a rectangular ring, which is the difference of two boxes. Without
@@ -521,27 +520,47 @@ vec3 maze2(vec2 q){
             // density is pushed you never end up anywhere with four walls.
             float isRoom = step(fract(h.y*31.7), uRooms);
             float rr = 0.5*C - 0.16;
-            float ring = max(sdBox2(q - c, vec2(rr)), -sdBox2(q - c, vec2(rr - 0.09)));
-            float slab = sdBox2(q - ctr, dirL*len + dirT*th);
+            float len = 0.0, th = 0.0;
+            vec2 ctr = vec2(0.0);
+            float shape;
+            if (isRoom > 0.5){
+                shape = max(sdBox2(q - c, vec2(rr)), -sdBox2(q - c, vec2(rr - 0.09)));
+            } else {
+                len = mix((0.62 + 0.38*h.z)*0.5*C, 0.26, pil);
+                th  = mix(0.085, 0.26, pil);
+                ctr = c + dirL*((h.w - 0.5)*(C - 2.0*len))
+                        + dirT*((g.y - 0.5)*0.70*(C - 2.0*th));
+                shape = sdBox2(q - ctr, dirL*len + dirT*th);
+            }
+            dW = min(dW, shape);
 
-            // an absent cell is pushed far away rather than branched around
-            dW = min(dW, mix(slab, ring, isRoom) + (1.0 - on)*90.0);
+            // A room ALWAYS gets its opening. A slab without one contributes
+            // only the sentinel, so skip its box and leaf calculations.
+            float dr;
+            if (isRoom > 0.5){
+                dr = 1.0;
+            } else {
+                dr = step(g.z, uDoors)*(1.0 - pil);
+            }
+            if (dr > 0.5){
+                vec2 dc;
+                vec2 de;
+                if (isRoom > 0.5){
+                    dc = c + dirT*rr;
+                    de = dirL*0.46 + dirT*0.30;
+                } else {
+                    dc = ctr + dirL*((g.w - 0.5)*2.0*max(len - 0.62, 0.0));
+                    de = dirL*0.46 + dirT*(th + 0.40);
+                }
+                dD = min(dD, sdBox2(q - dc, de));
 
-            // A room ALWAYS gets its opening - it would otherwise be a sealed
-            // box you could never be inside - and it sits in the middle of one
-            // wall, which also makes the leaf's centre recoverable later.
-            float dr = on*mix(step(g.z, uDoors)*(1.0 - pil), 1.0, isRoom);
-            vec2 dc = mix(ctr + dirL*((g.w - 0.5)*2.0*max(len - 0.62, 0.0)),
-                          c + dirT*rr, isRoom);
-            vec2 de = mix(dirL*0.46 + dirT*(th + 0.40), dirL*0.46 + dirT*0.30, isRoom);
-            dD = min(dD, sdBox2(q - dc, de) + (1.0 - dr)*90.0);
-
-            // Rather more than half of those openings are still hung with a
-            // leaf. It reuses q - dc, so it costs one more box and no hash:
-            // fract(g.z*13.7) is decorrelated enough from g.z, which already
-            // decided whether there is an opening at all.
-            float lf = dr*step(fract(g.z*13.7), 0.58);
-            dL = min(dL, sdBox2(q - dc, dirL*0.44 + dirT*0.022) + (1.0 - lf)*90.0);
+                // Rather more than half of those openings are still hung with a
+                // leaf. It reuses q - dc, so it costs one more box and no hash.
+                float lf = step(fract(g.z*13.7), 0.58);
+                if (lf > 0.5){
+                    dL = min(dL, sdBox2(q - dc, dirL*0.44 + dirT*0.022));
+                }
+            }
 
             if (dW < -0.5*C) break;   // deep inside a partition; nothing nearer matters
         }
