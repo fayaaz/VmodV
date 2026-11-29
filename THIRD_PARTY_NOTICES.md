@@ -503,6 +503,7 @@ Licences with obligations beyond permissive attribution:
 | `bumpalo` | MIT OR Apache-2.0 | https://github.com/fitzgen/bumpalo |
 | `bytemuck` | Zlib OR Apache-2.0 OR MIT | https://github.com/Lokathor/bytemuck |
 | `bytemuck_derive` | Zlib OR Apache-2.0 OR MIT | https://github.com/Lokathor/bytemuck |
+| `cast` | MIT OR Apache-2.0 | https://github.com/japaric/cast.rs |
 | `byteorder` | Unlicense OR MIT | https://github.com/BurntSushi/byteorder |
 | `byteorder-lite` | Unlicense OR MIT | https://github.com/image-rs/byteorder-lite |
 | `bytes` | MIT | https://github.com/tokio-rs/bytes |
@@ -700,6 +701,7 @@ Licences with obligations beyond permissive attribution:
 | `memmap2` | MIT OR Apache-2.0 | https://github.com/RazrFalcon/memmap2-rs |
 | `memoffset` | MIT | https://github.com/Gilnaa/memoffset |
 | `midir` | MIT | https://github.com/Boddlnagg/midir |
+| `minicov` | MIT OR Apache-2.0 | https://github.com/Amanieu/minicov |
 | `minimal-lexical` | MIT OR Apache-2.0 | https://github.com/Alexhuszagh/minimal-lexical |
 | `miniz_oxide` | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
 | `mio` | MIT | https://github.com/tokio-rs/mio |
@@ -729,6 +731,7 @@ Licences with obligations beyond permissive attribution:
 | `num-integer` | MIT OR Apache-2.0 | https://github.com/rust-num/num-integer |
 | `num-rational` | MIT OR Apache-2.0 | https://github.com/rust-num/num-rational |
 | `num-traits` | MIT OR Apache-2.0 | https://github.com/rust-num/num-traits |
+| `nu-ansi-term` | MIT | https://github.com/nushell/nu-ansi-term |
 | `objc-sys` | MIT | https://github.com/madsmtm/objc2 |
 | `objc2` | MIT | https://github.com/madsmtm/objc2 |
 | `objc2-app-kit` | Zlib OR Apache-2.0 OR MIT | https://github.com/madsmtm/objc2 |
@@ -758,6 +761,7 @@ Licences with obligations beyond permissive attribution:
 | `once_cell_polyfill` | MIT OR Apache-2.0 | https://github.com/polyfill-rs/once_cell_polyfill |
 | `oneshot` | MIT OR Apache-2.0 | https://github.com/faern/oneshot |
 | `open` | MIT | https://github.com/Byron/open-rs |
+| `oorandom` | MIT | https://hg.sr.ht/~icefox/oorandom |
 | `option-operations` | MIT OR Apache-2.0 | https://github.com/fengalin/option-operations |
 | `orbclient` | MIT | https://gitlab.redox-os.org/redox-os/orbclient |
 | `ordered-float` | MIT | https://github.com/reem/rust-ordered-float |
@@ -937,6 +941,9 @@ Licences with obligations beyond permissive attribution:
 | `wasm-bindgen-macro` | MIT OR Apache-2.0 | https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro |
 | `wasm-bindgen-macro-support` | MIT OR Apache-2.0 | https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/macro-support |
 | `wasm-bindgen-shared` | MIT OR Apache-2.0 | https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared |
+| `wasm-bindgen-test` | MIT OR Apache-2.0 | https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/test |
+| `wasm-bindgen-test-macro` | MIT OR Apache-2.0 | https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/test-macro |
+| `wasm-bindgen-test-shared` | MIT OR Apache-2.0 | https://github.com/rustwasm/wasm-bindgen/tree/master/crates/test-shared |
 | `wayland-backend` | MIT | https://github.com/smithay/wayland-rs |
 | `wayland-client` | MIT | https://github.com/smithay/wayland-rs |
 | `wayland-csd-frame` | MIT | https://github.com/rust-windowing/wayland-csd-frame |

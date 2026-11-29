@@ -48,6 +48,25 @@ fn pages_workflow_builds_the_browser_shell_from_main() {
 }
 
 #[test]
+fn pages_workflow_runs_wasm_startup_tests_before_building() {
+    let workflow = pages_workflow();
+    let check = workflow
+        .find("make web-check")
+        .expect("PAGES-01: pages.yml must invoke `make web-check`");
+    let test = workflow
+        .find("make web-test")
+        .expect("PAGES-01: pages.yml must execute the wasm startup regression test");
+    let build = workflow
+        .find("make web-build")
+        .expect("PAGES-01: pages.yml must invoke `make web-build`");
+    assert!(
+        check < test && test < build,
+        "PAGES-01: `make web-test` must run after the compile gate and before \
+         `make web-build`, so a runtime startup panic blocks deployment"
+    );
+}
+
+#[test]
 fn pages_workflow_runs_the_wasm_compile_gate() {
     let workflow = pages_workflow();
     let check = workflow

@@ -192,7 +192,10 @@ impl StartHueRng {
     pub fn new() -> Self {
         use std::sync::OnceLock;
         use std::sync::atomic::{AtomicU64, Ordering};
+        #[cfg(not(target_arch = "wasm32"))]
         use std::time::{SystemTime, UNIX_EPOCH};
+        #[cfg(target_arch = "wasm32")]
+        use web_time::{SystemTime, UNIX_EPOCH};
         const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
         static COUNTER: OnceLock<AtomicU64> = OnceLock::new();
         let counter = COUNTER.get_or_init(|| {
@@ -501,6 +504,21 @@ mod tests {
         for _ in 0..16 {
             assert_eq!(first.next_hue(), second.next_hue());
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn point10_scene_startup_constructs_on_wasm() {
+        // Registry construction instantiates every scene for its metadata. The
+        // browser used to abort here because the starting-hue seed called the
+        // native-only SystemTime clock, leaving the boot overlay stuck forever.
+        let scenes = crate::point10::all_scenes();
+        assert!(
+            scenes
+                .iter()
+                .any(|scene| scene.name() == "Point10 Water Ripple"),
+            "the startup registry must include the phrase-colour scene"
+        );
     }
 
     #[test]

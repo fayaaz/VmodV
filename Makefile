@@ -125,7 +125,7 @@ GUI_RUN_ARGS := --net=host --shm-size=1g --ulimit core=0 $(DRI_ARGS) $(GUI_ENV) 
 MIN_FREE_GB ?= 20
 
 .DEFAULT_GOAL := build
-.PHONY: build appimage vmodv-appimage-check vmodv-deb vmodv-deb-check clean dev vmodv vmodv-debug vmodv-shot lint format test-e2e test-e2e-vmodv coverage-clean coverage-report coverage-lcov coverage-merge coverage-summary engine engine-test engine-lint engine-run rave-reencode shell docker-rust docker-wasm docker-cargo-volume docker-package docker-reset disk-guard disk-clean disk-clean-targets version web-check web-build web-serve
+.PHONY: build appimage vmodv-appimage-check vmodv-deb vmodv-deb-check clean dev vmodv vmodv-debug vmodv-shot lint format test-e2e test-e2e-vmodv coverage-clean coverage-report coverage-lcov coverage-merge coverage-summary engine engine-test engine-lint engine-run rave-reencode shell docker-rust docker-wasm docker-cargo-volume docker-package docker-reset disk-guard disk-clean disk-clean-targets version web-check web-test web-build web-serve
 
 disk-guard:
 	@free=$$(df -Pk "$(CURDIR)" | awk 'NR==2 {print int($$4/1048576)}'); \
@@ -401,6 +401,24 @@ web-check: docker-wasm
 		cargo check --manifest-path /app/crates/Cargo.toml --lib \
 			--target wasm32-unknown-unknown -p modv-web
 
+# Execute the browser-target startup regression as real wasm. A native host
+# test cannot catch SystemTime/Instant calls that panic only on wasm32.
+web-test: docker-wasm
+	$(DOCKER) run --rm \
+		--ulimit core=0 \
+		--user "$(HOST_UID):$(HOST_GID)" \
+		-e HOME=/tmp \
+		-e CARGO_HOME=/cargo \
+		-e CARGO_TARGET_DIR=/cargo/target \
+		-e CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+		-v "$(CURDIR)":/app \
+		-v "$(CARGO_VOLUME)":/cargo \
+		-w /app \
+		"$(WASM_IMAGE)" \
+		cargo test --manifest-path /app/crates/Cargo.toml --lib \
+			--target wasm32-unknown-unknown -p modv-renderers \
+			point10_scene_startup_constructs_on_wasm
+
 web-build: docker-wasm
 	$(DOCKER) run --rm \
 		--ulimit core=0 \
@@ -421,7 +439,8 @@ web-serve:
 
 
 # Re-encode resources/isf/rave.exe.fs from tools/rave-words.txt.
-# Uses a throwaway Node container; the app build/tests stay Node-free.
+# Uses a throwaway Node container; the app and native tests stay Node-free.
+# The wasm toolchain also carries Node solely for `wasm-bindgen-test`.
 rave-reencode:
 	$(DOCKER) run --rm --user "$(HOST_UID):$(HOST_GID)" -e HOME=/tmp \
 		-v "$(CURDIR)":/app -w /app "$(NODE_IMAGE)" \

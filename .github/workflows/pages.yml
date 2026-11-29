@@ -67,6 +67,11 @@ jobs:
         env:
           DOCKER_BUILD_ARGS: --cache-from type=gha,scope=wasm-toolchain
 
+      - name: Run browser startup regression (wasm)
+        run: make web-test
+        env:
+          DOCKER_BUILD_ARGS: --cache-from type=gha,scope=wasm-toolchain
+
       - name: Build the browser shell
         run: make web-build
         env:

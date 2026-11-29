@@ -1,8 +1,10 @@
 # syntax=docker/dockerfile:1
 #
-# Rust-only build for VmodV. There is no Node, Yarn or Electron stage:
-# the app is the `modv` binary in the `crates/` workspace, and the VmodV
-# installers bundle that binary plus `resources/isf` and the Point10 textures.
+# Rust-only build for VmodV. The app and installers contain no Node, Yarn or
+# Electron runtime: the app is the `modv` binary in the `crates/` workspace, and
+# the VmodV installers bundle that binary plus ISF and Point10 resources. The
+# wasm toolchain copies Node solely to execute `wasm-bindgen-test`; it is never
+# part of a packaged app.
 #
 # Targets:
 #   rust             clang/fmt, GStreamer/PipeWire/Vulkan/Xvfb toolchain used by
@@ -86,12 +88,16 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     && rustup component add rustfmt clippy llvm-tools-preview \
     && cargo install cargo-llvm-cov --locked --version 0.9.2
 
+FROM node:24-slim AS node
+
 # WebAssembly toolchain for the GitHub Pages module catalogue's live
-# previews. Separate from `rust` so the normal app build/test image stays
-# lean; `make preview-wasm` builds this stage.
+# previews and the browser shell. Separate from `rust` so the normal app
+# build/test image stays lean; `make preview-wasm` builds this stage. Node is
+# test-only here: `wasm-bindgen-test-runner` needs it to execute wasm unit tests.
 FROM rust AS wasm
 RUN rustup target add wasm32-unknown-unknown \
     && cargo install wasm-bindgen-cli --version 0.2.130 --locked
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
 # Build both VmodV installers in one stage. The scripts are the same ones the
 # Makefile runs with a cargo volume cache; this stage exists for reproducible

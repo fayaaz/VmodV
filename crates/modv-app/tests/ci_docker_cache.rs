@@ -176,7 +176,7 @@ fn makefile_image_builds_use_buildx_and_forward_cache_args() {
     }
 
     // Consumers must build through the cached image target, not inline.
-    for target in ["preview-wasm", "web-check", "web-build"] {
+    for target in ["preview-wasm", "web-check", "web-test", "web-build"] {
         let recipe = makefile_recipe(&makefile, target);
         assert!(
             recipe.contains("docker-wasm"),

@@ -134,8 +134,16 @@ the browser baseline does not guarantee `BUFFER_BINDINGS_NOT_16_BYTE_ALIGNED`.
 ```bash
 make engine-test ARGS="-p modv-web --lib"
 make engine-test ARGS="-p modv-render blend_uniform_is_webgpu_aligned"
+make web-test      # executes the Point10 startup regression as wasm32
 make web-check
 ```
+
+`make web-test` runs the startup regression under Node with
+`wasm-bindgen-test`. This is target-correct coverage for browser-only runtime
+failures (such as native clock calls that panic on `wasm32-unknown-unknown`),
+which the native unit suite and `make web-check` cannot detect. Pages runs it
+before building and deploying the shell. Node exists only in the wasm test
+toolchain image; it is not shipped in the app or installers.
 
 `make web-build` produces a ~21 MB uncompressed wasm (`~5–7 MB` gzip depending
 on the server). Most of it is Boa (expressions/plugins), naga and egui/wgpu.
