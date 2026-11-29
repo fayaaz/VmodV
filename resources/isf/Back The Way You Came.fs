@@ -570,7 +570,12 @@ vec2 map(vec3 p){
 }
 
 vec3 calcNormal(vec3 p){
-    vec2 e = vec2(1.0, -1.0)*0.0018;
+    // TIME is engine-global, so the walk can travel tens of kilometres from
+    // the origin without a module reload. A fixed 0.0018 offset eventually
+    // rounds to zero in f32 and every normal sample lands on the same point.
+    // Keep the finite difference at roughly two f32 ULPs of the world position.
+    float ne = max(0.0018, max(abs(p.x), abs(p.z))*0.00000025);
+    vec2 e = vec2(1.0, -1.0)*ne;
     return normalize(e.xyy*map(p + e.xyy).x + e.yyx*map(p + e.yyx).x
                    + e.yxy*map(p + e.yxy).x + e.xxx*map(p + e.xxx).x);
 }

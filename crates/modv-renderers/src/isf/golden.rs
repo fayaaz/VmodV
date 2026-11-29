@@ -65,12 +65,24 @@ fn corpus_path(stem: &str) -> PathBuf {
 }
 
 fn render_frame(stem: &str) -> (Vec<u8>, [u32; 2]) {
+    render_frame_at(stem, FRAME)
+}
+
+fn render_frame_at(stem: &str, frame: IsfFrameUniforms) -> (Vec<u8>, [u32; 2]) {
+    render_frame_at_size(stem, frame, GOLDEN_SIZE)
+}
+
+fn render_frame_at_size(
+    stem: &str,
+    frame: IsfFrameUniforms,
+    size: [u32; 2],
+) -> (Vec<u8>, [u32; 2]) {
     let (device, queue) = gpu().expect("golden test requires a GPU adapter");
     let destination = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("modv ISF golden target"),
         size: wgpu::Extent3d {
-            width: GOLDEN_SIZE[0],
-            height: GOLDEN_SIZE[1],
+            width: size[0],
+            height: size[1],
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -94,8 +106,8 @@ fn render_frame(stem: &str) -> (Vec<u8>, [u32; 2]) {
         .draw(
             &mut compiled,
             &view,
-            GOLDEN_SIZE,
-            FRAME,
+            size,
+            frame,
             &IsfValues::new(),
             &[],
             &[],
@@ -103,7 +115,7 @@ fn render_frame(stem: &str) -> (Vec<u8>, [u32; 2]) {
         .expect("the golden frame draws");
     (
         read_texture(runtime.device(), runtime.queue(), &destination).expect("read the frame back"),
-        GOLDEN_SIZE,
+        size,
     )
 }
 
@@ -177,4 +189,34 @@ fn back_the_way_you_came_matches_the_golden_frame() {
 fn the_pool_rooms_matches_the_golden_frame() {
     let (stem, golden) = SHADERS[1];
     run_golden(stem, golden);
+}
+
+#[test]
+fn back_the_way_you_came_survives_long_engine_uptime() {
+    if gpu().is_none() {
+        eprintln!("skipping long-uptime regression: no GPU adapter in this environment");
+        return;
+    }
+    // ISF TIME is engine-global and does not reset when a module is reloaded.
+    // At this time the default camera is ~34.5 km from the origin: large enough
+    // that a fixed 0.0018 normal-sampling offset rounds to zero in f32.
+    let frame = IsfFrameUniforms {
+        time: 10_000.0,
+        time_delta: 1.0 / 60.0,
+        frame_index: 600_000,
+        date: [2026.0, 11.0, 29.0, 43_200.0],
+    };
+    let (pixels, _) = render_frame_at_size(SHADERS[0].0, frame, [320, 180]);
+    let (pixels, _) = pixels.as_chunks::<4>();
+    let total = pixels.len();
+    let black = pixels
+        .iter()
+        .filter(|pixel| pixel[0] < 2 && pixel[1] < 2 && pixel[2] < 2)
+        .count();
+    let black_fraction = black as f64 / total as f64;
+    assert!(
+        black_fraction < 0.001,
+        "Back The Way You Came lost surface normals after long uptime: \
+         {black_fraction:.1}% of pixels are black"
+    );
 }
