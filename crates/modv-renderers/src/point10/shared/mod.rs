@@ -8,7 +8,7 @@
 //! | `shared/random.js` | [`random`] | ParticleField, SpiralParticles (deterministic stand-ins for `Math.random`), every `PERMRAND` in batch 2, `pickRoygbivHue` in batch 3 |
 //! | `plane9/P9Glsl.js` (the helpers batch 2 calls) | [`p9_glsl`] | LightTunnel, Wormhole, ItIsComingForYou, AroundPlus |
 //! | `plane9/P9Glsl.js` (the lighting/colour half) | [`p9_shading`] | Boxy, ColorCube |
-//! | `shared/phraseColor.js` | [`phrase_color`] | WaterRipple, Mycelium, AroundPlus |
+//! | `shared/phraseColor.js` | [`phrase_color`] | WaterRipple, Mycelium, AroundPlus, AttractorParticles, RollingFire/BallOfFire, SmokeRoom, DvdRoom |
 //! | `shared/waterWave.js` | [`water_wave`] | WaterRipple, AroundPlus |
 //! | `plane9/P9Nodes.js` `SoundTexture` | [`sound_texture`] | MusicWaves (and the future spectrum presets) |
 //! | `plane9/P9Nodes.js` `Ribbons` | [`ribbons`] | Gravity Spectrum |

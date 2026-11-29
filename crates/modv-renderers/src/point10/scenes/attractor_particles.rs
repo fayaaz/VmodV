@@ -89,7 +89,8 @@ use crate::point10::shared::assets::{ColourSpace, Wrap, load_texture};
 use crate::point10::shared::p9_glsl::P9_COMMON_WGSL;
 use crate::point10::shared::particle_alpha::PARTICLE_SPRITE_INNER;
 use crate::point10::shared::phrase_color::{
-    DropColorState, ROYGBIV_HUES, drop_color_pulse, ease_phrase_hue, srgb_hex_to_linear,
+    DropColorState, ROYGBIV_HUES, StartHueRng, drop_color_pulse, ease_phrase_hue,
+    srgb_hex_to_linear,
 };
 use crate::point10::shared::random::seeded_rand;
 use crate::point10::{
@@ -737,16 +738,31 @@ impl Default for AttractorParticles {
 }
 
 impl AttractorParticles {
-    /// Create the scene (`AttractorParticles.js:112-153` defaults).
+    /// Create the scene (`AttractorParticles.js:112-153` defaults). The ramps
+    /// and lava balls start on random, distinct ROYGBIV hues instead of the
+    /// JS's fixed red/yellow/indigo triplet.
     pub fn new() -> Self {
+        let mut rng = StartHueRng::new();
+        let hue_a = rng.next_hue();
+        let hue_b = rng.next_hue();
+        let ball_hues = [rng.next_hue(), rng.next_hue(), rng.next_hue()];
+        Self::with_start_hues_for([hue_a, hue_b, ball_hues[0], ball_hues[1], ball_hues[2]])
+    }
+
+    fn with_start_hues_for(hues: [f32; 5]) -> Self {
+        let [hue_a, hue_b, ball_a, ball_b, ball_c] = hues;
         Self {
             bass: 0.0,
             snare: 0.0,
             hi: 0.0,
             energy: 0.0,
-            pulse_a: DropColorState::new(),
-            pulse_b: DropColorState::new(),
-            pulse_balls: [DropColorState::new(); 3],
+            pulse_a: DropColorState::with_hue(hue_a),
+            pulse_b: DropColorState::with_hue(hue_b),
+            pulse_balls: [
+                DropColorState::with_hue(ball_a),
+                DropColorState::with_hue(ball_b),
+                DropColorState::with_hue(ball_c),
+            ],
             seeds: [
                 SeedStream::new(SEED_A),
                 SeedStream::new(SEED_B),
@@ -754,9 +770,9 @@ impl AttractorParticles {
                 SeedStream::new(SEED_BALLS[1]),
                 SeedStream::new(SEED_BALLS[2]),
             ],
-            hue_a: 0.0,
-            hue_b: 0.0,
-            ball_hues: BALL_START_HUES,
+            hue_a,
+            hue_b,
+            ball_hues: [ball_a, ball_b, ball_c],
             orbit: OrbitState::from_start(9.9),
             time: 0.0,
             // The JS uniform initialisers (`:418-426`), used until the first
@@ -776,6 +792,23 @@ impl AttractorParticles {
             size: (1, 1),
             gpu: None,
         }
+    }
+
+    /// Override the randomly drawn starting hues (tests / golden-frame fixtures).
+    /// The five hues are `[ramp A, ramp B, ball 0, ball 1, ball 2]`.
+    pub fn with_start_hues(mut self, hues: [f32; 5]) -> Self {
+        let [hue_a, hue_b, ball_a, ball_b, ball_c] = hues;
+        self.pulse_a = DropColorState::with_hue(hue_a);
+        self.pulse_b = DropColorState::with_hue(hue_b);
+        self.pulse_balls = [
+            DropColorState::with_hue(ball_a),
+            DropColorState::with_hue(ball_b),
+            DropColorState::with_hue(ball_c),
+        ];
+        self.hue_a = hue_a;
+        self.hue_b = hue_b;
+        self.ball_hues = [ball_a, ball_b, ball_c];
+        self
     }
 
     /// Apply the resolved modV props (`sceneProps.js:349-360`).
@@ -2203,6 +2236,45 @@ mod tests {
     fn particle_count_is_two_to_the_eighteen_on_a_square_state() {
         assert_eq!(PARTICLE_COUNT, 262_144);
         assert_eq!(STATE_SIZE * STATE_SIZE, PARTICLE_COUNT);
+    }
+
+    #[test]
+    fn loading_picks_random_roygbiv_start_hues() {
+        use crate::point10::shared::phrase_color::ROYGBIV_HUES;
+
+        let scenes: Vec<AttractorParticles> = (0..16).map(|_| AttractorParticles::new()).collect();
+        let hues: Vec<f32> = scenes.iter().map(|scene| scene.hue_a()).collect();
+        assert!(
+            hues.iter()
+                .copied()
+                .chain(scenes.iter().flat_map(|scene| scene.ball_hues()))
+                .all(|hue| ROYGBIV_HUES.contains(&hue)),
+            "start hues must be legal ROYGBIV rotations: {hues:?}"
+        );
+        let mut distinct = hues.clone();
+        distinct.sort_by(f32::total_cmp);
+        distinct.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        assert!(
+            distinct.len() > 1,
+            "every load picked the same starting hue: {hues:?}"
+        );
+
+        for scene in &scenes {
+            assert_eq!(scene.pulse_a.hue, scene.hue_a());
+            assert_eq!(scene.pulse_b.hue, scene.hue_b());
+            for (index, hue) in scene.ball_hues().iter().enumerate() {
+                assert_eq!(scene.pulse_balls[index].hue, *hue);
+            }
+            // The three lava balls start on distinct colours.
+            let mut balls = scene.ball_hues();
+            balls.sort_by(f32::total_cmp);
+            assert!(
+                balls
+                    .windows(2)
+                    .all(|pair| (pair[0] - pair[1]).abs() > 1e-6),
+                "ball hues must be distinct: {balls:?}"
+            );
+        }
     }
 
     #[test]

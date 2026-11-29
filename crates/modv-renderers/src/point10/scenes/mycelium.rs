@@ -51,7 +51,7 @@ use crate::point10::audio_bridge::{AudioBridge, P10Audio};
 use crate::point10::postfx::{Composer, ToneMapping};
 use crate::point10::shared::p9_glsl::P9_COMMON_WGSL;
 use crate::point10::shared::phrase_color::{
-    DropColorState, drop_color_pulse, ease_phrase_hue, hue_rotate,
+    DropColorState, StartHueRng, drop_color_pulse, ease_phrase_hue, hue_rotate,
 };
 use crate::point10::shared::random::seeded_rand;
 use crate::point10::{
@@ -222,12 +222,14 @@ impl Default for Mycelium {
 }
 
 impl Mycelium {
-    /// Create the scene (`Mycelium.js:350-425` defaults).
+    /// Create the scene (`Mycelium.js:350-425` defaults), starting on a random
+    /// ROYGBIV hue rather than the JS's fixed hue 0.
     pub fn new() -> Self {
-        let mut colors = [[0.0_f32; 3]; 4];
-        for (index, color) in BASE_COLORS.iter().enumerate() {
-            colors[index] = hue_rotate(*color, 0.0);
-        }
+        Self::with_start_hue_for(StartHueRng::new().next_hue())
+    }
+
+    fn with_start_hue_for(hue: f32) -> Self {
+        let colors = BASE_COLORS.map(|color| hue_rotate(color, hue));
         Self {
             audio: P10Audio::new(),
             time: 0.0,
@@ -236,12 +238,12 @@ impl Mycelium {
             speed_scale: 1.0,
             glow_scale: 1.0,
             fog_scale: 1.0,
-            phrase: DropColorState::new(),
-            phrase_hue: 0.0,
+            phrase: DropColorState::with_hue(hue),
+            phrase_hue: hue,
             base_colors: BASE_COLORS,
             fog_base: FOG_BASE,
             colors,
-            fog_color: hue_rotate(FOG_BASE, 0.0),
+            fog_color: hue_rotate(FOG_BASE, hue),
             drive: mycelium_audio(0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
             frame: 0,
             wave_clock: 0.22,
@@ -249,6 +251,15 @@ impl Mycelium {
             size: (1, 1),
             gpu: None,
         }
+    }
+
+    /// Override the randomly drawn starting hue (tests / reproducible fixtures).
+    pub fn with_start_hue(mut self, hue: f32) -> Self {
+        self.phrase = DropColorState::with_hue(hue);
+        self.phrase_hue = hue;
+        self.colors = BASE_COLORS.map(|color| hue_rotate(color, hue));
+        self.fog_color = hue_rotate(FOG_BASE, hue);
+        self
     }
 
     /// Apply the resolved modV props (`sceneProps.js:401-405`).
@@ -983,13 +994,43 @@ mod tests {
     }
 
     #[test]
+    fn loading_picks_a_random_roygbiv_start_hue() {
+        use crate::point10::shared::phrase_color::ROYGBIV_HUES;
+
+        let scenes: Vec<Mycelium> = (0..16).map(|_| Mycelium::new()).collect();
+        let hues: Vec<f32> = scenes.iter().map(|scene| scene.phrase.hue).collect();
+        assert!(
+            hues.iter().all(|hue| ROYGBIV_HUES.contains(hue)),
+            "start hues must be legal ROYGBIV rotations: {hues:?}"
+        );
+        let mut distinct = hues.clone();
+        distinct.sort_by(f32::total_cmp);
+        distinct.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        assert!(
+            distinct.len() > 1,
+            "every load picked the same starting hue: {hues:?}"
+        );
+
+        for scene in &scenes {
+            let hue = scene.phrase.hue;
+            assert_eq!(scene.phrase_hue, hue);
+            for (index, base) in BASE_COLORS.iter().enumerate() {
+                assert_eq!(scene.colors()[index], hue_rotate(*base, hue));
+            }
+            assert_eq!(scene.fog_color(), hue_rotate(FOG_BASE, hue));
+        }
+    }
+
+    #[test]
     fn phrase_colour_rotates_the_palette() {
         let mut scene = Mycelium::new();
+        let start_hue = scene.phrase.hue;
         let mut bridge = AudioBridge::new();
         let mut payload = BandPayload::silent(44_100.0);
 
-        // The scene starts at hue 0, where hueRotate is the identity.
-        assert_eq!(scene.colors()[0], hue_rotate(BASE_COLORS[0], 0.0));
+        let start_color = scene.colors()[0];
+        let start_fog = scene.fog_color();
+        assert_eq!(start_color, hue_rotate(BASE_COLORS[0], start_hue));
 
         for _ in 0..620 {
             payload.lanes[3] = 0.3;
@@ -1003,9 +1044,9 @@ mod tests {
         bridge.update(1.0 / 60.0, Some(&payload), &Default::default());
         scene.update(1.0 / 60.0, &bridge);
 
-        assert!(scene.phrase.hue != 0.0);
-        assert_ne!(scene.colors()[0], hue_rotate(BASE_COLORS[0], 0.0));
-        assert_ne!(scene.fog_color(), hue_rotate(FOG_BASE, 0.0));
+        assert_ne!(scene.phrase.hue, start_hue);
+        assert_ne!(scene.colors()[0], start_color);
+        assert_ne!(scene.fog_color(), start_fog);
     }
 
     #[test]

@@ -83,7 +83,8 @@ use crate::point10::postfx::{Composer, ToneMapping};
 use crate::point10::shared::assets::{ColourSpace, Wrap, load_texture};
 use crate::point10::shared::p9_glsl::P9_COMMON_WGSL;
 use crate::point10::shared::phrase_color::{
-    DropColorState, drop_color_pulse, ease_phrase_hue, equalized_hue, srgb_hex_to_linear,
+    DropColorState, StartHueRng, drop_color_pulse, ease_phrase_hue, equalized_hue,
+    srgb_hex_to_linear,
 };
 use crate::point10::shared::random::seeded_rand;
 use crate::point10::shared::water_wave::{WAVE_RES, WaveSim, create_wave_texture, wave_sampler};
@@ -736,8 +737,13 @@ impl Default for AroundPlus {
 }
 
 impl AroundPlus {
-    /// Create the scene (`AroundPlus.js:267-405` defaults).
+    /// Create the scene (`AroundPlus.js:267-405` defaults), starting on a random
+    /// ROYGBIV hue rather than the JS's fixed hue 0.
     pub fn new() -> Self {
+        Self::with_start_hue_for(StartHueRng::new().next_hue())
+    }
+
+    fn with_start_hue_for(hue: f32) -> Self {
         Self {
             audio: P10Audio::new(),
             time: 0.0,
@@ -749,10 +755,10 @@ impl AroundPlus {
             wave_prev: 0.0,
             wave_armed: true,
             sim: WaveSim::new(WAVE_RESOLUTION),
-            phrase: DropColorState::new(),
-            ring_hue: 0.0,
+            phrase: DropColorState::with_hue(hue),
+            ring_hue: hue,
             ring_base: ring_base_colour(),
-            ring_color: equalized_hue(ring_base_colour(), 0.0),
+            ring_color: equalized_hue(ring_base_colour(), hue),
             wander: PitchWander::new(-10.0, 10.0, 3.0, 20.0),
             pitch: 0.0,
             water_time: 0.0,
@@ -762,6 +768,14 @@ impl AroundPlus {
             size: (1, 1),
             gpu: None,
         }
+    }
+
+    /// Override the randomly drawn starting hue (tests / reproducible fixtures).
+    pub fn with_start_hue(mut self, hue: f32) -> Self {
+        self.phrase = DropColorState::with_hue(hue);
+        self.ring_hue = hue;
+        self.ring_color = equalized_hue(self.ring_base, hue);
+        self
     }
 
     /// Apply the resolved modV props (`sceneProps.js:343-347`).
@@ -1938,9 +1952,34 @@ mod tests {
     }
 
     #[test]
+    fn loading_picks_a_random_roygbiv_start_hue() {
+        use crate::point10::shared::phrase_color::ROYGBIV_HUES;
+
+        let scenes: Vec<AroundPlus> = (0..16).map(|_| AroundPlus::new()).collect();
+        let hues: Vec<f32> = scenes.iter().map(|scene| scene.phrase.hue).collect();
+        assert!(
+            hues.iter().all(|hue| ROYGBIV_HUES.contains(hue)),
+            "start hues must be legal ROYGBIV rotations: {hues:?}"
+        );
+        let mut distinct = hues.clone();
+        distinct.sort_by(f32::total_cmp);
+        distinct.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        assert!(
+            distinct.len() > 1,
+            "every load picked the same starting hue: {hues:?}"
+        );
+
+        for scene in &scenes {
+            let hue = scene.phrase.hue;
+            assert_eq!(scene.ring_hue, hue);
+            assert_eq!(scene.ring_color(), equalized_hue(ring_base_colour(), hue));
+        }
+    }
+
+    #[test]
     fn ring_colour_uses_the_phrase_palette() {
         let scene = AroundPlus::new();
-        let expected = equalized_hue(ring_base_colour(), 0.0);
+        let expected = equalized_hue(ring_base_colour(), scene.ring_hue);
         assert!((scene.ring_color()[0] - expected[0]).abs() < 1e-6);
         assert!((scene.ring_color()[2] - expected[2]).abs() < 1e-6);
         // 0xffe68c in linear space, scaled past 1 so only the rings bloom.

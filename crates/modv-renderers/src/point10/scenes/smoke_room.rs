@@ -60,7 +60,9 @@ use crate::point10::scenes::cube_mesh::{
     Mat4, MeshGpu, build_box, depth_state, scale, translation,
 };
 use crate::point10::scenes::fire_common::build_sphere as build_uv_sphere;
-use crate::point10::shared::phrase_color::{DropColorState, drop_color_pulse, ease_phrase_hue};
+use crate::point10::shared::phrase_color::{
+    DropColorState, StartHueRng, drop_color_pulse, ease_phrase_hue,
+};
 use crate::point10::shared::random::seeded_rand;
 use crate::point10::volume::room::{
     BLOOM_BASE, BLOOM_MAX, BLOOM_PER_BASS, CAMERA_FAR, CAMERA_FOV, CAMERA_NEAR, CAMERA_START,
@@ -221,15 +223,27 @@ impl SmokeRoom {
         scene
     }
 
-    /// Create the scene (`SmokeRoom.js:99-127` defaults).
+    /// Override the randomly drawn starting hue (tests / reproducible fixtures).
+    pub fn with_start_hue(mut self, hue: f32) -> Self {
+        self.pulse = DropColorState::with_hue(hue);
+        self.fire_hue = hue;
+        self
+    }
+
+    /// Create the scene (`SmokeRoom.js:99-127` defaults), starting on a random
+    /// ROYGBIV fire hue instead of the JS's fixed hue 0.
     pub fn new() -> Self {
+        Self::with_start_hue_for(StartHueRng::new().next_hue())
+    }
+
+    fn with_start_hue_for(hue: f32) -> Self {
         Self {
             bass: 0.0,
             hi: 0.0,
             snare: 0.0,
             fire_size: 1.0,
-            fire_hue: 0.0,
-            pulse: DropColorState::new(),
+            fire_hue: hue,
+            pulse: DropColorState::with_hue(hue),
             seed: 0,
             time: 0.0,
             dt: 0.0,
@@ -814,6 +828,28 @@ mod tests {
     }
 
     #[test]
+    fn loading_picks_a_random_roygbiv_start_hue() {
+        use crate::point10::shared::phrase_color::ROYGBIV_HUES;
+
+        let scenes: Vec<SmokeRoom> = (0..16).map(|_| SmokeRoom::new()).collect();
+        let hues: Vec<f32> = scenes.iter().map(|scene| scene.pulse.hue).collect();
+        assert!(
+            hues.iter().all(|hue| ROYGBIV_HUES.contains(hue)),
+            "start hues must be legal ROYGBIV rotations: {hues:?}"
+        );
+        let mut distinct = hues.clone();
+        distinct.sort_by(f32::total_cmp);
+        distinct.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        assert!(
+            distinct.len() > 1,
+            "every load picked the same starting hue: {hues:?}"
+        );
+        for scene in &scenes {
+            assert_eq!(scene.fire_hue(), scene.pulse.hue);
+        }
+    }
+
+    #[test]
     fn room_extents_and_emitter_follow_the_box_scale() {
         assert_eq!((GLASS_HALF_X, GLASS_HALF_Y, GLASS_HALF_Z), (6.3, 6.3, 12.3));
         assert_eq!(box_half_extents(1.0, 1.0), [6.3, 6.3, 12.3]);
@@ -929,7 +965,8 @@ mod tests {
 
     #[test]
     fn the_volume_uniforms_carry_the_scene_state() {
-        let mut scene = SmokeRoom::new();
+        // The point-light assertion pins the JS fire ramp at hue 0.
+        let mut scene = SmokeRoom::new().with_start_hue(0.0);
         scene.box_scale = 2.0;
         scene.box_xy_scale = 1.5;
         scene.fire_size = 2.0;

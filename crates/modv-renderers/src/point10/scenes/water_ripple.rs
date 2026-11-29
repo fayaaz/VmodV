@@ -30,7 +30,9 @@
 //!   ambient drop every 1.8 s on an elliptical path, the 0.16 s bass-drop
 //!   cooldown and the impact ring ageing;
 //! * the phrase colour: `dropColorPulse` + the eased hue (`min(1, dt * 0.55)`)
-//!   and `equalizedHue` of the three base colours;
+//!   and `equalizedHue` of the three base colours. The starting hue is the one
+//!   deliberate deviation: a fresh scene draws a random ROYGBIV hue instead of
+//!   always loading with the JS's blue base;
 //! * `CLEAR_ALPHA = 0` (`:15`) — the render pass clears to transparent black
 //!   and the shader writes `inCircle` as alpha.
 //!
@@ -58,7 +60,8 @@
 
 use crate::point10::audio_bridge::{AudioBridge, P10Audio};
 use crate::point10::shared::phrase_color::{
-    DropColorState, drop_color_pulse, ease_phrase_hue, equalized_hue, srgb_hex_to_linear,
+    DropColorState, StartHueRng, drop_color_pulse, ease_phrase_hue, equalized_hue,
+    srgb_hex_to_linear,
 };
 use crate::point10::shared::water_wave::{WAVE_RES, WaveSim, create_wave_texture, wave_sampler};
 use crate::point10::{
@@ -256,7 +259,23 @@ impl WaterRipple {
     /// the propagation stepping real but cheap. Nothing on the production path
     /// calls it.
     pub fn with_wave_res(res: u32) -> Self {
+        Self::with_wave_res_and_start_hue(res, StartHueRng::new().next_hue())
+    }
+
+    /// Override the randomly drawn starting hue (tests / golden-frame fixtures).
+    pub fn with_start_hue(mut self, hue: f32) -> Self {
+        self.set_start_hue(hue);
+        self
+    }
+
+    fn set_start_hue(&mut self, hue: f32) {
         let base: [[f32; 3]; 3] = BASE_COLORS_HEX.map(srgb_hex_to_linear);
+        self.phrase = DropColorState::with_hue(hue);
+        self.phrase_hue = hue;
+        self.colors = base.map(|color| equalized_hue(color, hue));
+    }
+
+    fn with_wave_res_and_start_hue(res: u32, hue: f32) -> Self {
         Self {
             audio: P10Audio::new(),
             time: 0.0,
@@ -270,9 +289,11 @@ impl WaterRipple {
             motion_bass: 0.0,
             last_bass_drop: -10.0,
             pulse: 0.0,
-            phrase: DropColorState::new(),
-            phrase_hue: 0.0,
-            colors: base.map(|color| equalized_hue(color, 0.0)),
+            phrase: DropColorState::with_hue(hue),
+            phrase_hue: hue,
+            colors: BASE_COLORS_HEX
+                .map(srgb_hex_to_linear)
+                .map(|color| equalized_hue(color, hue)),
             frame: 0,
             speed_scale: 1.0,
             distortion_scale: 1.0,
@@ -928,8 +949,37 @@ mod tests {
     }
 
     #[test]
+    fn loading_picks_a_random_roygbiv_start_hue() {
+        use crate::point10::shared::phrase_color::ROYGBIV_HUES;
+
+        let scenes: Vec<WaterRipple> = (0..16).map(|_| WaterRipple::with_wave_res(2)).collect();
+        let hues: Vec<f32> = scenes.iter().map(|scene| scene.phrase().hue).collect();
+        assert!(
+            hues.iter().all(|hue| ROYGBIV_HUES.contains(hue)),
+            "start hues must be legal ROYGBIV rotations: {hues:?}"
+        );
+        let mut distinct = hues.clone();
+        distinct.sort_by(f32::total_cmp);
+        distinct.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        assert!(
+            distinct.len() > 1,
+            "every load picked the same starting hue: {hues:?}"
+        );
+
+        // The displayed hue and the derived palette must use the *chosen* hue,
+        // not the old hardcoded blue base.
+        let base: [[f32; 3]; 3] = BASE_COLORS_HEX.map(srgb_hex_to_linear);
+        for scene in &scenes {
+            let hue = scene.phrase().hue;
+            assert_eq!(scene.phrase_hue(), hue);
+            assert_eq!(scene.colors, base.map(|color| equalized_hue(color, hue)));
+        }
+    }
+
+    #[test]
     fn phrase_hue_follows_the_drop_detector() {
         let mut scene = WaterRipple::with_wave_res(16);
+        let start_hue = scene.phrase().hue;
         let mut bridge = AudioBridge::new();
         let mut payload = BandPayload::silent(44_100.0);
 
@@ -939,7 +989,7 @@ mod tests {
             bridge.update(1.0 / 60.0, Some(&payload), &Default::default());
             scene.update(1.0 / 60.0, &bridge);
         }
-        assert_eq!(scene.phrase().hue, 0.0);
+        assert_eq!(scene.phrase().hue, start_hue, "a quiet rest must not flip");
 
         payload.lanes[3] = 0.9;
         bridge.update(1.0 / 60.0, Some(&payload), &Default::default());
@@ -949,9 +999,9 @@ mod tests {
         scene.update(1.0 / 60.0, &bridge);
 
         let target = scene.phrase().hue;
-        assert!(target != 0.0, "the crest must flip the phrase hue");
+        assert!(target != start_hue, "the crest must flip the phrase hue");
         // The displayed hue eases toward the target instead of snapping.
-        assert!(scene.phrase_hue() != 0.0);
+        assert!(scene.phrase_hue() != start_hue);
         assert!((scene.phrase_hue() - target).abs() > 1e-6);
     }
 

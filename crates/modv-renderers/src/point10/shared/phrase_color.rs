@@ -12,7 +12,8 @@
 //!   phraseMax, prev, peakRise }` object).
 //!
 //! Used by WaterRipple (equalised palette), Mycelium (hue rotation of its four
-//! base colours + fog) and AroundPlus (equalised ring colour).
+//! base colours + fog), AroundPlus (equalised ring colour), AttractorParticles
+//! (the two ramps and three lava-ball hues) and the three fire scenes.
 //!
 //! # Randomness
 //!
@@ -21,6 +22,14 @@
 //! [`pick_roygbiv_hue`] takes the `[0,1)` sample as an argument and the scenes
 //! feed it [`crate::point10::shared::random::seeded_rand`] with a frame
 //! counter. The distribution is the JS one; a given run is deterministic.
+//!
+//! The one deliberate departure from the JS is at construction: the JS sets
+//! `this._phrase = { hue: 0, t: 0 }`, so every load starts on the same colour
+//! (blue for Water Ripple). [`StartHueRng`] draws a starting ROYGBIV hue from a
+//! counter instead, so each fresh scene instance begins on a different colour.
+//! The counter starts from a per-process time seed so a restart does not
+//! repeat the same palette; within a process a given construction order
+//! reproduces, and [`StartHueRng::seeded`] pins a hue for tests.
 //!
 //! # Colour space
 //!
@@ -151,6 +160,85 @@ pub fn pick_roygbiv_hue(avoid: f32, rand: f32) -> f32 {
     pool[index.min(pool.len() - 1)]
 }
 
+/// Picker for a freshly created scene's starting hue.
+///
+/// `phraseColor.js` hardcodes the initial `hue: 0`, which made every load start
+/// on the same colour. This picker draws from the same ROYGBIV pool via
+/// [`pick_roygbiv_hue`]; successive draws avoid hues already picked by this
+/// instance, so a scene with several colour channels (AttractorParticles)
+/// starts on distinct ones.
+///
+/// Each picker seeds from a process-wide counter (initialised from the current
+/// time), like [`crate::two_d::modules::SimpleRng`] but with a fresh seed per
+/// process: two instances do not look identical, and a restart does not repeat
+/// the same palette. Use [`Self::seeded`] to pin the draw in a test or a
+/// golden-frame fixture.
+#[derive(Clone, Debug)]
+pub struct StartHueRng {
+    state: u64,
+    used: Vec<f32>,
+}
+
+impl Default for StartHueRng {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StartHueRng {
+    /// Seed from the process-wide instance counter. The counter's starting
+    /// value comes from the clock once per process, so two launches of the app
+    /// do not hand the first scene the same colour.
+    pub fn new() -> Self {
+        use std::sync::OnceLock;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::{SystemTime, UNIX_EPOCH};
+        const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
+        static COUNTER: OnceLock<AtomicU64> = OnceLock::new();
+        let counter = COUNTER.get_or_init(|| {
+            let seed = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos() as u64)
+                .unwrap_or(GOLDEN);
+            AtomicU64::new(seed ^ GOLDEN)
+        });
+        let seed = counter.fetch_add(GOLDEN, Ordering::Relaxed);
+        Self::seeded(seed)
+    }
+
+    /// Seed explicitly (tests / reproducible fixtures).
+    pub fn seeded(seed: u64) -> Self {
+        Self {
+            state: if seed == 0 { GOLDEN_FALLBACK } else { seed },
+            used: Vec::new(),
+        }
+    }
+
+    /// Draw the next legal ROYGBIV starting hue, distinct from this instance's
+    /// earlier draws (so multi-channel scenes start on different colours).
+    pub fn next_hue(&mut self) -> f32 {
+        for _ in 0..ROYGBIV_HUES.len() {
+            // xorshift64*, the same generator as `SimpleRng` and MilkDrop's rand.
+            self.state ^= self.state << 13;
+            self.state ^= self.state >> 7;
+            self.state ^= self.state << 17;
+            let sample = (self.state >> 11) as f64 / (1u64 << 53) as f64;
+            let hue =
+                pick_roygbiv_hue(self.used.last().copied().unwrap_or(f32::NAN), sample as f32);
+            if self.used.iter().all(|used| (hue - *used).abs() > 0.2) {
+                self.used.push(hue);
+                return hue;
+            }
+        }
+        // All seven hues are taken (no scene asks for more than five).
+        let hue = *self.used.last().unwrap_or(&ROYGBIV_HUES[0]);
+        self.used.push(hue);
+        hue
+    }
+}
+
+const GOLDEN_FALLBACK: u64 = 0x2545_F491_4F6C_DD1D;
+
 /// The phrase state `dropColorPulse` threads through frames.
 ///
 /// `low`, `phrase_max`, `prev` and `peak_rise` are `None` on the first call,
@@ -179,6 +267,9 @@ impl Default for DropColorState {
 
 impl DropColorState {
     /// `this._phrase = { hue: 0, t: 0 }` (WaterRipple/Mycelium/AroundPlus).
+    ///
+    /// Kept at hue 0 for the drop-detector fixtures; scenes override it with
+    /// [`Self::with_hue`] so they start on a random colour.
     pub fn new() -> Self {
         Self {
             hue: 0.0,
@@ -188,6 +279,11 @@ impl DropColorState {
             prev: None,
             peak_rise: None,
         }
+    }
+
+    /// A fresh phrase state whose detected hue starts at `hue`.
+    pub fn with_hue(hue: f32) -> Self {
+        Self { hue, ..Self::new() }
     }
 }
 
@@ -396,6 +492,46 @@ mod tests {
                 assert!(ROYGBIV_HUES.contains(&hue));
             }
         }
+    }
+
+    #[test]
+    fn start_hue_rng_is_reproducible_for_a_given_seed() {
+        let mut first = StartHueRng::seeded(42);
+        let mut second = StartHueRng::seeded(42);
+        for _ in 0..16 {
+            assert_eq!(first.next_hue(), second.next_hue());
+        }
+    }
+
+    #[test]
+    fn start_hue_rng_picks_varied_legal_roygbiv_hues() {
+        let mut rng = StartHueRng::seeded(7);
+        // A scene asks for at most five (AttractorParticles' two ramps + three
+        // lava balls), which must all differ.
+        let hues: Vec<f32> = (0..5).map(|_| rng.next_hue()).collect();
+        assert!(
+            hues.iter().all(|hue| ROYGBIV_HUES.contains(hue)),
+            "picked a hue outside the ROYGBIV pool: {hues:?}"
+        );
+        let mut distinct = hues.clone();
+        distinct.sort_by(f32::total_cmp);
+        distinct.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        assert!(distinct.len() > 1, "every draw was the same hue: {hues:?}");
+        assert!(
+            hues.iter().enumerate().all(|(index, hue)| hues[..index]
+                .iter()
+                .all(|earlier| (hue - earlier).abs() > 0.2)),
+            "draws must differ visibly from every earlier one: {hues:?}"
+        );
+    }
+
+    #[test]
+    fn drop_state_can_start_on_an_arbitrary_hue() {
+        let state = DropColorState::with_hue(ROYGBIV_HUES[4]);
+        assert_eq!(state.hue, ROYGBIV_HUES[4]);
+        assert_eq!(state.t, 0.0);
+        assert_eq!(state.low, None);
+        assert_eq!(DropColorState::new().hue, 0.0);
     }
 
     #[test]

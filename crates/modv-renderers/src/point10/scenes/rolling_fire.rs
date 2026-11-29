@@ -142,7 +142,9 @@ use crate::point10::scenes::cube_mesh::{
 };
 use crate::point10::scenes::fire_common::build_sphere;
 use crate::point10::shared::assets::{ColourSpace, Wrap, load_texture};
-use crate::point10::shared::phrase_color::{DropColorState, drop_color_pulse, ease_phrase_hue};
+use crate::point10::shared::phrase_color::{
+    DropColorState, StartHueRng, drop_color_pulse, ease_phrase_hue,
+};
 use crate::point10::shared::random::seeded_rand;
 use crate::point10::volume::room::{
     CAMERA_FAR, CAMERA_FOV, CAMERA_NEAR, FIRE_END_HEX, FIRE_MID_HEX, FIRE_START_HEX, FireTemporal,
@@ -723,8 +725,20 @@ impl RollingFire {
         scene
     }
 
-    /// Create the scene (`RollingFire.js:178-221` defaults).
+    /// Override the randomly drawn starting hue (tests / reproducible fixtures).
+    pub fn with_start_hue(mut self, hue: f32) -> Self {
+        self.pulse = DropColorState::with_hue(hue);
+        self.fire_hue = hue;
+        self
+    }
+
+    /// Create the scene (`RollingFire.js:178-221` defaults), starting on a
+    /// random ROYGBIV fire hue instead of the JS's fixed hue 0.
     pub fn new() -> Self {
+        Self::with_start_hue_for(StartHueRng::new().next_hue())
+    }
+
+    fn with_start_hue_for(hue: f32) -> Self {
         Self {
             bass: 0.0,
             hi: 0.0,
@@ -738,8 +752,8 @@ impl RollingFire {
             camera_yaw: 0.0,
             camera: CAMERA_START,
             ball_spin: 0.0,
-            fire_hue: 0.0,
-            pulse: DropColorState::new(),
+            fire_hue: hue,
+            pulse: DropColorState::with_hue(hue),
             seed: 0,
             time: 0.0,
             clock: SimulationClock::default(),
@@ -1357,6 +1371,12 @@ impl BallOfFire {
         let mut scene = Self::new();
         scene.inner.grid = grid;
         scene
+    }
+
+    /// Override the randomly drawn starting hue (tests / reproducible fixtures).
+    pub fn with_start_hue(mut self, hue: f32) -> Self {
+        self.inner = self.inner.with_start_hue(hue);
+        self
     }
 
     /// The shared scene state.
@@ -2040,6 +2060,28 @@ mod tests {
         assert_eq!(scene.grid_origin()[1], sphere[1] - 8.0);
     }
 
+    #[test]
+    fn loading_picks_a_random_roygbiv_start_hue() {
+        use crate::point10::shared::phrase_color::ROYGBIV_HUES;
+
+        let scenes: Vec<RollingFire> = (0..16).map(|_| RollingFire::new()).collect();
+        let hues: Vec<f32> = scenes.iter().map(|scene| scene.pulse.hue).collect();
+        assert!(
+            hues.iter().all(|hue| ROYGBIV_HUES.contains(hue)),
+            "start hues must be legal ROYGBIV rotations: {hues:?}"
+        );
+        let mut distinct = hues.clone();
+        distinct.sort_by(f32::total_cmp);
+        distinct.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        assert!(
+            distinct.len() > 1,
+            "every load picked the same starting hue: {hues:?}"
+        );
+        for scene in &scenes {
+            assert_eq!(scene.fire_hue(), scene.pulse.hue);
+        }
+    }
+
     /// R-34: with no audio the JS keeps animating (its analyser exists in
     /// silence, reporting zero bands). The port must advance the simulation
     /// clock, the ball/camera/hue/spin path and the fire hull, not return
@@ -2047,6 +2089,7 @@ mod tests {
     #[test]
     fn no_audio_idles_like_the_js_instead_of_freezing() {
         let mut scene = RollingFire::new();
+        let start_hue = scene.fire_hue();
         let silent = AudioBridge::new();
         assert!(!silent.is_available());
 
@@ -2068,7 +2111,8 @@ mod tests {
         // multiplier of 1.
         assert_eq!(scene.bass(), 0.0);
         assert_eq!(scene.fire_size(), 1.0);
-        assert_eq!(scene.fire_hue(), 0.0);
+        // Silence never fires a phrase crest, so the random start hue holds.
+        assert_eq!(scene.fire_hue(), start_hue);
 
         // Momentum from the loud run keeps moving under silence: run loud,
         // then one silent frame must still advance the ball's position and the

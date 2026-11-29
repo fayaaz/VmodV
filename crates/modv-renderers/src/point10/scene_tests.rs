@@ -1252,12 +1252,14 @@ const VOLUME_SIZE: u32 = 128;
 /// developed, turbulent dye field).
 const VOLUME_WARMUP: usize = 120;
 
+/// Pin the JS's hue 0: the warm-fire colour assertions below describe the
+/// reference ramp, and production scenes now start on a random hue.
 fn smoke_room_scene() -> crate::point10::scenes::smoke_room::SmokeRoom {
-    crate::point10::scenes::smoke_room::SmokeRoom::with_grid(volume_test_grid())
+    crate::point10::scenes::smoke_room::SmokeRoom::with_grid(volume_test_grid()).with_start_hue(0.0)
 }
 
 fn dvd_room_scene() -> crate::point10::scenes::dvd_room::DvdRoom {
-    crate::point10::scenes::dvd_room::DvdRoom::with_grid(volume_test_grid())
+    crate::point10::scenes::dvd_room::DvdRoom::with_grid(volume_test_grid()).with_start_hue(0.0)
 }
 
 /// Mean composite luminance (colour × alpha — what the layer shows over
@@ -1633,8 +1635,11 @@ fn rolling_fire_advances_without_audio() {
 /// sphere, keep the transparent-overlay contract and react to the music.
 #[test]
 fn rolling_fire_volume_is_structured() {
+    // The warm-colour assertion describes the JS ramp at hue 0; production
+    // scenes start on a random ROYGBIV hue.
     let mut scene =
-        crate::point10::scenes::rolling_fire::RollingFire::with_grid(volume_test_grid());
+        crate::point10::scenes::rolling_fire::RollingFire::with_grid(volume_test_grid())
+            .with_start_hue(0.0);
     assert_eq!(scene.clear_alpha(), 0.0);
     assert_eq!(scene.grid().cell_count(), 64 * 64 * 128);
 
@@ -1699,7 +1704,8 @@ fn ball_of_fire_renders() {
 /// varied frame whose ball never moves, and a transparent overlay.
 #[test]
 fn ball_of_fire_is_frozen_and_structured() {
-    let mut scene = crate::point10::scenes::rolling_fire::BallOfFire::with_grid(volume_test_grid());
+    let mut scene = crate::point10::scenes::rolling_fire::BallOfFire::with_grid(volume_test_grid())
+        .with_start_hue(0.0);
     let start = scene.inner().ball();
     assert_eq!(scene.role(), rolling_fire::SceneRole::Standalone);
     assert!(scene.frozen());

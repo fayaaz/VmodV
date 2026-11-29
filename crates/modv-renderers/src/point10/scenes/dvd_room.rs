@@ -64,7 +64,7 @@ use crate::point10::scenes::cube_mesh::{
 };
 use crate::point10::scenes::dvd_logo::{LogoMesh, build_logo};
 use crate::point10::shared::phrase_color::{
-    DropColorState, drop_color_pulse, ease_phrase_hue, srgb_hex_to_linear,
+    DropColorState, StartHueRng, drop_color_pulse, ease_phrase_hue, srgb_hex_to_linear,
 };
 use crate::point10::shared::random::seeded_rand;
 use crate::point10::volume::room::{
@@ -245,8 +245,13 @@ impl Default for DvdRoom {
 }
 
 impl DvdRoom {
-    /// Create the scene (`DvdRoom.js:186-221` defaults).
+    /// Create the scene (`DvdRoom.js:186-221` defaults), starting on a random
+    /// ROYGBIV fire hue instead of the JS's fixed hue 0.
     pub fn new() -> Self {
+        Self::with_start_hue_for(StartHueRng::new().next_hue())
+    }
+
+    fn with_start_hue_for(hue: f32) -> Self {
         let direction = normalise(LOGO_START_VELOCITY);
         let logo = build_logo();
         Self {
@@ -273,9 +278,9 @@ impl DvdRoom {
             dt: 0.0,
             orbit_yaw: 0.0,
             camera: CAMERA_START,
-            pulse: DropColorState::new(),
+            pulse: DropColorState::with_hue(hue),
             seed: 0,
-            fire_hue: 0.0,
+            fire_hue: hue,
             emit_gain: 6.0,
             logo_half: logo.half_extents,
             clock: SimulationClock::default(),
@@ -304,6 +309,13 @@ impl DvdRoom {
         let mut scene = Self::new();
         scene.grid = grid;
         scene
+    }
+
+    /// Override the randomly drawn starting hue (tests / reproducible fixtures).
+    pub fn with_start_hue(mut self, hue: f32) -> Self {
+        self.pulse = DropColorState::with_hue(hue);
+        self.fire_hue = hue;
+        self
     }
 
     /// Apply the resolved modV props (`sceneProps.js:40-44`).
@@ -1070,6 +1082,28 @@ mod tests {
         assert!(scene.glass_opacity() > 0.34);
     }
 
+    #[test]
+    fn loading_picks_a_random_roygbiv_start_hue() {
+        use crate::point10::shared::phrase_color::ROYGBIV_HUES;
+
+        let scenes: Vec<DvdRoom> = (0..16).map(|_| DvdRoom::new()).collect();
+        let hues: Vec<f32> = scenes.iter().map(|scene| scene.pulse.hue).collect();
+        assert!(
+            hues.iter().all(|hue| ROYGBIV_HUES.contains(hue)),
+            "start hues must be legal ROYGBIV rotations: {hues:?}"
+        );
+        let mut distinct = hues.clone();
+        distinct.sort_by(f32::total_cmp);
+        distinct.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        assert!(
+            distinct.len() > 1,
+            "every load picked the same starting hue: {hues:?}"
+        );
+        for scene in &scenes {
+            assert_eq!(scene.fire_hue, scene.pulse.hue);
+        }
+    }
+
     /// Reproduces the reported symptom end to end at the scene level: the
     /// smoke hue flips through the palette, lands on green, and then stops
     /// flipping when the music gets quieter than the loud opening build.
@@ -1077,7 +1111,8 @@ mod tests {
     fn smoke_hue_keeps_flipping_after_an_early_loud_phrase() {
         use crate::point10::shared::phrase_color::ROYGBIV_HUES;
 
-        let mut scene = DvdRoom::new();
+        // Pin the JS's hue 0: this fixture asserts the exact fourth flip.
+        let mut scene = DvdRoom::new().with_start_hue(0.0);
         let mut bridge = AudioBridge::new();
         let mut payload = BandPayload::silent(44_100.0);
         let dt = 1.0 / 60.0;
