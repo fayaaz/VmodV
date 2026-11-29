@@ -2,13 +2,2827 @@
   "schema": 1,
   "source": "ModuleRegistry + modv_renderers::isf (see tools/gen-module-docs.sh)",
   "counts": {
-    "total": 506,
+    "total": 549,
     "2d": 16,
     "point10": 54,
     "shader": 33,
-    "isf": 403
+    "isf": 446
   },
   "modules": [
+    {
+      "id": "acmx-audio1",
+      "name": "ACMX audio1",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Amplitude-driven swirl and ping-pong distortion",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "u_mouse",
+          "label": "u_mouse",
+          "type": "vec2",
+          "default": [
+            0.5,
+            0.5
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp",
+          "label": "amp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "uamp",
+          "label": "uamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX audio1.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-audio2",
+      "name": "ACMX audio2",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Amplitude-driven swirl overlay",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "u_mouse",
+          "label": "u_mouse",
+          "type": "vec2",
+          "default": [
+            0.5,
+            0.5
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp",
+          "label": "amp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "uamp",
+          "label": "uamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX audio2.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-audio-mouse",
+      "name": "ACMX audio_mouse",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Pointer-centred audio glitch burst",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "uamp",
+          "label": "uamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp",
+          "label": "amp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "u_mouse",
+          "label": "u_mouse",
+          "type": "vec2",
+          "default": [
+            0.5,
+            0.5
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        }
+      ],
+      "source": "resources/isf/ACMX audio_mouse.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-audiocolor",
+      "name": "ACMX audiocolor",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Amplitude-driven swirl with rainbow palette",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "u_mouse",
+          "label": "u_mouse",
+          "type": "vec2",
+          "default": [
+            0.5,
+            0.5
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp",
+          "label": "amp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "uamp",
+          "label": "uamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX audiocolor.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-drain-mirror-amp",
+      "name": "ACMX drain_mirror_amp",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Amplitude-driven mirrored drain",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "uamp",
+          "label": "uamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp",
+          "label": "amp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX drain_mirror_amp.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-random-spectrum-deep-melt",
+      "name": "ACMX random_spectrum_deep_melt",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Spectrum-driven effect: deep melt",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX random_spectrum_deep_melt.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-random-spectrum-diamond-rings",
+      "name": "ACMX random_spectrum_diamond_rings",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Spectrum-driven effect: diamond rings",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX random_spectrum_diamond_rings.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-random-spectrum-fractal-kaleidoscope",
+      "name": "ACMX random_spectrum_fractal_kaleidoscope",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Spectrum-driven effect: fractal kaleidoscope",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX random_spectrum_fractal_kaleidoscope.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-random-spectrum-glass-vortex",
+      "name": "ACMX random_spectrum_glass_vortex",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Spectrum-driven effect: glass vortex",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX random_spectrum_glass_vortex.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-random-spectrum-mercury-vortex",
+      "name": "ACMX random_spectrum_mercury_vortex",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Spectrum-driven effect: mercury vortex",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX random_spectrum_mercury_vortex.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-random-spectrum-neon-organism",
+      "name": "ACMX random_spectrum_neon_organism",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Spectrum-driven effect: neon organism",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX random_spectrum_neon_organism.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-random-spectrum-plasma-neon",
+      "name": "ACMX random_spectrum_plasma_neon",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Spectrum-driven effect: plasma neon",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX random_spectrum_plasma_neon.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-random-spectrum-tunnel-rings",
+      "name": "ACMX random_spectrum_tunnel_rings",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Spectrum-driven effect: tunnel rings",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX random_spectrum_tunnel_rings.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-random-spectrum-wormhole",
+      "name": "ACMX random_spectrum_wormhole",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Spectrum-driven effect: wormhole",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX random_spectrum_wormhole.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-cache-drum",
+      "name": "ACMX react cache drum",
+      "kind": "isf",
+      "category": "filter",
+      "author": "Jared Bruni (github.com/lostjared/shaders) — ISF port for VmodV",
+      "version": null,
+      "description": "Drum-driven feedback tunnel: a persistent buffer is zoomed on kicks and trails are stretched by the pointer.",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "inputImage",
+          "label": "inputImage",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "u_mouse",
+          "label": "u_mouse",
+          "type": "vec2",
+          "default": [
+            0.5,
+            0.5
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "feedback",
+          "label": "feedback",
+          "type": "float",
+          "default": 0.86,
+          "min": 0.0,
+          "max": 0.98,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react cache drum.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": true,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-chromatic-split",
+      "name": "ACMX react_x_chromatic_split",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: chromatic split",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_chromatic_split.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-double-spin",
+      "name": "ACMX react_x_double_spin",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: double spin",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_double_spin.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-drum-zoom",
+      "name": "ACMX react_x_drum_zoom",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: drum zoom",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_drum_zoom.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-glitch-peak",
+      "name": "ACMX react_x_glitch_peak",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: glitch peak",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_glitch_peak.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-hash-glitch",
+      "name": "ACMX react_x_hash_glitch",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: hash glitch",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_hash_glitch.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-moving-phase",
+      "name": "ACMX react_x_moving_phase",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: moving phase",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_moving_phase.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-multi-rainbow",
+      "name": "ACMX react_x_multi_rainbow",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: multi rainbow",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_multi_rainbow.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-noise-glitch",
+      "name": "ACMX react_x_noise_glitch",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: noise glitch",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_noise_glitch.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-phase-stretch",
+      "name": "ACMX react_x_phase_stretch",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: phase stretch",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_phase_stretch.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-pingpong-glitch",
+      "name": "ACMX react_x_pingpong_glitch",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: pingpong glitch",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_pingpong_glitch.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-rainbow-beat",
+      "name": "ACMX react_x_rainbow_beat",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: rainbow beat",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_rainbow_beat.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-rainbow-flow",
+      "name": "ACMX react_x_rainbow_flow",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: rainbow flow",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_rainbow_flow.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-ring-spiral",
+      "name": "ACMX react_x_ring_spiral",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: ring spiral",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_ring_spiral.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-ripple-bass",
+      "name": "ACMX react_x_ripple_bass",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: ripple bass",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_ripple_bass.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-spin-amp",
+      "name": "ACMX react_x_spin_amp",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: spin amp",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_spin_amp.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-spiral-twist",
+      "name": "ACMX react_x_spiral_twist",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: spiral twist",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_spiral_twist.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-swirl-deep",
+      "name": "ACMX react_x_swirl_deep",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: swirl deep",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_swirl_deep.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-vert-warp",
+      "name": "ACMX react_x_vert_warp",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: vert warp",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_vert_warp.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-wave-distort",
+      "name": "ACMX react_x_wave_distort",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: wave distort",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_wave_distort.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-react-x-xor-gradient",
+      "name": "ACMX react_x_xor_gradient",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Audio-reactive post-effect: xor gradient",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX react_x_xor_gradient.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-ripple-spectrum-feedback",
+      "name": "ACMX ripple spectrum feedback",
+      "kind": "isf",
+      "category": "filter",
+      "author": "Jared Bruni (github.com/lostjared/shaders) — ISF port for VmodV",
+      "version": null,
+      "description": "Spectrum-driven ripple feedback: an FFT-modulated displacement folds a persistent buffer back into the live frame.",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "inputImage",
+          "label": "inputImage",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "u_mouse",
+          "label": "u_mouse",
+          "type": "vec2",
+          "default": [
+            0.5,
+            0.5
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "feedback",
+          "label": "feedback",
+          "type": "float",
+          "default": 0.88,
+          "min": 0.0,
+          "max": 0.98,
+          "step": 0.01
+        },
+        {
+          "name": "ripple_amount",
+          "label": "ripple_amount",
+          "type": "float",
+          "default": 0.035,
+          "min": 0.0,
+          "max": 0.12,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX ripple spectrum feedback.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": true,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "acmx-wormhole-audio",
+      "name": "ACMX wormhole_audio",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Jared Bruni (github.com/lostjared/shaders)",
+      "version": null,
+      "description": "Multi-band audio wormhole",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "samp",
+          "label": "samp",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "u_mouse",
+          "label": "u_mouse",
+          "type": "vec2",
+          "default": [
+            0.5,
+            0.5
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "amp_peak",
+          "label": "amp_peak",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_rms",
+          "label": "amp_rms",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_smooth",
+          "label": "amp_smooth",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_low",
+          "label": "amp_low",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_mid",
+          "label": "amp_mid",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "amp_high",
+          "label": "amp_high",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "iamp",
+          "label": "iamp",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/ACMX wormhole_audio.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
     {
       "id": "angular",
       "name": "Angular",
@@ -8307,6 +11121,335 @@
         "passes": 1
       },
       "passes": 1
+    },
+    {
+      "id": "fft-color-lines",
+      "name": "FFT Color Lines",
+      "kind": "isf",
+      "category": "generator",
+      "author": "by VIDVOX",
+      "version": null,
+      "description": "Visualizes an FFT analysis image with custom set colors for frequency domain",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "gainFFT",
+          "label": "gainFFT",
+          "type": "float",
+          "default": 1,
+          "min": 0.0,
+          "max": 5.0,
+          "step": 0.01
+        },
+        {
+          "name": "rangeFFT",
+          "label": "rangeFFT",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "waveSize",
+          "label": "waveSize",
+          "type": "float",
+          "default": 0.05,
+          "min": 0.0,
+          "max": 0.5,
+          "step": 0.01
+        },
+        {
+          "name": "vertical",
+          "label": "vertical",
+          "type": "bool",
+          "default": true,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "stereo",
+          "label": "stereo",
+          "type": "bool",
+          "default": true,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "color1",
+          "label": "color1",
+          "type": "vec4",
+          "default": [
+            0.2087394440714313,
+            0.9861069917678833,
+            0.1871179742814854,
+            1
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "color2",
+          "label": "color2",
+          "type": "vec4",
+          "default": [
+            0,
+            0.5,
+            1,
+            1
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "color3",
+          "label": "color3",
+          "type": "vec4",
+          "default": [
+            0,
+            1,
+            0,
+            1
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "wavecolor",
+          "label": "wavecolor",
+          "type": "vec4",
+          "default": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        }
+      ],
+      "source": "resources/isf/FFT Color Lines.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "fft-filled-waveform",
+      "name": "FFT Filled Waveform",
+      "kind": "isf",
+      "category": "generator",
+      "author": "by VIDVOX",
+      "version": null,
+      "description": "Visualizes an FFT analysis image with custom set colors for frequency domain",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "strokeSize",
+          "label": "strokeSize",
+          "type": "float",
+          "default": 0.1,
+          "min": 0.0,
+          "max": 0.25,
+          "step": 0.01
+        },
+        {
+          "name": "gain",
+          "label": "gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 1.0,
+          "max": 5.0,
+          "step": 0.01
+        },
+        {
+          "name": "minRange",
+          "label": "minRange",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "maxRange",
+          "label": "maxRange",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "topColor",
+          "label": "topColor",
+          "type": "vec4",
+          "default": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "bottomColor",
+          "label": "bottomColor",
+          "type": "vec4",
+          "default": [
+            0.0,
+            0.5,
+            0.9,
+            1.0
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "strokeColor",
+          "label": "strokeColor",
+          "type": "vec4",
+          "default": [
+            0.25,
+            0.25,
+            0.25,
+            1.0
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        }
+      ],
+      "source": "resources/isf/FFT Filled Waveform.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "fft-spectrogram",
+      "name": "FFT Spectrogram",
+      "kind": "isf",
+      "category": "generator",
+      "author": "by VIDVOX",
+      "version": null,
+      "description": "Buffers the incoming FFTs for timed display",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "clear",
+          "label": "clear",
+          "type": "event",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "gain",
+          "label": "gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0,
+          "step": 0.01
+        },
+        {
+          "name": "range",
+          "label": "range",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "axis_scale",
+          "label": "axis_scale",
+          "type": "float",
+          "default": 1.25,
+          "min": 1.0,
+          "max": 6.0,
+          "step": 0.01
+        },
+        {
+          "name": "lumaMode",
+          "label": "lumaMode",
+          "type": "bool",
+          "default": false,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "color1",
+          "label": "color1",
+          "type": "vec4",
+          "default": [
+            0.0,
+            0.5,
+            1.0,
+            1.0
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "color2",
+          "label": "color2",
+          "type": "vec4",
+          "default": [
+            1.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "color3",
+          "label": "color3",
+          "type": "vec4",
+          "default": [
+            0.0,
+            1.0,
+            0.0,
+            1.0
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        }
+      ],
+      "source": "resources/isf/FFT Spectrogram.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": true,
+        "passes": 2
+      },
+      "passes": 2
     },
     {
       "id": "film-burn",
@@ -26724,6 +29867,63 @@
       "passes": 1
     },
     {
+      "id": "radial-spectrogram",
+      "name": "Radial Spectrogram",
+      "kind": "isf",
+      "category": "generator",
+      "author": "icalvin102 (calvin@icalvin.de)",
+      "version": null,
+      "description": "Generates a radial audiospectrogram from fft-input",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "size",
+          "label": "Size",
+          "type": "float",
+          "default": 0.001,
+          "min": 1.0,
+          "max": 0.05,
+          "step": 0.01
+        },
+        {
+          "name": "feedbackOpacity",
+          "label": "Feedback Opacity",
+          "type": "float",
+          "default": 0.99,
+          "min": 0.7,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "low",
+          "label": "Lowest Frequency",
+          "type": "float",
+          "default": 0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "high",
+          "label": "Heighest Frequency",
+          "type": "float",
+          "default": 1,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/Radial Spectrogram.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": true,
+        "passes": 3
+      },
+      "passes": 3
+    },
+    {
       "id": "random-checkerboard",
       "name": "Random Checkerboard",
       "kind": "isf",
@@ -33010,6 +36210,90 @@
       "passes": 1
     },
     {
+      "id": "test-pattern-generator",
+      "name": "Test Pattern Generator",
+      "kind": "isf",
+      "category": "generator",
+      "author": "Cornelius // ProjectileObjects",
+      "version": null,
+      "description": "Full-featured scope test shader with rotating patterns, animated luma, and time-controlled generative visuals",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "pattern",
+          "label": "pattern",
+          "type": "enum",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "brightness",
+          "label": "brightness",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0,
+          "step": 0.01
+        },
+        {
+          "name": "contrast",
+          "label": "contrast",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0,
+          "step": 0.01
+        },
+        {
+          "name": "saturation",
+          "label": "saturation",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0,
+          "step": 0.01
+        },
+        {
+          "name": "hue",
+          "label": "hue",
+          "type": "float",
+          "default": 0.0,
+          "min": -1.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "rotation",
+          "label": "Pattern Rotation",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "timeSpeed",
+          "label": "Animation Speed",
+          "type": "float",
+          "default": 0.0,
+          "min": -2.0,
+          "max": 2.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/Test Pattern Generator.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
       "id": "text",
       "name": "Text",
       "kind": "2d",
@@ -36423,6 +39707,72 @@
       ],
       "source": null,
       "preview": null
+    },
+    {
+      "id": "waveform-displace",
+      "name": "Waveform Displace",
+      "kind": "isf",
+      "category": "filter",
+      "author": "icalvin102 (calvin@icalvin.de)",
+      "version": null,
+      "description": "Displaces image with audio waveform",
+      "audioFeatures": [
+        "audio"
+      ],
+      "props": [
+        {
+          "name": "inputImage",
+          "label": "inputImage",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "displaceX",
+          "label": "Displace X",
+          "type": "float",
+          "default": 0.1,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "displaceY",
+          "label": "Displace Y",
+          "type": "float",
+          "default": 0.1,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "detailX",
+          "label": "Detail X",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "detailY",
+          "label": "Detail Y",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/Waveform Displace.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
     },
     {
       "id": "wavelines",

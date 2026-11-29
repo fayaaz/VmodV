@@ -259,7 +259,7 @@ fn plane9_hypno_toad_fidelity_red_contract() {
     }
 
     // A — the parity fixture and generated catalogue move from 51/502 to
-    // 54/506. XML line 6 is the 3.0 licence arm, not the 4.0 arm.
+    // 54/549. XML line 6 is the 3.0 licence arm, not the 4.0 arm.
     let manifest: serde_json::Value = serde_json::from_str(
         &fs::read_to_string(repo_root.join("tests/fixtures/module-parity.json"))
             .expect("read module-parity.json"),
@@ -271,8 +271,8 @@ fn plane9_hypno_toad_fidelity_red_contract() {
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(506),
-        "A: manifest total is {:?}, expected 506",
+        manifest["counts"]["total"].as_u64() == Some(549),
+        "A: manifest total is {:?}, expected 549",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -317,13 +317,13 @@ fn plane9_hypno_toad_fidelity_red_contract() {
         catalogue["counts"]["point10"]
     );
     check!(
-        catalogue["counts"]["total"].as_u64() == Some(506),
-        "A: catalogue total is {:?}, expected 506",
+        catalogue["counts"]["total"].as_u64() == Some(549),
+        "A: catalogue total is {:?}, expected 549",
         catalogue["counts"]["total"]
     );
     check!(
-        catalogue["modules"].as_array().map(Vec::len) == Some(506),
-        "A: catalogue modules array must contain 506 entries"
+        catalogue["modules"].as_array().map(Vec::len) == Some(549),
+        "A: catalogue modules array must contain 549 entries"
     );
     let catalogue_matches: Vec<_> = catalogue["modules"]
         .as_array()

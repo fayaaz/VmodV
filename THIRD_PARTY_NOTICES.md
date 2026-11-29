@@ -130,6 +130,75 @@ time/resolution uniforms to `TIME`/`RENDERSIZE`, replaces the unused mouse and
 pixel-ratio uniforms, and feeds the four palette colours from ISF colour inputs
 so they are adjustable in the Gallery.
 
+## VIDVOX ISF native-audio imports (MIT)
+
+Six generators from the [VIDVOX ISF-Files](https://github.com/Vidvox/ISF-Files) collection
+(repository MIT LICENSE) read the host's `audio`/`audioFFT` textures directly through ISF
+texture inputs. They are copied verbatim, including their per-file `CREDIT` fields.
+`Audio Waveform Shape.fs` was deliberately **not** imported: although it sits in the MIT
+repository, its body borrows SDF helpers from PixelSpiritDeck, whose licence forbids reuse.
+
+| File | Upstream | Author / credit | Licence |
+| --- | --- | --- | --- |
+| `resources/isf/FFT Color Lines.fs` | [VIDVOX/ISF-Files/ISF/FFT%20Color%20Lines.fs](https://github.com/Vidvox/ISF-Files/blob/master/ISF/FFT%20Color%20Lines.fs) | VIDVOX / icalvin102 / Cornelius (per in-file `CREDIT`) | MIT (repository LICENSE) |
+| `resources/isf/FFT Filled Waveform.fs` | [VIDVOX/ISF-Files/ISF/FFT%20Filled%20Waveform.fs](https://github.com/Vidvox/ISF-Files/blob/master/ISF/FFT%20Filled%20Waveform.fs) | VIDVOX / icalvin102 / Cornelius (per in-file `CREDIT`) | MIT (repository LICENSE) |
+| `resources/isf/FFT Spectrogram.fs` | [VIDVOX/ISF-Files/ISF/FFT%20Spectrogram.fs](https://github.com/Vidvox/ISF-Files/blob/master/ISF/FFT%20Spectrogram.fs) | VIDVOX / icalvin102 / Cornelius (per in-file `CREDIT`) | MIT (repository LICENSE) |
+| `resources/isf/Radial Spectrogram.fs` | [VIDVOX/ISF-Files/ISF/Radial%20Spectrogram.fs](https://github.com/Vidvox/ISF-Files/blob/master/ISF/Radial%20Spectrogram.fs) | VIDVOX / icalvin102 / Cornelius (per in-file `CREDIT`) | MIT (repository LICENSE) |
+| `resources/isf/Waveform Displace.fs` | [VIDVOX/ISF-Files/ISF/Waveform%20Displace.fs](https://github.com/Vidvox/ISF-Files/blob/master/ISF/Waveform%20Displace.fs) | VIDVOX / icalvin102 / Cornelius (per in-file `CREDIT`) | MIT (repository LICENSE) |
+| `resources/isf/Test Pattern Generator.fs` | [VIDVOX/ISF-Files/ISF/Test%20Pattern%20Generator.fs](https://github.com/Vidvox/ISF-Files/blob/master/ISF/Test%20Pattern%20Generator.fs) | VIDVOX / icalvin102 / Cornelius (per in-file `CREDIT`) | MIT (repository LICENSE) |
+
+## lostjared ACMX audio-reactive imports (MIT)
+
+The `ACMX *` ISF modules are GLSL-to-ISF ports of audio-reactive post effects from
+[lostjared/shaders](https://github.com/lostjared/shaders) (repository MIT LICENSE,
+Copyright (c) 2026 Jared Bruni). Host uniforms (`tc`, `time_f`, `iResolution`, `samp`,
+`amp*`, `iamp`, `spectrum`) were rebound to ISF inputs/macros; shader bodies are otherwise
+the upstream GLSL. The eight shaders that depend on `sampler2DArray history` were excluded
+(array textures are not supported by the ISF translator); the two feedback ports replace
+that history with a single ISF `PERSISTENT` buffer. `ACMX audio2.fs` also guards
+`TIME / amp` with `max(amp, 0.001)` so the silent default (all audio inputs at zero)
+renders a finite frame.
+
+| File | Upstream | Author / credit | Licence |
+| --- | --- | --- | --- |
+| `resources/isf/ACMX audio1.fs` | [lostjared/shaders/A/audio1.glsl](https://github.com/lostjared/shaders/blob/main/A/audio1.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX audio2.fs` | [lostjared/shaders/A/audio2.glsl](https://github.com/lostjared/shaders/blob/main/A/audio2.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX audio_mouse.fs` | [lostjared/shaders/A/audio_mouse.glsl](https://github.com/lostjared/shaders/blob/main/A/audio_mouse.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX audiocolor.fs` | [lostjared/shaders/A/audiocolor.glsl](https://github.com/lostjared/shaders/blob/main/A/audiocolor.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX drain_mirror_amp.fs` | [lostjared/shaders/D/drain_mirror_amp.glsl](https://github.com/lostjared/shaders/blob/main/D/drain_mirror_amp.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX random_spectrum_deep_melt.fs` | [lostjared/shaders/R/random_spectrum_deep_melt.glsl](https://github.com/lostjared/shaders/blob/main/R/random_spectrum_deep_melt.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX random_spectrum_diamond_rings.fs` | [lostjared/shaders/R/random_spectrum_diamond_rings.glsl](https://github.com/lostjared/shaders/blob/main/R/random_spectrum_diamond_rings.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX random_spectrum_fractal_kaleidoscope.fs` | [lostjared/shaders/R/random_spectrum_fractal_kaleidoscope.glsl](https://github.com/lostjared/shaders/blob/main/R/random_spectrum_fractal_kaleidoscope.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX random_spectrum_glass_vortex.fs` | [lostjared/shaders/R/random_spectrum_glass_vortex.glsl](https://github.com/lostjared/shaders/blob/main/R/random_spectrum_glass_vortex.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX random_spectrum_mercury_vortex.fs` | [lostjared/shaders/R/random_spectrum_mercury_vortex.glsl](https://github.com/lostjared/shaders/blob/main/R/random_spectrum_mercury_vortex.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX random_spectrum_neon_organism.fs` | [lostjared/shaders/R/random_spectrum_neon_organism.glsl](https://github.com/lostjared/shaders/blob/main/R/random_spectrum_neon_organism.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX random_spectrum_plasma_neon.fs` | [lostjared/shaders/R/random_spectrum_plasma_neon.glsl](https://github.com/lostjared/shaders/blob/main/R/random_spectrum_plasma_neon.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX random_spectrum_tunnel_rings.fs` | [lostjared/shaders/R/random_spectrum_tunnel_rings.glsl](https://github.com/lostjared/shaders/blob/main/R/random_spectrum_tunnel_rings.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX random_spectrum_wormhole.fs` | [lostjared/shaders/R/random_spectrum_wormhole.glsl](https://github.com/lostjared/shaders/blob/main/R/random_spectrum_wormhole.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react cache drum.fs` | [lostjared/shaders/R/react_cache_drum.glsl](https://github.com/lostjared/shaders/blob/main/R/react_cache_drum.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_chromatic_split.fs` | [lostjared/shaders/R/react_x_chromatic_split.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_chromatic_split.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_double_spin.fs` | [lostjared/shaders/R/react_x_double_spin.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_double_spin.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_drum_zoom.fs` | [lostjared/shaders/R/react_x_drum_zoom.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_drum_zoom.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_glitch_peak.fs` | [lostjared/shaders/R/react_x_glitch_peak.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_glitch_peak.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_hash_glitch.fs` | [lostjared/shaders/R/react_x_hash_glitch.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_hash_glitch.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_moving_phase.fs` | [lostjared/shaders/R/react_x_moving_phase.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_moving_phase.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_multi_rainbow.fs` | [lostjared/shaders/R/react_x_multi_rainbow.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_multi_rainbow.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_noise_glitch.fs` | [lostjared/shaders/R/react_x_noise_glitch.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_noise_glitch.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_phase_stretch.fs` | [lostjared/shaders/R/react_x_phase_stretch.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_phase_stretch.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_pingpong_glitch.fs` | [lostjared/shaders/R/react_x_pingpong_glitch.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_pingpong_glitch.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_rainbow_beat.fs` | [lostjared/shaders/R/react_x_rainbow_beat.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_rainbow_beat.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_rainbow_flow.fs` | [lostjared/shaders/R/react_x_rainbow_flow.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_rainbow_flow.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_ring_spiral.fs` | [lostjared/shaders/R/react_x_ring_spiral.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_ring_spiral.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_ripple_bass.fs` | [lostjared/shaders/R/react_x_ripple_bass.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_ripple_bass.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_spin_amp.fs` | [lostjared/shaders/R/react_x_spin_amp.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_spin_amp.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_spiral_twist.fs` | [lostjared/shaders/R/react_x_spiral_twist.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_spiral_twist.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_swirl_deep.fs` | [lostjared/shaders/R/react_x_swirl_deep.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_swirl_deep.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_vert_warp.fs` | [lostjared/shaders/R/react_x_vert_warp.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_vert_warp.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_wave_distort.fs` | [lostjared/shaders/R/react_x_wave_distort.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_wave_distort.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX react_x_xor_gradient.fs` | [lostjared/shaders/R/react_x_xor_gradient.glsl](https://github.com/lostjared/shaders/blob/main/R/react_x_xor_gradient.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX ripple spectrum feedback.fs` | [lostjared/shaders/R/ripple-cache-loom-crown-velvet-cyclone.glsl](https://github.com/lostjared/shaders/blob/main/R/ripple-cache-loom-crown-velvet-cyclone.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+| `resources/isf/ACMX wormhole_audio.fs` | [lostjared/shaders/W/wormhole_audio.glsl](https://github.com/lostjared/shaders/blob/main/W/wormhole_audio.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
+
 ## Point10 scenes
 
 The 53 registered Point10-derived scenes do **not** share one provenance. Only

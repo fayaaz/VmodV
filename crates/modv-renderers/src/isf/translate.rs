@@ -2006,6 +2006,86 @@ void main(void) {
         }
     }
 
+    /// Native-audio ISF imports (VIDVOX MIT collection) and the ACMX post-effect
+    /// imports (lostjared/shaders MIT) must parse, expose their audio inputs and
+    /// translate every pass. The VIDVOX shaders read `audio`/`audioFFT` directly;
+    /// the ACMX shaders expose `amp*` float inputs for Input Links.
+    #[test]
+    fn imported_audio_reactive_isf_shaders_translate() {
+        let corpus = default_corpus_dir();
+        let mut native_audio = [
+            "FFT Filled Waveform",
+            "FFT Color Lines",
+            "FFT Spectrogram",
+            "Radial Spectrogram",
+            "Waveform Displace",
+            "Test Pattern Generator",
+        ];
+        native_audio.sort_unstable();
+        for name in native_audio {
+            let path = corpus.join(format!("{name}.fs"));
+            let source = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+                panic!("missing native-audio import {}: {error}", path.display())
+            });
+            let document = parse_isf(&source, None)
+                .unwrap_or_else(|error| panic!("{name} header does not parse: {error}"));
+            assert!(
+                document.has_audio(),
+                "{name} does not declare an audio/audioFFT input"
+            );
+            for pass in 0..document.passes.len() {
+                let translated = translate_fragment(&document, pass).unwrap_or_else(|error| {
+                    panic!("{name} pass {pass} does not translate: {error}")
+                });
+                assert!(translated.is_usable(), "{name} pass {pass} is unusable");
+                if let Some(wgsl) = translated.wgsl {
+                    assert_valid_wgsl(&wgsl);
+                }
+            }
+        }
+
+        let mut acmx = std::fs::read_dir(&corpus)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", corpus.display()))
+            .filter_map(|entry| entry.ok())
+            .filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                name.strip_suffix(".fs")
+                    .filter(|stem| stem.starts_with("ACMX "))
+                    .map(str::to_owned)
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            acmx.len() >= 30,
+            "only {} ACMX audio imports found",
+            acmx.len()
+        );
+        acmx.sort_unstable();
+        for name in acmx {
+            let path = corpus.join(format!("{name}.fs"));
+            let source = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+                panic!("missing ACMX audio import {}: {error}", path.display())
+            });
+            let document = parse_isf(&source, None)
+                .unwrap_or_else(|error| panic!("{name} header does not parse: {error}"));
+            assert!(
+                document
+                    .inputs
+                    .iter()
+                    .any(|input| input.name.starts_with("amp") || input.name == "uamp"),
+                "{name} does not expose an amp* audio input"
+            );
+            for pass in 0..document.passes.len() {
+                let translated = translate_fragment(&document, pass).unwrap_or_else(|error| {
+                    panic!("{name} pass {pass} does not translate: {error}")
+                });
+                assert!(translated.is_usable(), "{name} pass {pass} is unusable");
+                if let Some(wgsl) = translated.wgsl {
+                    assert_valid_wgsl(&wgsl);
+                }
+            }
+        }
+    }
+
     #[test]
     fn corpus_matches_the_checked_in_baseline() {
         let directory = default_corpus_dir();
