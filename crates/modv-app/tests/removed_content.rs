@@ -8,7 +8,9 @@
 //!   Rust Geometric Tunnel port and its exclusive SSAO pass);
 //! * the built-in registry does not register a removed name;
 //! * the seeded default Scenes do not reference a removed name;
-//! * no source file reintroduces the removed implementation tokens.
+//! * no source file reintroduces the removed implementation tokens;
+//! * the obsolete root-level task checklist stays removed after its useful
+//!   material is folded into the subsystem documentation.
 //!
 //! The `Point10 Old Movie` retirement is already pinned by
 //! `modv-renderers::shader::modules::point10_effects`'s own test and the
@@ -193,5 +195,14 @@ fn no_vmodv_source_reintroduces_a_removed_implementation() {
     assert!(
         offenders.is_empty(),
         "removed Point10 content is referenced again: {offenders:?}"
+    );
+}
+
+#[test]
+fn obsolete_root_change_checklist_is_absent() {
+    let root = repo_root();
+    assert!(
+        !root.join("CHANGES.md").exists(),
+        "CHANGES.md is retired; keep durable notes in docs/ and AGENTS.md"
     );
 }

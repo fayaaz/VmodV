@@ -74,9 +74,9 @@ fn png_bytes(path: &Path) -> Vec<u8> {
 /// `engine/engineSkeleton.spec.js`: frames render and a killed engine is
 /// relaunched over the same userData from its last snapshot.
 ///
-/// The Rust supervisor has no test seam for a real `MODV_ENGINE` child, so the
-/// VmodV single-process shell stands in: it saves the same snapshot the
-/// supervisor restores and proves the killed process can be replaced without a
+/// The archived Rust supervisor had no test seam for a real `MODV_ENGINE` child,
+/// so the VmodV single-process shell stands in: it saves the same snapshot the
+/// supervisor restored and proves the killed process can be replaced without a
 /// stale state/lock.
 #[test]
 fn engine_skeleton_survives_sigkill_and_restores_state() {

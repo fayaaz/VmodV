@@ -155,7 +155,7 @@ This is the list of work left from the Rust rewrite. The migration trackers that
 
 - This file (`AGENTS.md`) is the source of truth for what works and what is left.
 - `README.md` — user-facing install/run guide, including Linux installers and best-effort Windows/macOS portables.
-- `CHANGES.md` — a checked-off task list keyed by commit hashes / `DEFAULTS_VERSION` markers, not a versioned changelog.
+- `docs/default-scenes.md` — default-Scene data, upgrade/migration semantics, composition rules and historical defaults batches.
 - `docs/vmodv-e2e.md` — control socket and real-binary harness (its coverage-boundary note still lists three suites as out-of-scope, but all ten now run in CI).
 - `docs/modules/README.md` — generated module catalogue data and its WebAssembly/WebGPU previews (`make pages-data`; no longer deployed — Pages serves the browser shell at the root instead).
 - `docs/vmodv-web.md` — browser/wasm shell, build commands, cut lines and architecture.

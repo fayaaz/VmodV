@@ -304,13 +304,14 @@ wall-clock sleeps; the harness timeouts are failure bounds, not pacing.
 - `engine_skeleton_survives_sigkill_and_restores_state` — presents a frame,
   writes a `save` snapshot, SIGKILLs the shell (`signal() == 9`), relaunches
   over the same userData and observes the restored Group and a new pid. The
-  Electron `MODV_ENGINE` supervisor path is a windowed `modv-engine` child; it
-  has no test seam that survives without Electron, so the VmodV
+  archived Electron `MODV_ENGINE` supervisor path was a windowed `modv-engine`
+  child with no test seam that survived without Electron, so the VmodV
   single-process shell ports the intent: the same snapshot format, the same
-  kill without a graceful quit, and a clean replacement process. The
-  supervisor's watchdog/restart budget stays covered by the existing Electron
-  unit tests (`tests/unit/engine-supervisor.test.js`,
-  `tests/unit/engine-restart-budget.test.js`), not by the VmodV harness.
+  kill without a graceful quit, and a clean replacement process. The old
+  supervisor's watchdog/restart-budget tests remain only in the
+  `legacy-electron` archive (`tests/unit/engine-supervisor.test.js` and
+  `tests/unit/engine-restart-budget.test.js`); see
+  [legacy-electron.md](./legacy-electron.md).
 - `renders_the_main_window_at_the_requested_size` — readiness, live
   `runtime.frames`, `runtime.window` equals the requested 640×360, and a
   decoded 640×360 (16:9) PNG.
