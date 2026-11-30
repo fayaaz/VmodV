@@ -114,7 +114,8 @@ fn apply(snapshot: &Arc<Mutex<EngineSnapshot>>, action: &UiAction) {
     let mut snapshot = snapshot.lock().unwrap();
     match action.action.as_str() {
         "scenes/addEmptyScene" => {
-            // `+ Column` sends `{}` and the engine mints `Scene N`.
+            // `+ Scene` confirms with a trimmed name. Keep the fallback so the
+            // fixture can also apply engine-named adds from older callers.
             let name = action.payload["name"]
                 .as_str()
                 .map(str::to_string)
@@ -162,6 +163,36 @@ fn find<'a>(actions: &'a [UiAction], name: &str) -> Vec<&'a UiAction> {
         .iter()
         .filter(|action| action.action == name)
         .collect()
+}
+
+fn open_scene_name_editor(harness: &mut Harness<'static, UiState>) {
+    harness.get_by_label("+ Scene").click();
+    harness.run();
+
+    let actions = harness.state_mut().take_actions();
+    assert!(
+        find(&actions, "scenes/addEmptyScene").is_empty(),
+        "+ Scene opens the name editor before anything is created: {actions:?}"
+    );
+    let input = harness.get_by_label("Scene name");
+    assert!(
+        input.value().as_deref().unwrap_or_default().is_empty(),
+        "the new Scene-name input starts empty"
+    );
+}
+
+fn enter_scene_name(harness: &mut Harness<'static, UiState>, name: &str) {
+    {
+        let input = harness.get_by_label("Scene name");
+        input.focus();
+        input.type_text(name);
+    }
+    harness.run();
+    assert_eq!(
+        harness.get_by_label("Scene name").value().as_deref(),
+        Some(name),
+        "the Scene-name input accepts free text"
+    );
 }
 
 fn secondary_click(harness: &mut Harness<'static, UiState>, pos: egui::Pos2) {
@@ -326,43 +357,122 @@ fn hovering_a_cell_previews_the_saved_group_and_keeps_the_still() {
 
 #[test]
 // `performanceGrid.spec.js`: "the Scenes grid adds a new empty Scene column".
-fn the_grid_adds_a_new_empty_scene_column() {
+fn the_grid_adds_a_named_empty_scene_and_scrolls_to_it() {
     let (mut harness, snapshot) = build();
-    assert_eq!(snapshot.lock().unwrap().scenes.len(), 1);
+    {
+        let mut snapshot = snapshot.lock().unwrap();
+        snapshot.scenes = (1..=10)
+            .map(|index| {
+                scene(
+                    &format!("scene-{index:02}"),
+                    &format!("Scene {index:02}"),
+                    Vec::new(),
+                )
+            })
+            .collect();
+    }
+    harness.run();
+    assert_eq!(snapshot.lock().unwrap().scenes.len(), 10);
 
-    // The row/column controls sit directly above the Scene cells.
-    let controls_bottom = harness.get_by_label("+ Column").rect().bottom();
-    let header_top = harness.get_by_label("Alpha").rect().top();
+    // The controls sit directly above the Scene cells. Ten fixed-width columns
+    // overflow the 700 px harness, so the last one starts outside the viewport.
+    let controls_bottom = harness.get_by_label("+ Scene").rect().bottom();
+    let header_top = harness.get_by_label("Scene 01").rect().top();
     assert!(
         controls_bottom <= header_top,
         "the grid controls sit above the cells: {controls_bottom} <= {header_top}"
     );
+    let horizontal_scrollbar = harness
+        .get_all_by_role(egui::Role::ScrollBar)
+        .map(|node| node.rect())
+        .find(|rect| rect.width() > rect.height())
+        .expect("the populated Scene grid overflows horizontally");
+    let last_before = harness.get_by_label("Scene 10").rect();
+    assert!(
+        last_before.left() > horizontal_scrollbar.right(),
+        "the last existing Scene starts outside the viewport before creation: \
+         {last_before:?} vs scrollbar {horizontal_scrollbar:?}"
+    );
 
-    harness.get_by_label("+ Column").click();
+    open_scene_name_editor(&mut harness);
+    enter_scene_name(&mut harness, "  Night Drive  ");
+    harness.get_by_label("Add").click();
     let actions = run_and_apply(&mut harness, &snapshot);
 
-    let adds = find(&actions, "scenes/addEmptyScene");
-    assert_eq!(adds.len(), 1, "one add-Scene action: {actions:?}");
     assert_eq!(
-        adds[0].payload,
-        serde_json::json!({}),
-        "the engine mints the `Scene N` name; the UI does not supply one"
+        actions,
+        vec![UiAction::new(
+            "scenes/addEmptyScene",
+            serde_json::json!({ "name": "Night Drive" }),
+        )],
+        "confirming creates exactly one named Scene, without a follow-up rename"
     );
 
     let scenes = snapshot.lock().unwrap();
-    assert_eq!(scenes.scenes.len(), 2);
-    let added = &scenes.scenes[1];
-    assert!(
-        added.name.starts_with("Scene "),
-        "the new column uses the engine's `Scene N` default: {}",
-        added.name
-    );
-    assert!(added.cells.is_empty(), "a new column has no cells");
-    let name = added.name.clone();
+    assert_eq!(scenes.scenes.len(), 11);
+    let added = &scenes.scenes[10];
+    assert_eq!(added.name, "Night Drive", "the name is trimmed");
+    assert!(added.cells.is_empty(), "a new Scene has no cells");
     drop(scenes);
     assert!(
-        harness.get_all_by_label(&name).count() >= 1,
-        "the new column header appears in the grid"
+        harness.query_by_label("Scene name").is_none(),
+        "confirming closes the Scene-name box"
+    );
+
+    // Let the scroll request settle, then assert observable geometry rather
+    // than the private one-shot scroll flag: the previous last column moved
+    // left and the new header is fully inside the horizontal grid viewport.
+    harness.run_steps(3);
+    let last_after = harness.get_by_label("Scene 10").rect();
+    let added_header = harness.get_by_label("Night Drive").rect();
+    let gutter = harness.get_by_label("Groups").rect();
+    assert!(
+        last_after.left() < last_before.left() - 100.0,
+        "creating the new Scene scrolls the existing columns left: \
+         {last_before:?} -> {last_after:?}"
+    );
+    assert!(
+        added_header.left() >= gutter.right() - 0.5
+            && added_header.right() <= horizontal_scrollbar.right() + 0.5,
+        "the new Scene header is visible in the grid viewport: \
+         header {added_header:?}, pinned gutter {gutter:?}, scrollbar {horizontal_scrollbar:?}"
+    );
+}
+
+#[test]
+fn empty_or_cancelled_scene_names_do_not_queue_an_add() {
+    let (mut harness, snapshot) = build();
+    open_scene_name_editor(&mut harness);
+    enter_scene_name(&mut harness, "   ");
+    harness.get_by_label("Add").click();
+    let actions = run_and_apply(&mut harness, &snapshot);
+    assert!(
+        find(&actions, "scenes/addEmptyScene").is_empty(),
+        "whitespace-only input must not create a Scene: {actions:?}"
+    );
+    assert_eq!(
+        snapshot.lock().unwrap().scenes.len(),
+        1,
+        "an empty name leaves the Scene count unchanged"
+    );
+
+    let (mut harness, snapshot) = build();
+    open_scene_name_editor(&mut harness);
+    enter_scene_name(&mut harness, "Discarded");
+    harness.key_press(egui::Key::Escape);
+    let actions = run_and_apply(&mut harness, &snapshot);
+    assert!(
+        actions.is_empty(),
+        "Escape cancels without queuing an add or rename: {actions:?}"
+    );
+    assert!(
+        harness.query_by_label("Scene name").is_none(),
+        "Escape closes the Scene-name box"
+    );
+    assert_eq!(
+        snapshot.lock().unwrap().scenes.len(),
+        1,
+        "cancelling leaves the Scene count unchanged"
     );
 }
 

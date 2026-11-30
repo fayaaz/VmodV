@@ -73,8 +73,16 @@ pub struct SceneGridState {
     pub scene_drag: Option<String>,
     /// Column drop target highlighted while dragging.
     pub scene_drop_target: Option<String>,
-    /// Scroll the grid to the last column after `+ Column`.
+    /// The new Scene name typed into the `+ Scene` editor, if it is open.
+    pub add_scene_draft: Option<String>,
+    /// One-shot focus request for the `+ Scene` name editor.
+    pub add_scene_focus: bool,
+    /// Scroll the grid to the last Scene column after `+ Scene`.
     pub scroll_to_last_scene: bool,
+    /// Scene count when the scroll was requested. The request waits until a
+    /// Scene exists beyond it, so it fires for the new column rather than the
+    /// previous last one on the frame the add is queued.
+    pub scroll_to_last_scene_after: Option<usize>,
     /// Row drag: the row index under the pointer.
     pub row_drag: Option<usize>,
     /// Row drop target highlighted while dragging.
@@ -729,9 +737,15 @@ fn draw_scene_column(
                 egui::WidgetInfo::labeled(egui::Role::Button, true, header_label.clone())
             });
             header.context_menu(|ui| scene_column_menu(ui, scene, snapshot, grid, actions));
-            if is_last && grid.scroll_to_last_scene {
+            if is_last
+                && grid.scroll_to_last_scene
+                && grid
+                    .scroll_to_last_scene_after
+                    .is_none_or(|count| snapshot.scenes.len() > count)
+            {
                 header.scroll_to_me(Some(egui::Align::RIGHT));
                 grid.scroll_to_last_scene = false;
+                grid.scroll_to_last_scene_after = None;
             }
         }
 
@@ -1331,18 +1345,60 @@ fn grid_controls(
         if ui.button("Group names").clicked() {
             grid.row_names_edit = Some(grid_row_names(snapshot, row_count));
         }
-        if ui.button("+ Column").clicked() {
-            // The engine mints the `Scene N` default; the legacy `+ Column`
-            // sends no name either (`scenes/addEmptyScene` with no args).
-            actions.push(UiAction::new("scenes/addEmptyScene", serde_json::json!({})));
-            grid.scroll_to_last_scene = true;
+        if ui.button("+ Scene").clicked() {
+            // `+ Scene` opens a name editor; the engine add is queued only
+            // once a non-empty name is confirmed.
+            grid.add_scene_draft = Some(String::new());
+            grid.add_scene_focus = true;
         }
+        scene_name_editor(ui, grid, snapshot.scenes.len(), actions);
         if ui.button("+ Group").clicked() {
             let names = grid_row_names(snapshot, row_count);
             actions.push(add_row_action(&names));
             grid.begin_row_rename(names.len(), String::new());
         }
     });
+}
+
+/// The inline `+ Scene` name editor. Confirms a trimmed name or cancels; an
+/// empty name leaves the editor open and queues nothing.
+fn scene_name_editor(
+    ui: &mut egui::Ui,
+    grid: &mut SceneGridState,
+    scene_count: usize,
+    actions: &mut Vec<UiAction>,
+) {
+    let Some(mut draft) = grid.add_scene_draft.take() else {
+        return;
+    };
+    let response = ui.add(
+        egui::TextEdit::singleline(&mut draft)
+            .id_salt("scene-add-name")
+            .hint_text("Scene name")
+            .desired_width(160.0),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Scene name"));
+    if grid.add_scene_focus {
+        response.request_focus();
+        grid.add_scene_focus = false;
+    }
+    let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
+    let enter = response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+    let add = ui.button("Add").clicked();
+    if escape {
+        return;
+    }
+    let name = draft.trim();
+    if (add || enter) && !name.is_empty() {
+        actions.push(UiAction::new(
+            "scenes/addEmptyScene",
+            serde_json::json!({ "name": name }),
+        ));
+        grid.scroll_to_last_scene = true;
+        grid.scroll_to_last_scene_after = Some(scene_count);
+    } else {
+        grid.add_scene_draft = Some(draft);
+    }
 }
 
 /// Modal editors for Scene timing override and performance row names.
