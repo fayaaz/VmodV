@@ -1,7 +1,7 @@
 //! Debounced filesystem watch for the active project media tree (P6).
 //!
 //! Electron's `create-watcher.js` watches the whole media directory and feeds
-//! changed files back into its read handlers. The VmodV shell consumes ISF shaders and MilkDrop presets — both re-register engine modules on change — while an image/video/palette change is only worth one log line, so this watcher covers those five folders of the active profile (plus any extra user ISF folders) and reports a coalesced burst.
+//! changed files back into its read handlers. The VmodV shell consumes ISF shaders and MilkDrop presets — both re-register engine modules on change — while an image/video/palette change is only worth one log line, so this watcher covers those five folders of the active profile, the flat legacy `<media>/isf` folder and any extra user ISF folders, and reports a coalesced burst.
 //!
 //! `notify` reports every write; editors often produce several events per
 //! save. A burst is only taken after 500 ms of quiet, exactly like the old
@@ -184,12 +184,20 @@ impl MediaWatcher {
         })
     }
 
-    /// Watch the active profile's `isf`, `image`, `video`, `palette` and
-    /// `milkdrop` folders, plus the extra user ISF folders, recursively.
+    /// Watch the active profile's `image`, `video`, `palette` and `milkdrop`
+    /// folders, plus every user ISF folder ([`media_profiles::user_isf_dirs`]:
+    /// the flat legacy `<media>/isf` folder, the active profile's `isf` folder
+    /// and the extra user ISF folders), recursively.
     pub fn for_profile(media_root: &Path, profile: &str, extra_isf: &[PathBuf]) -> Option<Self> {
-        let mut targets = Vec::new();
+        let mut targets: Vec<WatchTarget> =
+            media_profiles::user_isf_dirs(media_root, profile, extra_isf)
+                .into_iter()
+                .map(|dir| WatchTarget {
+                    dir,
+                    folder: MediaFolder::Isf,
+                })
+                .collect();
         for folder in [
-            MediaFolder::Isf,
             MediaFolder::Image,
             MediaFolder::Video,
             MediaFolder::Palette,
@@ -198,12 +206,6 @@ impl MediaWatcher {
             targets.push(WatchTarget {
                 dir: media_profiles::profile_folder(media_root, profile, folder.label()),
                 folder,
-            });
-        }
-        for dir in extra_isf {
-            targets.push(WatchTarget {
-                dir: dir.clone(),
-                folder: MediaFolder::Isf,
             });
         }
         Self::new(&targets)
@@ -556,6 +558,55 @@ mod tests {
             }
             assert!(Instant::now() < deadline, "no extra ISF burst in 5 seconds");
             std::thread::sleep(Duration::from_millis(50));
+        }
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_change_in_the_flat_user_isf_folder_is_watched() {
+        let root = std::env::temp_dir().join(format!(
+            "modv-media-watch-flat-isf-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        ));
+        let flat_isf = root.join("isf");
+        std::fs::create_dir_all(root.join("live/isf")).expect("profile isf");
+        std::fs::create_dir_all(&flat_isf).expect("flat isf");
+        std::fs::write(flat_isf.join("Existing.fs"), "// shader").expect("pre-existing flat isf");
+        assert!(
+            media_profiles::user_isf_dirs(&root, "live", &[]).contains(&flat_isf),
+            "the flat folder is part of the user ISF corpus"
+        );
+        let mut watcher =
+            MediaWatcher::for_profile(&root, "live", &[]).expect("a watchable media tree");
+
+        std::thread::sleep(Duration::from_millis(100));
+        for (action, path, contents) in [
+            ("modify", flat_isf.join("Existing.fs"), "// edited shader"),
+            ("create", flat_isf.join("New.fs"), "// new shader"),
+        ] {
+            std::fs::write(&path, contents).expect("write flat isf");
+
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Some(burst) = watcher.pump_at(Instant::now()) {
+                    assert!(
+                        burst.has(MediaFolder::Isf),
+                        "{action} in {} produced {burst:?}",
+                        flat_isf.display()
+                    );
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "no ISF burst after {action} in {} within 5 seconds",
+                    flat_isf.display()
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
         }
 
         let _ = std::fs::remove_dir_all(root);
