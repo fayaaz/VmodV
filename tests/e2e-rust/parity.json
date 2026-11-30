@@ -1158,7 +1158,7 @@
           "name": "the Scenes grid adds a new empty Scene column",
           "status": "covered",
           "rust": [
-            "crates/modv-ui/tests/e2e_scenes_grid.rs:the_grid_adds_a_new_empty_scene_column"
+            "crates/modv-ui/tests/e2e_scenes_grid.rs:the_grid_adds_a_named_empty_scene_and_scrolls_to_it"
           ],
           "notes": ""
         },
