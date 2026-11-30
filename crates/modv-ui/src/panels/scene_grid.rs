@@ -16,8 +16,8 @@ use crate::gallery_drag::GalleryDrag;
 use crate::group_drag::GroupDrag;
 use crate::layout::{LayoutState, WINDOW_PERFORMANCE_ROW_NAMES, WINDOW_SCENE_TIMING};
 use crate::model::{
-    EngineSnapshot, PERFORMANCE_ORDERS, PreviewRequest, SceneCellView, SceneView, TimingUnit,
-    performance_order_label, scene_preview_key, timing_hint,
+    COMPOSITE_OPERATIONS, EngineSnapshot, GroupView, PERFORMANCE_ORDERS, PreviewRequest,
+    SceneCellView, SceneView, TimingUnit, performance_order_label, scene_preview_key, timing_hint,
 };
 use crate::panels::row_monitor::{RowMonitorDisplay, row_monitor_display};
 use crate::state::UiAction;
@@ -91,6 +91,23 @@ pub struct SceneGridState {
     pub row_renaming: Option<(usize, String)>,
     /// One-shot focus request for the inline row editor.
     pub row_rename_focus: bool,
+    /// The gutter row whose Group options panel is expanded, if any.
+    pub expanded_row: Option<usize>,
+    /// Inline Group-name editor for the expanded gutter row:
+    /// `(group_id, draft)`.
+    pub group_name_draft: Option<(String, String)>,
+    /// The pending `Apply to All Scenes` destructive confirmation, if any.
+    pub apply_all_edit: Option<ApplyAllEdit>,
+}
+
+/// A pending `Apply to All Scenes` confirmation: the row and Group key/value
+/// the gutter control asked to copy into every saved Scene.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ApplyAllEdit {
+    pub row: usize,
+    pub key: String,
+    pub value: Value,
+    pub label: String,
 }
 
 /// A pending `Clear cell` confirmation: the cell to clear plus the label the
@@ -828,6 +845,12 @@ fn row_label_column(
     names: &[String],
     actions: &mut Vec<UiAction>,
 ) {
+    if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+        // Escape dismisses the panel; any half-typed Group name belongs to the
+        // panel being closed and must not survive a later reopen.
+        grid.expanded_row = None;
+        grid.group_name_draft = None;
+    }
     // Same fixed pitch as the Scene columns; the header uses the same height
     // and gap as a Scene header so every row line matches.
     ui.spacing_mut().item_spacing.y = 0.0;
@@ -844,10 +867,306 @@ fn row_label_column(
         theme::MUTED,
     );
     ui.add_space(HEADER_GAP);
+    let mut row_rects = Vec::with_capacity(names.len());
     for row in 0..names.len() {
-        row_label_cell(ui, snapshot, grid, names, row, actions);
+        row_rects.push(row_label_cell(ui, snapshot, grid, names, row, actions));
         ui.add_space(ROW_GAP);
     }
+    if let Some(row) = grid.expanded_row
+        && let Some(row_rect) = row_rects.get(row)
+    {
+        draw_group_options(ui, snapshot, grid, row, *row_rect, actions);
+    }
+}
+
+/// The width of the expanded Group-options panel that opens to the right of
+/// the gutter.
+const GROUP_OPTIONS_WIDTH: f32 = 240.0;
+
+/// Resolve a gutter row to its live Group: an exact (case-insensitive) name
+/// match, then a name-prefix match, then the non-Gallery Group at the same
+/// position. The prefix match requires a word boundary ("Bands FX" matches
+/// "Bands", "Bandsaw" does not). Gallery is never a candidate: it is the
+/// internal catch-all Group, not a row's live Group.
+fn row_live_group(snapshot: &EngineSnapshot, row: usize) -> Option<&GroupView> {
+    let row_name = snapshot
+        .scene_rows
+        .get(row)
+        .map(|name| name.trim().to_lowercase())
+        .unwrap_or_default();
+    let candidates = || snapshot.groups.iter().filter(|group| !group.is_gallery());
+    if !row_name.is_empty() {
+        if let Some(group) = candidates().find(|group| group.name.trim().to_lowercase() == row_name)
+        {
+            return Some(group);
+        }
+        if let Some(group) = candidates().find(|group| {
+            group
+                .name
+                .trim()
+                .to_lowercase()
+                .strip_prefix(&row_name)
+                .and_then(|rest| rest.chars().next())
+                .is_some_and(char::is_whitespace)
+        }) {
+            return Some(group);
+        }
+    }
+    candidates().nth(row)
+}
+
+/// Draw the expanded Group-options panel over the Scene cells to the right of
+/// the selected gutter row.
+fn draw_group_options(
+    ui: &mut egui::Ui,
+    snapshot: &EngineSnapshot,
+    grid: &mut SceneGridState,
+    row: usize,
+    row_rect: egui::Rect,
+    actions: &mut Vec<UiAction>,
+) {
+    let Some(group) = row_live_group(snapshot, row) else {
+        return;
+    };
+    let viewport = ui.clip_rect();
+    let mut rect = egui::Rect::from_min_size(
+        egui::pos2(row_rect.right() + 2.0, row_rect.top()),
+        Vec2::new(GROUP_OPTIONS_WIDTH, 176.0),
+    );
+    if rect.right() > viewport.right() {
+        rect = rect.translate(Vec2::new(viewport.right() - rect.right(), 0.0));
+    }
+    if rect.bottom() > viewport.bottom() {
+        rect = rect.translate(Vec2::new(0.0, viewport.bottom() - rect.bottom()));
+    }
+    if rect.left() < viewport.left() {
+        rect = rect.translate(Vec2::new(viewport.left() - rect.left(), 0.0));
+    }
+    if rect.top() < viewport.top() {
+        rect = rect.translate(Vec2::new(0.0, viewport.top() - rect.top()));
+    }
+    let mut panel = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    // The panel extends over the Scene cells, so keep the grid's clip rather
+    // than the gutter's own narrow rect.
+    panel.set_clip_rect(viewport);
+    // `Frame` only senses hover, so its padding and the gaps between controls
+    // would let a click operate the Scene cell underneath. Claim the whole
+    // panel rect for clicks before the controls are registered; egui's hit
+    // test prefers the last (topmost) widget at a point, so the controls
+    // still win wherever they actually are.
+    panel.interact(
+        rect,
+        panel.make_persistent_id(("gutter-group-options", row)),
+        Sense::click(),
+    );
+    egui::Frame::new()
+        .fill(theme::PANEL_ALT)
+        .stroke(Stroke::new(1.0, theme::BORDER))
+        .inner_margin(egui::Margin::same(6))
+        .show(&mut panel, |ui| {
+            draw_group_options_body(ui, grid, row, group, actions);
+        });
+}
+
+/// The Groups-pane controls, bound to the row's live Group and mirrored as the
+/// exact `groups/*` payloads. Right-clicking a control offers `Apply to All`.
+fn draw_group_options_body(
+    ui: &mut egui::Ui,
+    grid: &mut SceneGridState,
+    row: usize,
+    group: &GroupView,
+    actions: &mut Vec<UiAction>,
+) {
+    ui.spacing_mut().item_spacing.y = 4.0;
+
+    if grid.group_name_draft.as_ref().map(|(id, _)| id.as_str()) != Some(group.id.as_str()) {
+        grid.group_name_draft = Some((group.id.clone(), group.name.clone()));
+    }
+    let mut draft = grid
+        .group_name_draft
+        .take()
+        .unwrap_or_else(|| (group.id.clone(), group.name.clone()));
+    ui.horizontal(|ui| {
+        let label = ui.label("Group name");
+        let response = ui
+            .add(
+                egui::TextEdit::singleline(&mut draft.1)
+                    .desired_width(ui.available_width() - 8.0)
+                    .font(egui::TextStyle::Small),
+            )
+            .labelled_by(label.id);
+        if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+            let name = draft.1.trim().to_string();
+            if !name.is_empty() && name != group.name {
+                actions.push(UiAction::new(
+                    "groups/updateGroupName",
+                    serde_json::json!({ "groupId": group.id, "name": name }),
+                ));
+            }
+            draft.1 = group.name.clone();
+        }
+    });
+    grid.group_name_draft = Some(draft);
+
+    let mut alpha = group.alpha;
+    let alpha_response = theme::slider(
+        ui,
+        egui::Slider::new(&mut alpha, 0.0..=1.0)
+            .text("Alpha")
+            .max_decimals(3),
+    );
+    if alpha_response.changed() {
+        actions.push(group_key_action(
+            &group.id,
+            "alpha",
+            serde_json::json!(alpha),
+        ));
+    }
+    apply_all_menu(
+        alpha_response,
+        grid,
+        row,
+        "alpha",
+        Value::from(alpha),
+        "Alpha",
+    );
+
+    group_checkbox(
+        ui,
+        grid,
+        row,
+        &group.id,
+        "hidden",
+        "Hidden",
+        group.hidden,
+        actions,
+    );
+
+    ui.horizontal(|ui| {
+        group_checkbox(
+            ui,
+            grid,
+            row,
+            &group.id,
+            "inherit",
+            "Inherit",
+            group.inherit,
+            actions,
+        );
+        group_checkbox(
+            ui,
+            grid,
+            row,
+            &group.id,
+            "clearing",
+            "Clear",
+            group.clearing,
+            actions,
+        );
+        group_checkbox(
+            ui,
+            grid,
+            row,
+            &group.id,
+            "pipeline",
+            "Pipeline",
+            group.pipeline,
+            actions,
+        );
+    });
+
+    let blend = egui::ComboBox::from_id_salt(("gutter-group-blend", &group.id))
+        .selected_text(&group.composite_operation)
+        .width(130.0)
+        .show_ui(ui, |ui| {
+            for mode in COMPOSITE_OPERATIONS {
+                if ui
+                    .selectable_label(group.composite_operation == *mode, *mode)
+                    .clicked()
+                {
+                    actions.push(group_key_action(
+                        &group.id,
+                        "compositeOperation",
+                        serde_json::json!(mode),
+                    ));
+                }
+            }
+        });
+    // egui publishes the ComboBox's selection as `current_text_value`, not its
+    // accessible label; the gutter test (and screen readers) want the selected
+    // blend text as the label.
+    let blend_label = group.composite_operation.clone();
+    blend
+        .response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &blend_label));
+    apply_all_menu(
+        blend.response,
+        grid,
+        row,
+        "compositeOperation",
+        Value::from(group.composite_operation.clone()),
+        "Blend",
+    );
+}
+
+fn group_key_action(group_id: &str, key: &str, value: Value) -> UiAction {
+    UiAction::new(
+        "groups/UPDATE_GROUP_BY_KEY",
+        serde_json::json!({ "groupId": group_id, "key": key, "value": value }),
+    )
+}
+
+/// A boolean Group control: edit the row's live Group and offer the same
+/// setting for every Scene on that row from its context menu.
+#[allow(clippy::too_many_arguments)]
+fn group_checkbox(
+    ui: &mut egui::Ui,
+    grid: &mut SceneGridState,
+    row: usize,
+    group_id: &str,
+    key: &str,
+    label: &str,
+    current: bool,
+    actions: &mut Vec<UiAction>,
+) {
+    let mut value = current;
+    let response = ui.checkbox(&mut value, label);
+    if response.changed() {
+        actions.push(group_key_action(group_id, key, serde_json::json!(value)));
+    }
+    apply_all_menu(response, grid, row, key, Value::from(value), label);
+}
+
+/// Attach the destructive `Apply to All` context menu item to a Group
+/// control. Choosing it only stages the edit; the warning window confirms it.
+fn apply_all_menu(
+    response: egui::Response,
+    grid: &mut SceneGridState,
+    row: usize,
+    key: &str,
+    value: Value,
+    label: &str,
+) {
+    let key = key.to_string();
+    let label = label.to_string();
+    // Sliders sense drag only, so `Response::context_menu` never sees their
+    // secondary click; the container variant also catches clicks on the
+    // child widget's rect.
+    response.container_context_menu(|ui| {
+        if ui.button("Apply to All").clicked() {
+            grid.apply_all_edit = Some(ApplyAllEdit {
+                row,
+                key: key.clone(),
+                value: value.clone(),
+                label: label.clone(),
+            });
+            ui.close();
+        }
+    });
 }
 
 fn row_label_cell(
@@ -857,7 +1176,7 @@ fn row_label_cell(
     names: &[String],
     row: usize,
     actions: &mut Vec<UiAction>,
-) {
+) -> egui::Rect {
     let (rect, response) = ui.allocate_exact_size(
         Vec2::new(ROW_LABEL_WIDTH, CELL_SIZE.y),
         Sense::click_and_drag(),
@@ -934,7 +1253,7 @@ fn row_label_cell(
         } else {
             grid.row_renaming = Some((row, draft));
         }
-        return;
+        return rect;
     }
 
     painter.text(
@@ -995,7 +1314,21 @@ fn row_label_cell(
         egui::WidgetInfo::labeled(egui::Role::Button, row_enabled, accessible_label.clone())
     });
 
+    if response.clicked() {
+        grid.expanded_row = if grid.expanded_row == Some(row) {
+            None
+        } else {
+            Some(row)
+        };
+        // Switching rows (or closing this one) retires the previous panel's
+        // uncommitted Group-name draft.
+        grid.group_name_draft = None;
+    }
     if response.double_clicked() {
+        // egui cannot tell on the first click that a second one is coming, so
+        // the two clicks of a double-click toggle the panel twice and cancel
+        // out; the rename editor then takes over. There is no flicker-free
+        // way to suppress that without delaying every gutter click.
         grid.begin_row_rename(row, names.get(row).cloned().unwrap_or_default());
     }
     if response.drag_started() {
@@ -1006,6 +1339,7 @@ fn row_label_cell(
     }
     let response = response.on_hover_text("Double-click to rename. Drag to reorder Groups.");
     response.context_menu(|ui| row_label_menu(ui, names, row, grid, actions));
+    rect
 }
 
 /// Resolve a column/row drag once the pointer is released.
@@ -1677,6 +2011,59 @@ fn scene_dialogs(
             actions.push(edit.drag.drop_action(&edit.scene_id, edit.row));
         } else if !cancel && open {
             grid.overwrite_cell_edit = Some(edit);
+        }
+    }
+
+    if let Some(edit) = grid.apply_all_edit.take() {
+        let mut open = true;
+        let mut confirm = false;
+        let mut cancel = false;
+        let row_name = snapshot
+            .scene_rows
+            .get(edit.row)
+            .filter(|name| !name.is_empty())
+            .cloned()
+            .unwrap_or_else(|| format!("Group {}", edit.row + 1));
+        let window = layout.apply_window(
+            egui::Window::new("Apply to all Scenes?")
+                .id(egui::Id::unique("modv-window:scene_apply_all"))
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .min_width(340.0)
+                .default_size([420.0, 160.0]),
+            "scene_apply_all",
+        );
+        let response = window.show(ui.ctx(), |ui| {
+            ui.label(format!(
+                "Apply {} to the {row_name} Group's setting in all Scenes? \
+                 This overwrites the saved value in every Scene on that Group.",
+                edit.label
+            ));
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button("Apply to All Scenes").clicked() {
+                    confirm = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if let Some(response) = response {
+            layout.record_window_rect("scene_apply_all", response.response.rect);
+        }
+        if confirm {
+            actions.push(UiAction::new(
+                "scenes/applyGroupKeyToRow",
+                serde_json::json!({
+                    "rowIndex": edit.row,
+                    "key": edit.key,
+                    "value": edit.value,
+                }),
+            ));
+        } else if !cancel && open {
+            grid.apply_all_edit = Some(edit);
         }
     }
 }

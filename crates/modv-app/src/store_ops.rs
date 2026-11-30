@@ -1023,6 +1023,7 @@ impl Store {
             "scenes/exportPlaylist" => Ok(self.export_playlist_action()),
             "scenes/removeScene" => self.remove_scene_action(params),
             "scenes/setRowNames" => self.set_row_names(params),
+            "scenes/applyGroupKeyToRow" => self.apply_group_key_to_row(params),
             "scenes/setCellEnabled" => self.set_cell_enabled(params),
             "scenes/updatePerformance" => self.update_performance_action(params),
             "scenes/setTimingUnit" => self.set_timing_unit(params),

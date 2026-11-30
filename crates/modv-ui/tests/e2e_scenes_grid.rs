@@ -32,13 +32,14 @@
 
 use std::sync::{Arc, Mutex};
 
+use accesskit::Role;
 use egui::{Modifiers, PointerButton};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use modv_ui::panels::CellRef;
 use modv_ui::{
-    EngineSnapshot, PerformanceView, PreviewRequest, PreviewTexture, SceneCellView, SceneView,
-    UiAction, UiState, scene_preview_key,
+    EngineSnapshot, GroupView, PerformanceView, PreviewRequest, PreviewTexture, SceneCellView,
+    SceneView, UiAction, UiState, scene_preview_key,
 };
 fn scene(id: &str, name: &str, cells: Vec<SceneCellView>) -> SceneView {
     SceneView {
@@ -66,6 +67,17 @@ fn empty(row: usize) -> SceneCellView {
     }
 }
 
+fn group(id: &str, name: &str, alpha: f32) -> GroupView {
+    GroupView {
+        id: id.to_string(),
+        name: name.to_string(),
+        enabled: 1,
+        alpha,
+        composite_operation: "normal".to_string(),
+        ..Default::default()
+    }
+}
+
 fn snapshot() -> EngineSnapshot {
     EngineSnapshot {
         scenes: vec![scene(
@@ -74,6 +86,12 @@ fn snapshot() -> EngineSnapshot {
             vec![populated(0, &["Ball", "Bands"]), populated(1, &["Bands"])],
         )],
         scene_rows: vec!["Background".to_string(), "Foreground".to_string()],
+        // The gutter resolves a row to its live Group by name, then position.
+        // Reverse the vector order so a positional-only lookup cannot pass.
+        groups: vec![
+            group("group-foreground", "Foreground", 0.5),
+            group("group-background", "Background", 0.75),
+        ],
         performance: PerformanceView {
             // Performance off keeps the accessible cell label plain
             // (`Alpha row 1`); the LIVE suffix is not what these tests assert.
@@ -202,6 +220,20 @@ fn secondary_click(harness: &mut Harness<'static, UiState>, pos: egui::Pos2) {
         harness.event(egui::Event::PointerButton {
             pos,
             button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+    }
+}
+
+fn primary_click(harness: &mut Harness<'static, UiState>, pos: egui::Pos2) {
+    harness.hover_at(pos);
+    harness.run();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
             pressed,
             modifiers: Modifiers::NONE,
         });
@@ -631,5 +663,283 @@ fn editing_an_empty_cell_creates_a_group() {
             .iter()
             .any(|action| action.action == "scenes/applySceneRow"),
         "creating a Group does not apply the row: {actions:?}"
+    );
+}
+
+#[test]
+fn clicking_a_group_row_opens_options_to_the_right_and_escape_closes_them() {
+    let (mut harness, _snapshot) = build();
+    let row_rect = harness.get_by_label("Group 1: Background").rect();
+
+    harness.get_by_label("Group 1: Background").click();
+    harness.run();
+    let actions = harness.state_mut().take_actions();
+    assert!(
+        actions.is_empty(),
+        "opening options queues no edit: {actions:?}"
+    );
+
+    let name = harness.query_by_role_and_label(Role::TextInput, "Group name");
+    assert!(
+        name.is_some(),
+        "clicking the gutter row opens the live Group name editor"
+    );
+    assert_eq!(
+        name.as_ref().and_then(|node| node.value()),
+        Some("Background".to_string()),
+        "the editor is bound to the row's name-matched live Group"
+    );
+
+    let alpha = harness.query_by_role_and_label(Role::Slider, "Alpha");
+    assert!(alpha.is_some(), "the gutter options expose an Alpha slider");
+    let alpha_rect = alpha.as_ref().expect("Alpha exists").rect();
+    assert!(
+        alpha_rect.left() > row_rect.right(),
+        "the options expand over the Scene cells to the right of the gutter: \
+         Alpha {:?}, row {:?}",
+        alpha_rect,
+        row_rect
+    );
+
+    for label in ["Hidden", "Inherit", "Clear", "Pipeline"] {
+        assert!(
+            harness
+                .query_by_role_and_label(Role::CheckBox, label)
+                .is_some(),
+            "the gutter options expose the Groups-pane {label} checkbox"
+        );
+    }
+    assert!(
+        harness
+            .query_by_role_and_label(Role::ComboBox, "normal")
+            .is_some(),
+        "the gutter options expose the composite-operation dropdown"
+    );
+
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    let actions = harness.state_mut().take_actions();
+    assert!(
+        actions.is_empty(),
+        "closing the options with Escape queues no edit: {actions:?}"
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Slider, "Alpha")
+            .is_none(),
+        "Escape closes the expanded options"
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TextInput, "Group name")
+            .is_none(),
+        "the Group name editor closes with the panel"
+    );
+}
+
+#[test]
+fn editing_gutter_hidden_updates_the_rows_live_group() {
+    let (mut harness, snapshot) = build();
+    harness.get_by_label("Group 2: Foreground").click();
+    harness.run();
+
+    let hidden = harness.query_by_role_and_label(Role::CheckBox, "Hidden");
+    assert!(
+        hidden.is_some(),
+        "the Foreground gutter row opens its Group options"
+    );
+    hidden.expect("Hidden exists").click();
+    let actions = run_and_apply(&mut harness, &snapshot);
+
+    assert_eq!(actions.len(), 1, "one toggle queues one edit: {actions:?}");
+    assert_eq!(
+        actions[0].payload,
+        serde_json::json!({
+            "groupId": "group-foreground",
+            "key": "hidden",
+            "value": true,
+        }),
+        "Hidden edits the name-matched live Group for row 2"
+    );
+    assert_eq!(actions[0].action, "groups/UPDATE_GROUP_BY_KEY");
+}
+
+#[test]
+fn applying_a_gutter_key_to_all_scenes_requires_confirmation() {
+    let (mut harness, snapshot) = build();
+    harness.get_by_label("Group 2: Foreground").click();
+    harness.run();
+
+    let alpha = harness.query_by_role_and_label(Role::Slider, "Alpha");
+    assert!(alpha.is_some(), "the Foreground options expose Alpha");
+    let alpha_rect = alpha.expect("Alpha exists").rect();
+    secondary_click(&mut harness, alpha_rect.center());
+    harness.run();
+    assert_eq!(
+        harness.query_all_by_label("Apply to All").count(),
+        1,
+        "right-clicking Alpha opens the Apply to All context-menu item"
+    );
+    assert!(
+        harness.state_mut().take_actions().is_empty(),
+        "opening the context menu does not edit the Group"
+    );
+
+    harness.get_by_label("Apply to All").click();
+    harness.run();
+    harness.run();
+    assert!(
+        harness.state_mut().take_actions().is_empty(),
+        "choosing Apply to All only opens the warning"
+    );
+    assert!(
+        harness.query_all_by_label_contains("all Scenes").count() > 0,
+        "the destructive warning says it applies to all Scenes"
+    );
+    assert!(
+        harness.query_all_by_label_contains("overwrites").count() > 0,
+        "the destructive warning says it overwrites settings"
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Apply to All Scenes")
+            .is_some(),
+        "the warning exposes the exact confirm button"
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Cancel")
+            .is_some(),
+        "the destructive warning is cancellable"
+    );
+
+    harness.get_by_label("Cancel").click();
+    let actions = run_and_apply(&mut harness, &snapshot);
+    assert!(
+        actions.is_empty(),
+        "cancelling the warning queues nothing: {actions:?}"
+    );
+
+    // A confirmation may dismiss the panel; reopen it if necessary before
+    // driving the confirm path. If it stayed open, do not toggle it closed.
+    if harness
+        .query_by_role_and_label(Role::Slider, "Alpha")
+        .is_none()
+    {
+        harness.get_by_label("Group 2: Foreground").click();
+        harness.run();
+    }
+    let alpha_rect = harness
+        .query_by_role_and_label(Role::Slider, "Alpha")
+        .expect("Alpha is available for the confirm path")
+        .rect();
+    secondary_click(&mut harness, alpha_rect.center());
+    harness.run();
+    harness.get_by_label("Apply to All").click();
+    harness.run();
+    harness.run();
+    harness.get_by_label("Apply to All Scenes").click();
+    let actions = run_and_apply(&mut harness, &snapshot);
+
+    assert_eq!(actions.len(), 1, "confirming queues one edit: {actions:?}");
+    assert_eq!(actions[0].action, "scenes/applyGroupKeyToRow");
+    assert_eq!(
+        actions[0].payload,
+        serde_json::json!({
+            "rowIndex": 1,
+            "key": "alpha",
+            "value": 0.5,
+        }),
+        "the action targets Foreground's horizontal row and current Alpha value"
+    );
+}
+
+#[test]
+fn clicking_the_gutter_panel_padding_does_not_apply_the_cell_underneath() {
+    let (mut harness, _snapshot) = build();
+    let row_rect = harness.get_by_label("Group 1: Background").rect();
+    harness.get_by_label("Group 1: Background").click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Slider, "Alpha")
+            .is_some(),
+        "the options panel is open"
+    );
+
+    // The panel starts just right of the gutter and hangs 176 px below the
+    // row's top, so its bottom padding overlaps the next Scene's cell. A click
+    // there must be absorbed by the panel instead of applying that cell.
+    let padding = egui::pos2(row_rect.right() + 2.0 + 140.0, row_rect.top() + 145.0);
+    let cell = harness.get_by_label("Alpha Group 2").rect();
+    assert!(
+        cell.contains(padding),
+        "the padding point sits over a populated Scene cell: {padding:?} {cell:?}"
+    );
+    primary_click(&mut harness, padding);
+    let actions = harness.state_mut().take_actions();
+    assert!(
+        actions.is_empty(),
+        "the panel padding absorbs the click: {actions:?}"
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Slider, "Alpha")
+            .is_some(),
+        "clicking the padding leaves the panel open"
+    );
+}
+
+#[test]
+fn closing_or_switching_rows_discards_an_uncommitted_group_name_draft() {
+    let (mut harness, snapshot) = build();
+    harness.get_by_label("Group 1: Background").click();
+    harness.run();
+    let name = harness.get_by_role_and_label(Role::TextInput, "Group name");
+    name.focus();
+    name.set_text_value_accesskit("Uncommitted");
+    harness.run();
+
+    // Escape dismisses the panel and retires its half-typed draft.
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    harness.get_by_label("Group 1: Background").click();
+    harness.run();
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::TextInput, "Group name")
+            .value(),
+        Some("Background".to_string()),
+        "reopening the same row restores the Group's saved name"
+    );
+    harness.key_press(egui::Key::Enter);
+    let actions = run_and_apply(&mut harness, &snapshot);
+    assert!(
+        actions.is_empty(),
+        "reopening does not queue a stale rename: {actions:?}"
+    );
+
+    // Switching to another row and back also drops the draft.
+    let name = harness.get_by_role_and_label(Role::TextInput, "Group name");
+    name.focus();
+    name.set_text_value_accesskit("Still uncommitted");
+    harness.run();
+    harness.get_by_label("Group 2: Foreground").click();
+    harness.run();
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::TextInput, "Group name")
+            .value(),
+        Some("Foreground".to_string()),
+        "switching rows binds the editor to the new row's Group"
+    );
+    harness.get_by_label("Group 1: Background").click();
+    harness.run();
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::TextInput, "Group name")
+            .value(),
+        Some("Background".to_string()),
+        "returning to the first row does not restore the old draft"
     );
 }

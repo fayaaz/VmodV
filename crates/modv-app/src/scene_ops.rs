@@ -2371,6 +2371,82 @@ impl Store {
         ))
     }
 
+    /// `scenes/applyGroupKeyToRow` (VmodV-only): write one Group property into
+    /// every saved Scene's Group on the given horizontal row.
+    ///
+    /// The row is resolved by name (position only as a fallback) through
+    /// [`get_row_group_index`], so this copies `key` to the same layer in each
+    /// Scene and leaves every other row alone. Scenes with a hole at that row
+    /// (or no Group there) are untouched. Only the saved Scene documents are
+    /// written; the live Groups keep their current settings.
+    ///
+    /// Invalid input (unknown key, negative/out-of-range row, missing value)
+    /// returns `null`/`0` without touching state, emitting deltas or
+    /// persisting. A successful edit bumps the Scene revision, emits one
+    /// `scenes/ADD_SCENE` per updated Scene and persists `scenes.json` once.
+    pub fn apply_group_key_to_row(
+        &mut self,
+        params: &Map<String, Value>,
+    ) -> Result<Value, StoreError> {
+        // The Group keys written by `groups/UPDATE_GROUP_BY_KEY` (the gutter
+        // panel and the Groups pane); `inheritFrom` is included because the
+        // Groups pane's selector writes it too. A `null` row hole is not a
+        // Group and is skipped by the `as_object_mut` guard below.
+        const KEYS: &[&str] = &[
+            "alpha",
+            "hidden",
+            "inherit",
+            "inheritFrom",
+            "clearing",
+            "pipeline",
+            "compositeOperation",
+        ];
+
+        let Some(row) = params.get("rowIndex").and_then(Value::as_u64) else {
+            return Ok(Value::Null);
+        };
+        let row = row as usize;
+        let Some(key) = params.get("key").and_then(Value::as_str) else {
+            return Ok(Value::Null);
+        };
+        if !KEYS.contains(&key) {
+            return Ok(Value::Null);
+        }
+        let Some(value) = params.get("value").cloned() else {
+            return Ok(Value::Null);
+        };
+
+        let row_names = self.row_names();
+        let mut updated: Vec<Value> = Vec::new();
+        for scene in &mut self.scenes.scenes {
+            let Some(index) = get_row_group_index(scene, row, &row_names) else {
+                continue;
+            };
+            let Some(group) = scene
+                .get_mut("groups")
+                .and_then(Value::as_array_mut)
+                .and_then(|groups| groups.get_mut(index))
+                .and_then(Value::as_object_mut)
+            else {
+                continue;
+            };
+            group.insert(key.to_string(), value.clone());
+            updated.push(scene.clone());
+        }
+
+        let count = updated.len();
+        if count == 0 {
+            return Ok(json!(0));
+        }
+
+        self.touch_scene_list();
+        for scene in updated {
+            self.deltas.push("scenes/ADD_SCENE", scene);
+        }
+        self.persist_best_effort();
+        Ok(json!(count))
+    }
+
     /// `scenes/setCellEnabled` (VmodV-only): toggle one Scene cell's
     /// performance-mode flag.
     ///
@@ -8171,6 +8247,158 @@ mod tests {
             !snapshots.contains_key("doc-bands"),
             "the old Bands snapshot is pruned: {updated}"
         );
+    }
+
+    #[test]
+    fn apply_group_key_to_row_updates_only_matching_saved_groups_and_persists() {
+        let dir = temp_dir();
+        let state_path = dir.join("engine-state.json");
+        let mut store = Store::with_state_path(Some(&state_path));
+        store
+            .dispatch(
+                "scenes/updatePerformance",
+                json!({ "config": { "rowNames": ["Background", "Effects"] } }),
+            )
+            .expect("row names");
+
+        let mut alpha = two_row_scene("scene-a");
+        alpha["name"] = json!("Alpha");
+        alpha["groups"][0]["alpha"] = json!(0.25);
+        alpha["groups"][1]["alpha"] = json!(0.5);
+        let mut beta = two_row_scene("scene-b");
+        beta["name"] = json!("Beta");
+        beta["groups"][0]["alpha"] = json!(0.8);
+        beta["groups"][1]["alpha"] = json!(0.9);
+        let mut hole = two_row_scene("scene-hole");
+        hole["name"] = json!("Hole");
+        hole["groups"][0] = Value::Null;
+        hole["groups"][1]["alpha"] = json!(0.3);
+        for scene in [alpha, beta, hole] {
+            seed_scene(&mut store, scene);
+        }
+        let before = store.scenes_state().scenes.clone();
+        let row_names = vec!["Background".to_string(), "Effects".to_string()];
+        fn group_at<'a>(scene: &'a Value, row: usize, row_names: &[String]) -> &'a Value {
+            let index = get_row_group_index(scene, row, row_names)
+                .unwrap_or_else(|| panic!("scene {} has Group at row {row}", scene["id"]));
+            &scene["groups"][index]
+        }
+
+        store
+            .dispatch(
+                "scenes/applyGroupKeyToRow",
+                json!({ "rowIndex": 0, "key": "alpha", "value": 0.65 }),
+            )
+            .expect("applyGroupKeyToRow dispatches");
+
+        // Every populated Background changes, in every Scene, and no other
+        // Group setting changes. Keep these targeted assertions first so a
+        // missing action reports the exact missing behaviour.
+        for id in ["scene-a", "scene-b"] {
+            let scene = store
+                .scenes_state()
+                .scenes
+                .iter()
+                .find(|scene| scene["id"] == json!(id))
+                .expect("scene exists");
+            let previous = before
+                .iter()
+                .find(|scene| scene["id"] == json!(id))
+                .expect("previous scene exists");
+            let target = group_at(scene, 0, &row_names);
+            assert_eq!(
+                target["alpha"],
+                json!(0.65),
+                "{id}'s Background Group receives the row-wide value"
+            );
+            let mut expected_target = group_at(previous, 0, &row_names).clone();
+            expected_target["alpha"] = json!(0.65);
+            assert_eq!(
+                target, &expected_target,
+                "{id}'s other Background settings are untouched"
+            );
+            assert_eq!(
+                group_at(scene, 1, &row_names),
+                group_at(previous, 1, &row_names),
+                "{id}'s Effects row is a different horizontal layer"
+            );
+        }
+        let hole_before = before
+            .iter()
+            .find(|scene| scene["id"] == json!("scene-hole"))
+            .expect("hole scene exists");
+        let hole_after = store
+            .scenes_state()
+            .scenes
+            .iter()
+            .find(|scene| scene["id"] == json!("scene-hole"))
+            .expect("hole scene still exists");
+        assert_eq!(
+            hole_after, hole_before,
+            "a Scene with a hole at the target row is not rewritten"
+        );
+
+        let mut expected = before;
+        for scene in &mut expected {
+            if let Some(index) = get_row_group_index(scene, 0, &row_names) {
+                scene["groups"][index]["alpha"] = json!(0.65);
+            }
+        }
+        assert_eq!(store.scenes_state().scenes, expected);
+
+        // The action itself persists; a fresh store must hydrate the change.
+        let saved: Value = serde_json::from_slice(
+            &fs::read(dir.join(SCENES_STORAGE_FILENAME)).expect("scenes.json"),
+        )
+        .expect("scenes JSON");
+        assert_eq!(
+            saved["scenes"].as_array(),
+            Some(&expected),
+            "the row-wide edit is persisted"
+        );
+        let mut reloaded = Store::with_state_path(Some(&state_path));
+        reloaded
+            .dispatch("scenes/hydrateScenes", json!({}))
+            .expect("reload persisted Scenes");
+        assert_eq!(
+            reloaded.scenes_state().scenes,
+            expected,
+            "the row-wide edit survives the Scenes JSON round trip"
+        );
+
+        let persisted = fs::read(dir.join(SCENES_STORAGE_FILENAME)).expect("scenes.json");
+        for (row, key, value) in [
+            (0, "notARealGroupKey", json!(true)),
+            (2, "alpha", json!(0.1)),
+        ] {
+            store.drain_deltas();
+            let result = store
+                .dispatch(
+                    "scenes/applyGroupKeyToRow",
+                    json!({ "rowIndex": row, "key": key, "value": value }),
+                )
+                .expect("invalid row-wide edits are harmless");
+            assert!(
+                result.is_null() || result == json!(0),
+                "an unknown key or out-of-range row returns null/0: {result}"
+            );
+            assert_eq!(
+                store.scenes_state().scenes,
+                expected,
+                "an unknown key or out-of-range row changes no Scene"
+            );
+            assert!(
+                store.drain_deltas().is_empty(),
+                "an invalid row-wide edit emits no mutation"
+            );
+            assert_eq!(
+                fs::read(dir.join(SCENES_STORAGE_FILENAME)).expect("scenes.json"),
+                persisted,
+                "an invalid row-wide edit does not rewrite scenes.json"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
