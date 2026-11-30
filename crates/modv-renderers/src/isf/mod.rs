@@ -15,8 +15,8 @@
 //!
 //! # Why a translator at all
 //!
-//! The corpus is 447 `.fs` files (77 with a `.vs` sidecar), 58 multi-pass
-//! shaders, 53 with a `PERSISTENT` buffer, 17 with a `FLOAT` buffer and 289
+//! The corpus is 450 `.fs` files (77 with a `.vs` sidecar), 58 multi-pass
+//! shaders, 57 with a `PERSISTENT` buffer, 19 with a `FLOAT` buffer and 292
 //! with an `image` input. Hand porting them is not an option;
 //! `docs/isf-translation-notes.md` records the verified path: preprocess ES →
 //! desktop GLSL 450, then use naga's GLSL front-end. The translation rate is

@@ -258,7 +258,7 @@ fn plane9_hypno_toad_fidelity_red_contract() {
         );
     }
 
-    // A — the parity fixture pins 54/550 and the published catalogue 54/455
+    // A — the parity fixture pins 54/553 and the published catalogue 54/458
     // (ISF transitions are registered but not catalogued). XML line 6 is the
     // 3.0 licence arm, not the 4.0 arm.
     let manifest: serde_json::Value = serde_json::from_str(
@@ -272,8 +272,8 @@ fn plane9_hypno_toad_fidelity_red_contract() {
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(550),
-        "A: manifest total is {:?}, expected 550",
+        manifest["counts"]["total"].as_u64() == Some(553),
+        "A: manifest total is {:?}, expected 553",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -318,13 +318,13 @@ fn plane9_hypno_toad_fidelity_red_contract() {
         catalogue["counts"]["point10"]
     );
     check!(
-        catalogue["counts"]["total"].as_u64() == Some(455),
-        "A: catalogue total is {:?}, expected 455",
+        catalogue["counts"]["total"].as_u64() == Some(458),
+        "A: catalogue total is {:?}, expected 458",
         catalogue["counts"]["total"]
     );
     check!(
-        catalogue["modules"].as_array().map(Vec::len) == Some(455),
-        "A: catalogue modules array must contain 455 entries"
+        catalogue["modules"].as_array().map(Vec::len) == Some(458),
+        "A: catalogue modules array must contain 458 entries"
     );
     let catalogue_matches: Vec<_> = catalogue["modules"]
         .as_array()
@@ -630,7 +630,7 @@ fn plane9_hypno_toad_fidelity_red_contract() {
         // graph edges at 111-116. The XML connects RenderObject1.Object, but a
         // RenderObject has no geometry/getObject override (P9Nodes.js:140,
         // 773-776), so resolveObject returns null and CloneExpression falls back
-        // to new THREE.PlaneGeometry(1, 1) (P9Nodes.js:1551).
+        // to new THREE.PlaneGeometry(1, 1) (P9Nodes.js:1553).
         for needle in [
             "RenderObject1.Object",
             "1x1 plane",

@@ -2,11 +2,11 @@
   "schema": 1,
   "source": "ModuleRegistry + modv_renderers::isf (see tools/gen-module-docs.sh)",
   "counts": {
-    "total": 455,
+    "total": 458,
     "2d": 16,
     "point10": 54,
     "shader": 33,
-    "isf": 352
+    "isf": 355
   },
   "modules": [
     {
@@ -6628,6 +6628,111 @@
       "passes": 1
     },
     {
+      "id": "comic-sobel-outline",
+      "name": "Comic Sobel Outline",
+      "kind": "isf",
+      "category": "filter",
+      "author": "Adam Frisby, adapted to ISF for modV",
+      "version": null,
+      "description": "Colour Sobel comic outline filter adapted from Adam Frisby's Comic-Shader-Pack.",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "inputImage",
+          "label": "inputImage",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "outline_width",
+          "label": "outline_width",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.5,
+          "max": 5.0,
+          "step": 0.01
+        },
+        {
+          "name": "edge_threshold",
+          "label": "edge_threshold",
+          "type": "float",
+          "default": 0.2,
+          "min": 0.0,
+          "max": 2.0,
+          "step": 0.01
+        },
+        {
+          "name": "edge_softness",
+          "label": "edge_softness",
+          "type": "float",
+          "default": 0.1,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "sobel_scale",
+          "label": "sobel_scale",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        },
+        {
+          "name": "outline_color",
+          "label": "outline_color",
+          "type": "vec4",
+          "default": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "outline_darkness",
+          "label": "outline_darkness",
+          "type": "float",
+          "default": 0.8,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "edge_mode",
+          "label": "edge_mode",
+          "type": "enum",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "output_mode",
+          "label": "output_mode",
+          "type": "enum",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        }
+      ],
+      "source": "resources/isf/Comic Sobel Outline.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
       "id": "concentrics",
       "name": "Concentrics",
       "kind": "2d",
@@ -6989,6 +7094,111 @@
         }
       ],
       "source": "resources/isf/Cubic Warp.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "danner-starkly",
+      "name": "danner_starkly",
+      "kind": "isf",
+      "category": "filter",
+      "author": "VmodV contributors (Gemini-assisted)",
+      "version": null,
+      "description": "Rotoscoped cel-shaded effect with edge-preserving paint smoothing and ink outlines.",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "inputImage",
+          "label": "inputImage",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "smoothing",
+          "label": "Paint Smoothing",
+          "type": "float",
+          "default": 0.65,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "colorSteps",
+          "label": "Color Bands",
+          "type": "float",
+          "default": 6.0,
+          "min": 2.0,
+          "max": 16.0,
+          "step": 0.01
+        },
+        {
+          "name": "bandSoftness",
+          "label": "Band Blend",
+          "type": "float",
+          "default": 0.25,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "saturation",
+          "label": "Saturation",
+          "type": "float",
+          "default": 1.25,
+          "min": 0.0,
+          "max": 2.0,
+          "step": 0.01
+        },
+        {
+          "name": "edgeThreshold",
+          "label": "Ink Sensitivity",
+          "type": "float",
+          "default": 0.25,
+          "min": 0.01,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "edgeThickness",
+          "label": "Ink Thickness",
+          "type": "float",
+          "default": 1.5,
+          "min": 0.5,
+          "max": 4.0,
+          "step": 0.01
+        },
+        {
+          "name": "edgeOpacity",
+          "label": "Ink Opacity",
+          "type": "float",
+          "default": 0.9,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "inkColor",
+          "label": "Ink Color",
+          "type": "vec4",
+          "default": [
+            0.05,
+            0.04,
+            0.06,
+            1.0
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        }
+      ],
+      "source": "resources/isf/danner_starkly.fs",
       "preview": {
         "kind": "isf",
         "simplified": false,
@@ -14252,6 +14462,161 @@
         }
       ],
       "source": "resources/isf/Luminance Posterize.fs",
+      "preview": {
+        "kind": "isf",
+        "simplified": false,
+        "passes": 1
+      },
+      "passes": 1
+    },
+    {
+      "id": "manga-screentone",
+      "name": "Manga Screentone",
+      "kind": "isf",
+      "category": "filter",
+      "author": "GameShipKit (gameshipkit.com), adapted to ISF for modV",
+      "version": null,
+      "description": "Manga screentone: flat tone bands, dots, lines or crosshatch, plus ink outlines.",
+      "audioFeatures": [],
+      "props": [
+        {
+          "name": "inputImage",
+          "label": "inputImage",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "keep_color",
+          "label": "keep_color",
+          "type": "float",
+          "default": 0.35,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "paper_color",
+          "label": "paper_color",
+          "type": "vec4",
+          "default": [
+            0.97,
+            0.96,
+            0.92,
+            1.0
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "ink_color",
+          "label": "ink_color",
+          "type": "vec4",
+          "default": [
+            0.06,
+            0.06,
+            0.08,
+            1.0
+          ],
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "tone_steps",
+          "label": "tone_steps",
+          "type": "enum",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "brightness",
+          "label": "brightness",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.5,
+          "max": 1.5,
+          "step": 0.01
+        },
+        {
+          "name": "pattern",
+          "label": "pattern",
+          "type": "enum",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
+        {
+          "name": "pattern_size",
+          "label": "pattern_size",
+          "type": "float",
+          "default": 6.0,
+          "min": 3.0,
+          "max": 24.0,
+          "step": 0.01
+        },
+        {
+          "name": "pattern_angle",
+          "label": "pattern_angle",
+          "type": "float",
+          "default": 45.0,
+          "min": 0.0,
+          "max": 180.0,
+          "step": 0.01
+        },
+        {
+          "name": "pattern_reach",
+          "label": "pattern_reach",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.05,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "pattern_strength",
+          "label": "pattern_strength",
+          "type": "float",
+          "default": 0.9,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "outline_strength",
+          "label": "outline_strength",
+          "type": "float",
+          "default": 0.8,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "outline_threshold",
+          "label": "outline_threshold",
+          "type": "float",
+          "default": 0.18,
+          "min": 0.01,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "outline_width",
+          "label": "outline_width",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.5,
+          "max": 3.0,
+          "step": 0.01
+        }
+      ],
+      "source": "resources/isf/Manga Screentone.fs",
       "preview": {
         "kind": "isf",
         "simplified": false,

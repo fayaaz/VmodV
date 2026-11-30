@@ -126,7 +126,7 @@ fn shader_and_isf_modules_ship_compilable_wgsl_previews() {
         }
     }
     assert_eq!(shader_previews, 33);
-    assert_eq!(isf_previews, 447);
+    assert_eq!(isf_previews, 450);
 }
 
 #[test]
@@ -154,6 +154,138 @@ fn props_and_metadata_are_included_for_gallery_cards() {
             .unwrap()
             .iter()
             .any(|p| p["name"] == "inputImage")
+    );
+}
+
+#[test]
+fn manga_screentone_is_registered_with_its_comic_controls() {
+    let doc = build_document(corpus());
+    let module = doc["modules"]
+        .as_array()
+        .expect("modules array")
+        .iter()
+        .find(|module| module["name"] == "Manga Screentone" && module["kind"] == "isf")
+        .expect("Manga Screentone is bundled in the ISF corpus");
+
+    assert_eq!(module["source"], "resources/isf/Manga Screentone.fs");
+    assert!(
+        module["author"]
+            .as_str()
+            .is_some_and(|author| author.contains("GameShipKit")),
+        "Manga Screentone must retain the upstream author credit"
+    );
+    let props = module["props"].as_array().expect("Manga Screentone props");
+    for name in [
+        "inputImage",
+        "keep_color",
+        "paper_color",
+        "ink_color",
+        "tone_steps",
+        "pattern",
+        "pattern_size",
+        "pattern_angle",
+        "pattern_reach",
+        "pattern_strength",
+        "outline_strength",
+        "outline_threshold",
+        "outline_width",
+    ] {
+        assert!(
+            props.iter().any(|prop| prop["name"] == name),
+            "Manga Screentone is missing control {name}"
+        );
+    }
+    assert!(
+        module["preview"]["wgsl"]
+            .as_str()
+            .is_some_and(|wgsl| wgsl.contains("fn main")),
+        "Manga Screentone must ship a compilable preview"
+    );
+}
+
+#[test]
+fn comic_sobel_outline_is_registered_with_its_controls() {
+    let doc = build_document(corpus());
+    let module = doc["modules"]
+        .as_array()
+        .expect("modules array")
+        .iter()
+        .find(|module| module["name"] == "Comic Sobel Outline" && module["kind"] == "isf")
+        .expect("Comic Sobel Outline is bundled in the ISF corpus");
+
+    assert_eq!(module["source"], "resources/isf/Comic Sobel Outline.fs");
+    assert!(
+        module["author"]
+            .as_str()
+            .is_some_and(|author| author.contains("Adam Frisby")),
+        "Comic Sobel Outline must retain the upstream author credit"
+    );
+    let props = module["props"]
+        .as_array()
+        .expect("Comic Sobel Outline props");
+    for name in [
+        "inputImage",
+        "outline_width",
+        "edge_threshold",
+        "edge_softness",
+        "sobel_scale",
+        "outline_color",
+        "outline_darkness",
+        "edge_mode",
+        "output_mode",
+    ] {
+        assert!(
+            props.iter().any(|prop| prop["name"] == name),
+            "Comic Sobel Outline is missing control {name}"
+        );
+    }
+    assert!(
+        module["preview"]["wgsl"]
+            .as_str()
+            .is_some_and(|wgsl| wgsl.contains("fn main")),
+        "Comic Sobel Outline must ship a compilable preview"
+    );
+}
+
+#[test]
+fn danner_starkly_is_registered_with_its_rotoscope_controls() {
+    let doc = build_document(corpus());
+    let module = doc["modules"]
+        .as_array()
+        .expect("modules array")
+        .iter()
+        .find(|module| module["name"] == "danner_starkly" && module["kind"] == "isf")
+        .expect("danner_starkly is bundled in the ISF corpus");
+
+    assert_eq!(module["source"], "resources/isf/danner_starkly.fs");
+    assert!(
+        module["author"]
+            .as_str()
+            .is_some_and(|author| author.contains("VmodV contributors")),
+        "danner_starkly must retain its MIT copyright credit"
+    );
+    let props = module["props"].as_array().expect("danner_starkly props");
+    for name in [
+        "inputImage",
+        "smoothing",
+        "colorSteps",
+        "bandSoftness",
+        "saturation",
+        "edgeThreshold",
+        "edgeThickness",
+        "edgeOpacity",
+        "inkColor",
+    ] {
+        assert!(
+            props.iter().any(|prop| prop["name"] == name),
+            "danner_starkly is missing control {name}"
+        );
+    }
+    assert!(
+        module["preview"]["wgsl"]
+            .as_str()
+            .is_some_and(|wgsl| wgsl.contains("fn main")),
+        "danner_starkly must ship a compilable preview"
     );
 }
 
@@ -220,12 +352,12 @@ fn published_catalogue_excludes_transition_modules() {
             .all(|module| module["category"] != "transition"),
         "the published catalogue must not list transition modules"
     );
-    assert_eq!(metadata["counts"]["total"], 455);
+    assert_eq!(metadata["counts"]["total"], 458);
     assert_eq!(metadata["counts"]["2d"], 16);
     assert_eq!(metadata["counts"]["point10"], 54);
     assert_eq!(metadata["counts"]["shader"], 33);
-    assert_eq!(metadata["counts"]["isf"], 352);
-    assert_eq!(previews.as_object().unwrap().len(), 385);
+    assert_eq!(metadata["counts"]["isf"], 355);
+    assert_eq!(previews.as_object().unwrap().len(), 388);
 
     for id in ["fade", "crosszoom", "plane9-crossfade", "rotate-scale-fade"] {
         assert!(

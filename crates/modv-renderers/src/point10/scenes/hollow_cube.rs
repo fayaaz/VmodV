@@ -2507,8 +2507,8 @@ mod tests {
             manifest["counts"]["point10"]
         );
         check!(
-            manifest["counts"]["total"].as_u64() == Some(550),
-            "G: module-parity total must be 550, got {:?}",
+            manifest["counts"]["total"].as_u64() == Some(553),
+            "G: module-parity total must be 553, got {:?}",
             manifest["counts"]["total"]
         );
         let manifest_names: Vec<&str> = manifest["point10"]
@@ -2542,8 +2542,8 @@ mod tests {
             docs["counts"]["point10"]
         );
         check!(
-            docs["counts"]["total"].as_u64() == Some(455),
-            "G: generated catalogue total must be 455, got {:?}",
+            docs["counts"]["total"].as_u64() == Some(458),
+            "G: generated catalogue total must be 458, got {:?}",
             docs["counts"]["total"]
         );
         let doc_point10: Vec<&str> = docs["modules"]

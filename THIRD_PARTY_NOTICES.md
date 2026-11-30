@@ -130,6 +130,105 @@ time/resolution uniforms to `TIME`/`RENDERSIZE`, replaces the unused mouse and
 pixel-ratio uniforms, and feeds the four palette colours from ISF colour inputs
 so they are adjustable in the Gallery.
 
+## GameShipKit manga screentone import (MIT)
+
+| File | Upstream | Author / credit | Licence |
+| --- | --- | --- | --- |
+| `resources/isf/Manga Screentone.fs` | [godot-manga-screentone/manga_screentone_post.gdshader](https://github.com/johnisking/godot-manga-screentone/blob/main/addons/manga_screentone/manga_screentone_post.gdshader) | GameShipKit (gameshipkit.com), © 2026 | MIT ([upstream LICENSE](https://github.com/johnisking/godot-manga-screentone/blob/main/LICENSE)) |
+
+The ISF port rebinds Godot's `SCREEN_TEXTURE`, `SCREEN_UV`, `SCREEN_PIXEL_SIZE`
+and `FRAGCOORD` to `inputImage`, `isf_FragNormCoord`, `1.0 / RENDERSIZE` and
+`gl_FragCoord`. The tone-band, screentone, hatching and Sobel-outline algorithm
+is otherwise unchanged.
+
+MIT License
+
+Copyright (c) 2026 GameShipKit (gameshipkit.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+## Adam Frisby comic Sobel import (MIT)
+
+| File | Upstream | Author / credit | Licence |
+| --- | --- | --- | --- |
+| `resources/isf/Comic Sobel Outline.fs` | [Comic-Shader-Pack/Sobel Filter.shader](https://github.com/AdamFrisby/Comic-Shader-Pack/blob/master/Sobel%20Filter.shader) | Adam Frisby, © 2018 | MIT ([upstream LICENSE](https://github.com/AdamFrisby/Comic-Shader-Pack/blob/master/LICENSE)) |
+
+The ISF port uses the pack's colour-Sobel helper rather than its depth-Sobel
+pass, because VmodV does not expose a scene depth texture. It adds luminance/RGB
+edge modes and ink/darken/edges-only output controls; the Sobel kernel is
+unchanged. The pack's Unity surface shaders, skybox, C# hook and line-map
+material are not imported.
+
+MIT License
+
+Copyright (c) 2018 Adam Frisby
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+## VmodV contributor rotoscope import (MIT)
+
+| File | Source | Author / credit | Licence |
+| --- | --- | --- | --- |
+| `resources/isf/danner_starkly.fs` | User-created `scannerdarkly.fs`, renamed for the bundled catalogue | VmodV contributors (Google Gemini-assisted) | MIT, granted by the contributor |
+
+The shader combines an edge-preserving bilateral paint smoothing pass, HSV
+luminance posterisation and Sobel ink outlines. It was renamed from
+`scannerdarkly` to `danner_starkly` and relicensed by its contributor under MIT.
+
+MIT License
+
+Copyright (c) 2026 VmodV contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 ## VIDVOX ISF native-audio imports (MIT)
 
 Six generators from the [VIDVOX ISF-Files](https://github.com/Vidvox/ISF-Files) collection

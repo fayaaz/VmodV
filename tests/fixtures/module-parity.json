@@ -1,12 +1,12 @@
 {
-  "$comment": "Generated from the legacy worker import.meta.glob registrations. Consumed by the Rust registry guard in crates/modv-app/src/module_registry.rs. The legacy worker itself is archived on branch legacy-electron (tag v1.x-final). Video is a VmodV-only 2D module added with start/finish playback trims (not present in the legacy registrations); Point10 The Cave is a VmodV-only port of the Plane9 preset from ../Point10; Colour Key and Chroma Key are VmodV-only ISF chroma-key filters (not present in the legacy registrations).",
+  "$comment": "Generated from the legacy worker import.meta.glob registrations. Consumed by the Rust registry guard in crates/modv-app/src/module_registry.rs. The legacy worker itself is archived on branch legacy-electron (tag v1.x-final). Video is a VmodV-only 2D module added with start/finish playback trims (not present in the legacy registrations); Point10 The Cave is a VmodV-only port of the Plane9 preset from ../Point10; Colour Key and Chroma Key are VmodV-only ISF chroma-key filters (not present in the legacy registrations). Manga Screentone is a VmodV-only MIT-licensed ISF adaptation of godot-manga-screentone; Comic Sobel Outline is a VmodV-only MIT-licensed colour-Sobel adaptation of Adam Frisby's Comic-Shader-Pack; danner_starkly is a VmodV-only MIT-licensed Gemini-assisted rotoscope filter.",
   "counts": {
     "twoD": 16,
     "point10": 54,
     "shader": 33,
-    "isf": 447,
+    "isf": 450,
     "milkdrop": 0,
-    "total": 550
+    "total": 553
   },
   "milkdrop": [],
   "twoD": [
@@ -208,6 +208,7 @@
     "Colour Distance",
     "Colour Key",
     "Comet Tails",
+    "Comic Sobel Outline",
     "Convergence",
     "Corner Color Tint",
     "Corner Colors",
@@ -307,6 +308,7 @@
     "Luma Transition",
     "Luminance Melt",
     "Luminance Posterize",
+    "Manga Screentone",
     "MBOX3",
     "Maximum Component",
     "Median",
@@ -505,6 +507,7 @@
     "color fractal nayk",
     "cube",
     "day 15 jeyko",
+    "danner_starkly",
     "deepseek r1 audiovisual",
     "diatribes -water cavern mod",
     "digital-crystal-tunnel",

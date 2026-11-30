@@ -1,7 +1,7 @@
 {
   "failed": [],
   "overridden": [],
-  "total": 447,
+  "total": 450,
   "translated": [
     "ACMX audio1",
     "ACMX audio2",
@@ -92,6 +92,7 @@
     "Colour Distance",
     "Colour Key",
     "Comet Tails",
+    "Comic Sobel Outline",
     "Convergence",
     "Corner Color Tint",
     "Corner Colors",
@@ -191,6 +192,7 @@
     "Luma Transition",
     "Luminance Melt",
     "Luminance Posterize",
+    "Manga Screentone",
     "MBOX3",
     "Maximum Component",
     "Median",
@@ -389,6 +391,7 @@
     "color fractal nayk",
     "cube",
     "day 15 jeyko",
+    "danner_starkly",
     "deepseek r1 audiovisual",
     "diatribes -water cavern mod",
     "digital-crystal-tunnel",
