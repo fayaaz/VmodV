@@ -30,10 +30,10 @@ use modv_ui::{
     AudioDeviceView, AudioSelectionView, AudioView, CameraModeView, CameraView, EngineHealth,
     EngineSnapshot, FileDialogAction, GroupView, InputLinkView, MediaAction, MediaLibraryView,
     MediaSnapshot, MediaSourceView, MidiDeviceView, MidiSnapshot, ModuleMetaView, ModuleView,
-    PerformanceView, PluginInfoView, PluginPropView, PluginView, PreviewRequest, PreviewTexture,
-    ProjectView, PropComponentView, PropEnumMember, PropView, RowMonitorView, SceneCellView,
-    SceneView, SidePanelTab, TextureSourceView, TweenView, UiAction, UiCommand, UiState,
-    VideoSourceProblemView, VideoTransportAction, VideoTransportView, gallery_preview_key,
+    PerformanceView, PlaylistsView, PluginInfoView, PluginPropView, PluginView, PreviewRequest,
+    PreviewTexture, ProjectView, PropComponentView, PropEnumMember, PropView, RowMonitorView,
+    SceneCellView, SceneView, SidePanelTab, TextureSourceView, TweenView, UiAction, UiCommand,
+    UiState, VideoSourceProblemView, VideoTransportAction, VideoTransportView, gallery_preview_key,
     scene_preview_key,
 };
 use serde_json::Value;
@@ -3773,6 +3773,10 @@ impl VmodvApp {
             scenes,
             registered,
             performance,
+            playlists: PlaylistsView {
+                active: self.store.active_playlist_name().to_string(),
+                names: self.store.playlist_names(),
+            },
             audio,
             resolution: [width, height],
             fps: self.fps,

@@ -233,7 +233,7 @@ fn the_dot_is_a_real_accessible_button() {
 
     // The tooltip doubles as the accessible name; the dot is its own widget,
     // not a hit rectangle shared with the cell.
-    let dot = harness.get_by_label("Disable this cell in performance mode");
+    let dot = harness.get_by_label("Disable this cell in Auto mode");
     dot.click();
     harness.run();
 
@@ -251,9 +251,7 @@ fn the_context_menu_toggle_emits_the_same_payload() {
 
     let cell = first_cell(&harness);
     secondary_click(&mut harness, cell.center());
-    harness
-        .get_by_label("Disable cell in performance mode")
-        .click();
+    harness.get_by_label("Disable cell in Auto mode").click();
     harness.run();
 
     let actions = harness.state_mut().take_actions();
@@ -269,9 +267,7 @@ fn the_context_menu_toggle_emits_the_same_payload() {
     harness.run();
     let cell = first_cell(&harness);
     secondary_click(&mut harness, cell.center());
-    harness
-        .get_by_label("Enable cell in performance mode")
-        .click();
+    harness.get_by_label("Enable cell in Auto mode").click();
     harness.run();
 
     let actions = harness.state_mut().take_actions();

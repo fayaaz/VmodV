@@ -167,7 +167,7 @@ impl HelpTopic {
                 "Scenes are full snapshots of the app: every Group, Module, Input Link, \
                 Expression, Tween and MIDI device is saved using the same JSON format as a preset. \
                 The grid shows Scenes as columns and Groups as lanes: click a column header to apply \
-                a whole Scene, or a cell to swap just that Group. Performance mode runs through the \
+                a whole Scene, or a cell to swap just that Group. Auto mode runs through the \
                 enabled Scenes, in order or randomly, switching on musical phrase changes detected \
                 from the bass audio band and crossfading the Groups between Scenes. Each Group \
                 independently waits a random time between the default min and max cell times before \

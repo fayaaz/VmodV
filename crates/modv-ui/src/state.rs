@@ -256,6 +256,8 @@ pub struct UiState {
     /// Inline Group-name draft and its owner.
     pub group_name_draft: String,
     pub group_name_draft_id: Option<String>,
+    /// The `New Playlist` naming dialog's draft, or `None` while it is closed.
+    pub playlist_name_draft: Option<String>,
     pub gallery_category: GalleryCategory,
     pub search: String,
     pub scene_grid: SceneGridState,
@@ -1278,6 +1280,7 @@ impl UiState {
             initial_focus_done: false,
             group_name_draft: String::new(),
             group_name_draft_id: None,
+            playlist_name_draft: None,
             gallery_category: GalleryCategory::All,
             search: String::new(),
             scene_grid: SceneGridState::default(),

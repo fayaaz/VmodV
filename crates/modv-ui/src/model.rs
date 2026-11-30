@@ -34,6 +34,40 @@ impl Default for ProjectView {
     }
 }
 
+/// Named Scene Playlists shown beside the Auto Mode control.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistsView {
+    /// The active Playlist's name.
+    pub active: String,
+    /// Every Playlist name in display order (`"Default"` first).
+    pub names: Vec<String>,
+}
+
+impl Default for PlaylistsView {
+    fn default() -> Self {
+        Self {
+            active: "Default".to_string(),
+            names: vec!["Default".to_string()],
+        }
+    }
+}
+
+impl PlaylistsView {
+    /// Whether `name` is the active Playlist, case-insensitively like the
+    /// store's own name handling.
+    pub fn is_active(&self, name: &str) -> bool {
+        self.active.eq_ignore_ascii_case(name)
+    }
+
+    /// The Playlists other than the active one, in display order.
+    pub fn others(&self) -> impl Iterator<Item = &str> {
+        self.names
+            .iter()
+            .map(String::as_str)
+            .filter(|name| !self.is_active(name))
+    }
+}
+
 /// Everything the shell needs to draw one frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EngineSnapshot {
@@ -47,6 +81,8 @@ pub struct EngineSnapshot {
     pub registered: Vec<ModuleMetaView>,
     /// Performance-mode configuration and runtime state.
     pub performance: PerformanceView,
+    /// Named Scene Playlists and the active one.
+    pub playlists: PlaylistsView,
     /// Audio analysis for meters.
     pub audio: AudioView,
     /// Output resolution (the compositor's main texture size).

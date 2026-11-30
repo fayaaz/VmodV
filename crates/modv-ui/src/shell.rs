@@ -376,9 +376,9 @@ fn menu_bar(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiState) {
                     }
                     ui.separator();
                     let label = if snapshot.performance.enabled {
-                        "Stop performance mode"
+                        "Stop Auto mode"
                     } else {
-                        "Start performance mode"
+                        "Start Auto mode"
                     };
                     if ui.button(label).clicked() {
                         state.push_action(
@@ -4662,7 +4662,7 @@ fn performance_header(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut 
         )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                crate::panels::scene_grid::draw_performance_bar(ui, snapshot, &mut state.actions);
+                crate::panels::scene_grid::draw_performance_bar_with_state(ui, snapshot, state);
                 ui.separator();
                 crate::panels::scene_grid::draw_timing_controls(ui, snapshot, &mut state.actions);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -4670,11 +4670,14 @@ fn performance_header(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut 
                         state.queue(UiCommand::OpenOutputWindow);
                     }
                     if snapshot.performance.enabled {
-                        chip(ui, "PERFORMANCE", theme::OK);
+                        chip(ui, "AUTO MODE", theme::OK);
                     }
                 });
             });
         });
+    // Drawn after the panel closure: the window is its own layer and the
+    // bar's `state` borrow has ended.
+    crate::panels::scene_grid::playlist_name_dialog(ui.ctx(), snapshot, state);
 }
 
 fn central_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiState) {
@@ -5112,7 +5115,7 @@ fn command_palette(ctx: &egui::Context, snapshot: &EngineSnapshot, state: &mut U
     }
     let mut commands: Vec<(String, PaletteAction)> = vec![
         (
-            "Start/stop performance mode".to_string(),
+            "Start/stop Auto mode".to_string(),
             PaletteAction::Action(
                 "scenes/setPerformanceEnabled",
                 serde_json::json!({ "enabled": !snapshot.performance.enabled }),

@@ -29,7 +29,8 @@
 //!
 //! ```json
 //! {"version":1,"defaultsSeeded":true,"defaultsVersion":12,
-//!  "seededDefaultScenes":["Name"],"scenes":[...],"performance":{...}}
+//!  "seededDefaultScenes":["Name"],"activePlaylist":"Default","playlists":[],
+//!  "scenes":[...],"performance":{...}}
 //! ```
 //!
 //! `performance.currentSceneId` is a runtime value and never persisted
@@ -39,6 +40,19 @@
 //! (the real media-manager/userData wiring is M7). A store constructed
 //! without a state path (unit tests, the headless render path) keeps Scenes in
 //! memory only.
+//!
+//! ## Named Playlists
+//!
+//! A Playlist is a named set of Scenes. The active Playlist's list and
+//! performance config live in [`ScenesState::scenes`] /
+//! [`ScenesState::performance`]; the inactive ones sit in
+//! [`ScenesState::playlists`] in creation order. `scenes.json` carries them
+//! additively as `activePlaylist` + `playlists`, and a file without those keys
+//! hydrates as a single `Default` Playlist holding the whole Scene list.
+//!
+//! The legacy `scenes/importPlaylist` / `scenes/exportPlaylist` document (see
+//! [`modv_engine::scenes_playlist`]) is a file-level Scene-list snapshot and is
+//! unrelated to these named lists.
 //!
 //! ## `applyScene` (`scenes.js:2529-2815`)
 //!
@@ -241,11 +255,30 @@ const GROUP_KNOWN_KEYS: &[&str] = &[
     "readFromSwap",
 ];
 
+/// A named, non-active Scene Playlist.
+///
+/// The active Playlist's Scenes and performance config stay in
+/// [`ScenesState::scenes`] / [`ScenesState::performance`]; this holds the
+/// others in creation order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaylistState {
+    /// The Playlist name.
+    pub name: String,
+    /// The Playlist's Scene documents, in grid order.
+    pub scenes: Vec<Value>,
+    /// The Playlist's performance config.
+    pub performance: Value,
+}
+
 /// The `scenes` store state (`getDefaultState`, `scenes.js:902-919`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScenesState {
     /// Scene documents, in grid order.
     pub scenes: Vec<Value>,
+    /// The active Playlist's name (`"Default"` initially).
+    pub active_playlist: String,
+    /// The non-active Playlists, in creation order.
+    pub playlists: Vec<PlaylistState>,
     /// The defaults version the install last seeded (`defaultsVersion`).
     pub defaults_version: i64,
     /// Whether the default set has been seeded at least once.
@@ -268,6 +301,8 @@ impl Default for ScenesState {
     fn default() -> Self {
         Self {
             scenes: Vec::new(),
+            active_playlist: "Default".to_string(),
+            playlists: Vec::new(),
             defaults_version: 0,
             defaults_seeded: false,
             seeded_default_scenes: Vec::new(),
@@ -297,6 +332,8 @@ pub fn default_performance() -> Value {
 struct ParsedStoredScenes {
     scenes: Vec<Value>,
     performance: Value,
+    active_playlist: String,
+    playlists: Vec<PlaylistState>,
     defaults_version: i64,
     defaults_seeded: bool,
     seeded_default_scenes: Vec<String>,
@@ -349,6 +386,31 @@ impl Store {
     #[allow(dead_code)]
     pub fn scenes_path(&self) -> Option<&Path> {
         self.scenes_path.as_deref()
+    }
+
+    /// The active Playlist's name.
+    pub fn active_playlist_name(&self) -> &str {
+        &self.scenes.active_playlist
+    }
+
+    /// Every Playlist name: `"Default"` first, then the inactive Playlists in
+    /// creation order, then the active name when it is neither.
+    pub fn playlist_names(&self) -> Vec<String> {
+        let mut names = Vec::with_capacity(self.scenes.playlists.len() + 2);
+        names.push("Default".to_string());
+        for playlist in &self.scenes.playlists {
+            push_playlist_name(&mut names, &playlist.name);
+        }
+        push_playlist_name(&mut names, &self.scenes.active_playlist);
+        names
+    }
+
+    /// The `scenes/listPlaylists` payload.
+    fn playlist_list_json(&self) -> Value {
+        json!({
+            "active": self.scenes.active_playlist,
+            "playlists": self.playlist_names(),
+        })
     }
 
     /// `scenes/hydrateScenes` (`scenes.js:2835-2899`).
@@ -407,6 +469,8 @@ impl Store {
         self.scenes.defaults_seeded = parsed.defaults_seeded;
         self.scenes.seeded_default_scenes = parsed.seeded_default_scenes;
         self.scenes.seeded_default_scene_ids = parsed.seeded_default_scene_ids;
+        self.scenes.active_playlist = parsed.active_playlist;
+        self.scenes.playlists = parsed.playlists;
         self.touch_scene_list();
 
         self.emit_scene_list();
@@ -688,25 +752,28 @@ impl Store {
             return Ok(false);
         };
         let mut performance = self.scenes.performance.clone();
-        if let Some(object) = performance.as_object_mut() {
-            // `writeStoredScenes`: runtime state is not persisted.
-            object.remove("currentSceneId");
-            if object.get("disabledCells").is_some() {
-                let row_names = normalize_row_names(object.get("rowNames"));
-                let disabled = normalize_disabled_cells_for_scenes(
-                    object.get("disabledCells"),
-                    &self.scenes.scenes,
-                    &row_names,
-                );
-                object.insert("disabledCells".to_string(), disabled_cells_json(&disabled));
-            }
+        // `writeStoredScenes`: runtime state is not persisted.
+        strip_current_scene_id(&mut performance);
+        if let Some(object) = performance.as_object_mut()
+            && object.get("disabledCells").is_some()
+        {
+            let row_names = normalize_row_names(object.get("rowNames"));
+            let disabled = normalize_disabled_cells_for_scenes(
+                object.get("disabledCells"),
+                &self.scenes.scenes,
+                &row_names,
+            );
+            object.insert("disabledCells".to_string(), disabled_cells_json(&disabled));
         }
+        let playlists: Vec<Value> = self.scenes.playlists.iter().map(stored_playlist).collect();
         let payload = json!({
             "version": SCENES_STORAGE_VERSION,
             "defaultsSeeded": self.scenes.defaults_seeded,
             "defaultsVersion": self.scenes.defaults_version,
             "seededDefaultScenes": self.scenes.seeded_default_scenes,
             "seededDefaultSceneIds": self.scenes.seeded_default_scene_ids,
+            "activePlaylist": self.scenes.active_playlist,
+            "playlists": playlists,
             "scenes": self.scenes.scenes,
             "performance": performance,
         });
@@ -1887,6 +1954,125 @@ impl Store {
         self.deltas.push("scenes/ADD_SCENE", scene.clone());
         self.persist_best_effort();
         Ok(scene)
+    }
+
+    /// `scenes/listPlaylists`: the active Playlist and every name in display
+    /// order.
+    pub fn list_playlists(&mut self) -> Result<Value, StoreError> {
+        Ok(self.playlist_list_json())
+    }
+
+    /// `scenes/createPlaylist`: stash the current active Playlist and switch to
+    /// a fresh, empty one.
+    ///
+    /// A blank or case-insensitive duplicate name is rejected with `null` and
+    /// leaves the active Playlist untouched.
+    pub fn create_playlist(&mut self, params: &Map<String, Value>) -> Result<Value, StoreError> {
+        let name = trimmed_str_param(params, "name");
+        if name.is_empty()
+            || playlist_name_taken(&self.scenes.active_playlist, &self.scenes.playlists, name)
+        {
+            return Ok(Value::Null);
+        }
+
+        self.install_active_playlist(PlaylistState {
+            name: name.to_string(),
+            scenes: Vec::new(),
+            performance: default_performance(),
+        });
+        self.commit_playlist_switch();
+        Ok(self.playlist_list_json())
+    }
+
+    /// `scenes/selectPlaylist`: swap the active Playlist with an inactive one.
+    ///
+    /// The stored `enabled` flag is kept but the live `currentSceneId` is
+    /// cleared, because the old Scene id is meaningless in another list. An
+    /// unknown name is rejected with `null`.
+    pub fn select_playlist(&mut self, params: &Map<String, Value>) -> Result<Value, StoreError> {
+        let requested = trimmed_str_param(params, "name");
+        if requested.eq_ignore_ascii_case(&self.scenes.active_playlist) {
+            return Ok(self.playlist_list_json());
+        }
+        let Some(index) = inactive_playlist_index(&self.scenes.playlists, requested) else {
+            return Ok(Value::Null);
+        };
+
+        let mut incoming = self.scenes.playlists.remove(index);
+        if let Some(object) = incoming.performance.as_object_mut() {
+            object.insert("currentSceneId".to_string(), Value::Null);
+        }
+        self.install_active_playlist(incoming);
+        self.commit_playlist_switch();
+        Ok(self.playlist_list_json())
+    }
+
+    /// `scenes/copySceneToPlaylist`: clone a Scene from the active Playlist
+    /// into another one with a fresh id.
+    ///
+    /// Unknown Scenes, unknown target Playlists and the active Playlist itself
+    /// are rejected with `null`.
+    pub fn copy_scene_to_playlist(
+        &mut self,
+        params: &Map<String, Value>,
+    ) -> Result<Value, StoreError> {
+        let scene_id = params
+            .get("sceneId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let playlist_name = trimmed_str_param(params, "playlist");
+        let Some(mut copy) = self
+            .scenes
+            .scenes
+            .iter()
+            .find(|scene| scene.get("id").and_then(Value::as_str) == Some(scene_id))
+            .cloned()
+        else {
+            return Ok(Value::Null);
+        };
+        if playlist_name.eq_ignore_ascii_case(&self.scenes.active_playlist) {
+            return Ok(Value::Null);
+        }
+        let Some(index) = inactive_playlist_index(&self.scenes.playlists, playlist_name) else {
+            return Ok(Value::Null);
+        };
+
+        if let Some(object) = copy.as_object_mut() {
+            object.insert("id".to_string(), json!(generate_scene_id()));
+        }
+        self.scenes.playlists[index].scenes.push(copy);
+        self.persist_best_effort();
+        Ok(json!(true))
+    }
+
+    /// Move the active Playlist out of the active slots, leaving them empty for
+    /// the caller to fill with the incoming Playlist.
+    fn take_active_playlist(&mut self) -> PlaylistState {
+        PlaylistState {
+            name: std::mem::take(&mut self.scenes.active_playlist),
+            scenes: std::mem::take(&mut self.scenes.scenes),
+            performance: std::mem::take(&mut self.scenes.performance),
+        }
+    }
+
+    /// Install `incoming` as the active Playlist, stashing the previous one at
+    /// the end of the inactive list.
+    fn install_active_playlist(&mut self, incoming: PlaylistState) {
+        let previous = self.take_active_playlist();
+        self.scenes.playlists.push(previous);
+        self.scenes.active_playlist = incoming.name;
+        self.scenes.scenes = incoming.scenes;
+        self.scenes.performance = incoming.performance;
+    }
+
+    /// Publish and persist a completed Playlist switch: the active Scene list
+    /// and performance config were replaced wholesale.
+    fn commit_playlist_switch(&mut self) {
+        self.performance.enabled = self.performance_enabled();
+        self.touch_scene_list();
+        self.emit_scene_list();
+        self.emit_performance();
+        self.persist_best_effort();
     }
 
     /// `scenes/moveScene` (`scenes.js:1911-1922`).
@@ -4256,6 +4442,114 @@ fn with_scene_timing(scene: &Value, performance: &Value) -> Value {
     Value::Object(document)
 }
 
+// ————————————————— Playlist helpers —————————————————
+
+/// A trimmed string action parameter (empty when absent).
+fn trimmed_str_param<'a>(params: &'a Map<String, Value>, key: &str) -> &'a str {
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+}
+
+/// Whether `name` already belongs to the active or an inactive Playlist
+/// (case-insensitive).
+fn playlist_name_taken(active: &str, playlists: &[PlaylistState], name: &str) -> bool {
+    active.eq_ignore_ascii_case(name) || inactive_playlist_index(playlists, name).is_some()
+}
+
+/// The index of an inactive Playlist by name (case-insensitive).
+fn inactive_playlist_index(playlists: &[PlaylistState], name: &str) -> Option<usize> {
+    playlists
+        .iter()
+        .position(|playlist| playlist.name.eq_ignore_ascii_case(name))
+}
+
+/// Append `name` to the display list unless it is already there
+/// (case-insensitive).
+fn push_playlist_name(names: &mut Vec<String>, name: &str) {
+    if !names
+        .iter()
+        .any(|existing| existing.eq_ignore_ascii_case(name))
+    {
+        names.push(name.to_string());
+    }
+}
+
+/// A Playlist as it is written to `scenes.json`, without the runtime
+/// `currentSceneId` (`writeStoredScenes`, `scenes.js:1660-1683`).
+fn stored_playlist(playlist: &PlaylistState) -> Value {
+    let mut performance = playlist.performance.clone();
+    strip_current_scene_id(&mut performance);
+    json!({
+        "name": playlist.name,
+        "scenes": playlist.scenes,
+        "performance": performance,
+    })
+}
+
+/// Remove a performance config's runtime `currentSceneId`.
+fn strip_current_scene_id(performance: &mut Value) {
+    if let Some(object) = performance.as_object_mut() {
+        object.remove("currentSceneId");
+    }
+}
+
+/// Normalise a stored Scene array against a Playlist's performance config.
+fn normalize_stored_scenes(entries: &[Value], performance: &Value) -> Vec<Value> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let normalized = modv_engine::scenes_playlist::normalize_scene_document(entry)?;
+            Some(with_scene_timing(&normalized, performance))
+        })
+        .collect()
+}
+
+/// Parse the additive `playlists` array of a `scenes.json` document.
+fn parse_stored_playlists(
+    object: &Map<String, Value>,
+    active_playlist: &str,
+) -> Vec<PlaylistState> {
+    let Some(entries) = object.get("playlists").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut playlists: Vec<PlaylistState> = Vec::new();
+    for entry in entries {
+        let Some(entry) = entry.as_object() else {
+            continue;
+        };
+        let Some(name) = entry
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+        // A non-active list cannot share the active or another inactive name
+        // (case-insensitive).
+        if playlist_name_taken(active_playlist, &playlists, name) {
+            continue;
+        }
+        let Some(scenes) = entry.get("scenes").and_then(Value::as_array) else {
+            continue;
+        };
+        let performance = entry
+            .get("performance")
+            .filter(|value| value.is_object())
+            .map(|stored| merge_performance(&default_performance(), stored))
+            .unwrap_or_else(default_performance);
+        playlists.push(PlaylistState {
+            name: name.to_string(),
+            scenes: normalize_stored_scenes(scenes, &performance),
+            performance,
+        });
+    }
+    playlists
+}
+
 /// Parse a `scenes.json` document (`hydrateScenes`, `scenes.js:2835-2899`).
 fn parse_stored_scenes(stored: &Value) -> Option<ParsedStoredScenes> {
     let object = stored.as_object()?;
@@ -4275,15 +4569,20 @@ fn parse_stored_scenes(stored: &Value) -> Option<ParsedStoredScenes> {
     // state: [`Store::hydrate_scenes`] keeps the live value instead of the
     // stored one, mirroring `currentSceneId: state.performance.currentSceneId`.
 
-    let mut scenes = Vec::new();
-    if let Some(entries) = object.get("scenes").and_then(Value::as_array) {
-        for entry in entries {
-            if let Some(normalized) = modv_engine::scenes_playlist::normalize_scene_document(entry)
-            {
-                scenes.push(with_scene_timing(&normalized, &performance));
-            }
-        }
-    }
+    let scenes = object
+        .get("scenes")
+        .and_then(Value::as_array)
+        .map(|entries| normalize_stored_scenes(entries, &performance))
+        .unwrap_or_default();
+
+    let active_playlist = object
+        .get("activePlaylist")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("Default")
+        .to_string();
+    let playlists = parse_stored_playlists(object, &active_playlist);
 
     let stored_version = object
         .get("defaultsVersion")
@@ -4330,6 +4629,8 @@ fn parse_stored_scenes(stored: &Value) -> Option<ParsedStoredScenes> {
     Some(ParsedStoredScenes {
         scenes,
         performance,
+        active_playlist,
+        playlists,
         defaults_version,
         defaults_seeded: stored_seeded || defaults_version > 0 || !seeded.is_empty(),
         seeded_default_scenes: seeded,
@@ -8530,5 +8831,359 @@ mod tests {
         assert!(delta.get("0").is_none());
         assert_eq!(delta["1"]["sceneId"], json!("scene-live"));
         assert_eq!(delta["1"]["groupId"], json!(rows[&1].1));
+    }
+
+    // ————————————————— Named Scene Playlists —————————————————
+    //
+    // A Playlist is a named set of Scenes. The store keeps every list beside
+    // the active one and exposes it through `scenes/listPlaylists`,
+    // `scenes/createPlaylist`, `scenes/selectPlaylist` and
+    // `scenes/copySceneToPlaylist`. `scenes_state().scenes` is always the
+    // ACTIVE playlist's Scene list.
+
+    #[test]
+    fn fresh_store_has_a_single_default_playlist() {
+        let mut store = Store::new();
+
+        let listed = store
+            .dispatch("scenes/listPlaylists", json!({}))
+            .expect("listPlaylists dispatches");
+
+        assert_eq!(
+            listed,
+            json!({ "active": "Default", "playlists": ["Default"] })
+        );
+    }
+
+    #[test]
+    fn create_playlist_switches_and_keeps_the_old_set() {
+        let mut store = Store::new();
+        let default_scene = store
+            .dispatch("scenes/addEmptyScene", json!({ "name": "Default Scene" }))
+            .expect("addEmptyScene dispatches");
+        let default_scene_id = default_scene["id"]
+            .as_str()
+            .expect("the new Scene has an id")
+            .to_string();
+
+        let created = store
+            .dispatch("scenes/createPlaylist", json!({ "name": "Chill" }))
+            .expect("createPlaylist dispatches");
+
+        assert_eq!(
+            created,
+            json!({ "active": "Chill", "playlists": ["Default", "Chill"] })
+        );
+        assert!(
+            store.scenes_state().scenes.is_empty(),
+            "a new Playlist starts with no Scenes: {:?}",
+            store.scenes_state().scenes
+        );
+
+        let back = store
+            .dispatch("scenes/selectPlaylist", json!({ "name": "Default" }))
+            .expect("selectPlaylist dispatches");
+
+        assert_eq!(
+            back,
+            json!({ "active": "Default", "playlists": ["Default", "Chill"] })
+        );
+        let ids: Vec<&str> = store
+            .scenes_state()
+            .scenes
+            .iter()
+            .filter_map(|scene| scene["id"].as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            vec![default_scene_id.as_str()],
+            "the Default Playlist kept its Scene"
+        );
+    }
+
+    #[test]
+    fn create_playlist_rejects_blank_and_duplicate_names() {
+        let mut store = Store::new();
+        store
+            .dispatch("scenes/addEmptyScene", json!({ "name": "Kept" }))
+            .expect("addEmptyScene dispatches");
+        let scene_count = store.scenes_state().scenes.len();
+
+        let blank = store
+            .dispatch("scenes/createPlaylist", json!({ "name": "  " }))
+            .expect("createPlaylist dispatches");
+        assert_eq!(blank, Value::Null, "a blank Playlist name is rejected");
+
+        let duplicate = store
+            .dispatch("scenes/createPlaylist", json!({ "name": "default" }))
+            .expect("createPlaylist dispatches");
+        assert_eq!(
+            duplicate,
+            Value::Null,
+            "a case-insensitive duplicate is rejected"
+        );
+
+        assert_eq!(
+            store.scenes_state().scenes.len(),
+            scene_count,
+            "a rejected creation does not switch the active list"
+        );
+        let listed = store
+            .dispatch("scenes/listPlaylists", json!({}))
+            .expect("listPlaylists dispatches");
+        assert_eq!(
+            listed,
+            json!({ "active": "Default", "playlists": ["Default"] }),
+            "a rejected creation does not change the Playlist names"
+        );
+    }
+
+    #[test]
+    fn select_playlist_ignores_unknown_names() {
+        let mut store = Store::new();
+        store
+            .dispatch("scenes/addEmptyScene", json!({ "name": "Kept" }))
+            .expect("addEmptyScene dispatches");
+        let scene_count = store.scenes_state().scenes.len();
+
+        let unknown = store
+            .dispatch("scenes/selectPlaylist", json!({ "name": "Nope" }))
+            .expect("selectPlaylist dispatches");
+
+        assert_eq!(unknown, Value::Null, "an unknown Playlist is rejected");
+        let listed = store
+            .dispatch("scenes/listPlaylists", json!({}))
+            .expect("listPlaylists dispatches");
+        assert_eq!(
+            listed,
+            json!({ "active": "Default", "playlists": ["Default"] }),
+            "the active Playlist is unchanged"
+        );
+        assert_eq!(
+            store.scenes_state().scenes.len(),
+            scene_count,
+            "the active list is unchanged"
+        );
+    }
+
+    #[test]
+    fn copy_scene_to_playlist_clones_with_a_fresh_id() {
+        let mut store = Store::new();
+        let mut source = saved_scene("scene-source", "Source Scene");
+        source["groups"] = json!([{
+            "id": "group-source",
+            "name": "Background",
+            "hidden": false,
+            "modules": ["module-source"],
+            "enabled": 1,
+            "alpha": 1,
+            "inherit": false,
+            "inheritFrom": -1,
+            "pipeline": false,
+            "clearing": true,
+            "compositeOperation": "normal",
+        }]);
+        source["modules"] = json!({
+            "module-source": {
+                "$id": "module-source",
+                "$moduleName": "Bands",
+                "meta": { "name": "Bands", "enabled": true },
+                "props": {},
+                "data": {},
+                "$props": {},
+            },
+        });
+        let source_groups = source["groups"].clone();
+        let source_modules = source["modules"].clone();
+        seed_scene(&mut store, source);
+
+        let created = store
+            .dispatch("scenes/createPlaylist", json!({ "name": "Chill" }))
+            .expect("createPlaylist dispatches");
+        assert_eq!(
+            created,
+            json!({ "active": "Chill", "playlists": ["Default", "Chill"] })
+        );
+        let back = store
+            .dispatch("scenes/selectPlaylist", json!({ "name": "Default" }))
+            .expect("selectPlaylist dispatches");
+        assert_eq!(back["active"], json!("Default"));
+
+        let copied = store
+            .dispatch(
+                "scenes/copySceneToPlaylist",
+                json!({ "sceneId": "scene-source", "playlist": "Chill" }),
+            )
+            .expect("copySceneToPlaylist dispatches");
+        assert_eq!(copied, json!(true));
+
+        let chill = store
+            .dispatch("scenes/selectPlaylist", json!({ "name": "Chill" }))
+            .expect("selectPlaylist dispatches");
+        assert_eq!(chill["active"], json!("Chill"));
+        {
+            let scenes = &store.scenes_state().scenes;
+            assert_eq!(scenes.len(), 1, "the copy is the only Scene in Chill");
+            let copy = &scenes[0];
+            assert_eq!(copy["name"], json!("Source Scene"));
+            assert_ne!(
+                copy["id"],
+                json!("scene-source"),
+                "the copy gets a fresh id"
+            );
+            assert_eq!(copy["groups"], source_groups, "the row payload is cloned");
+            assert_eq!(
+                copy["modules"], source_modules,
+                "the module payload is cloned"
+            );
+        }
+
+        // The source Playlist still holds only the original Scene.
+        let default = store
+            .dispatch("scenes/selectPlaylist", json!({ "name": "Default" }))
+            .expect("selectPlaylist dispatches");
+        assert_eq!(default["active"], json!("Default"));
+        assert_eq!(store.scenes_state().scenes.len(), 1);
+        assert_eq!(store.scenes_state().scenes[0]["id"], json!("scene-source"));
+
+        // A second copy produces another entry with its own id.
+        let again = store
+            .dispatch(
+                "scenes/copySceneToPlaylist",
+                json!({ "sceneId": "scene-source", "playlist": "Chill" }),
+            )
+            .expect("copySceneToPlaylist dispatches");
+        assert_eq!(again, json!(true));
+        store
+            .dispatch("scenes/selectPlaylist", json!({ "name": "Chill" }))
+            .expect("selectPlaylist dispatches");
+        let scenes = &store.scenes_state().scenes;
+        assert_eq!(scenes.len(), 2, "both copies are in Chill");
+        let ids: Vec<&str> = scenes
+            .iter()
+            .filter_map(|scene| scene["id"].as_str())
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1], "each copy has a distinct id: {ids:?}");
+    }
+
+    #[test]
+    fn copy_scene_to_playlist_rejects_invalid_targets() {
+        let mut store = Store::new();
+        seed_scene(&mut store, saved_scene("scene-source", "Source Scene"));
+        let created = store
+            .dispatch("scenes/createPlaylist", json!({ "name": "Chill" }))
+            .expect("createPlaylist dispatches");
+        assert_eq!(
+            created,
+            json!({ "active": "Chill", "playlists": ["Default", "Chill"] })
+        );
+        let back = store
+            .dispatch("scenes/selectPlaylist", json!({ "name": "Default" }))
+            .expect("selectPlaylist dispatches");
+        assert_eq!(back["active"], json!("Default"));
+
+        let unknown_scene = store
+            .dispatch(
+                "scenes/copySceneToPlaylist",
+                json!({ "sceneId": "missing", "playlist": "Chill" }),
+            )
+            .expect("copySceneToPlaylist dispatches");
+        assert_eq!(unknown_scene, Value::Null, "an unknown Scene is rejected");
+
+        let unknown_playlist = store
+            .dispatch(
+                "scenes/copySceneToPlaylist",
+                json!({ "sceneId": "scene-source", "playlist": "Nope" }),
+            )
+            .expect("copySceneToPlaylist dispatches");
+        assert_eq!(
+            unknown_playlist,
+            Value::Null,
+            "an unknown target Playlist is rejected"
+        );
+
+        let active_target = store
+            .dispatch(
+                "scenes/copySceneToPlaylist",
+                json!({ "sceneId": "scene-source", "playlist": "Default" }),
+            )
+            .expect("copySceneToPlaylist dispatches");
+        assert_eq!(
+            active_target,
+            Value::Null,
+            "copying into the active Playlist is rejected"
+        );
+
+        assert_eq!(
+            store.scenes_state().scenes.len(),
+            1,
+            "no copy landed in the active list"
+        );
+        store
+            .dispatch("scenes/selectPlaylist", json!({ "name": "Chill" }))
+            .expect("selectPlaylist dispatches");
+        assert!(
+            store.scenes_state().scenes.is_empty(),
+            "no copy landed in Chill either"
+        );
+    }
+
+    #[test]
+    fn playlists_persist_and_hydrate() {
+        let dir = temp_dir();
+        let path = dir.join("scenes.json");
+        let mut store = Store::new();
+        store.scenes_path = Some(path.clone());
+        seed_scene(&mut store, saved_scene("scene-default", "Default Scene"));
+
+        let created = store
+            .dispatch("scenes/createPlaylist", json!({ "name": "Chill" }))
+            .expect("createPlaylist dispatches");
+        assert_eq!(
+            created,
+            json!({ "active": "Chill", "playlists": ["Default", "Chill"] })
+        );
+        seed_scene(&mut store, saved_scene("scene-chill", "Chill Scene"));
+        let back = store
+            .dispatch("scenes/selectPlaylist", json!({ "name": "Default" }))
+            .expect("selectPlaylist dispatches");
+        assert_eq!(back["active"], json!("Default"));
+        store.persist_scenes().expect("persist scenes");
+
+        let stored: Value =
+            serde_json::from_slice(&fs::read(&path).expect("scenes.json was written"))
+                .expect("scenes.json is JSON");
+        assert!(
+            stored["scenes"].is_array(),
+            "the document keeps the additive top-level Scene list: {stored}"
+        );
+
+        let mut restored = Store::new();
+        restored.scenes_path = Some(path);
+        restored.hydrate_scenes().expect("hydrate scenes");
+
+        let listed = restored
+            .dispatch("scenes/listPlaylists", json!({}))
+            .expect("listPlaylists dispatches");
+        assert_eq!(
+            listed,
+            json!({ "active": "Default", "playlists": ["Default", "Chill"] })
+        );
+        assert_eq!(restored.scenes_state().scenes.len(), 1);
+        assert_eq!(
+            restored.scenes_state().scenes[0]["id"],
+            json!("scene-default")
+        );
+
+        let chill = restored
+            .dispatch("scenes/selectPlaylist", json!({ "name": "Chill" }))
+            .expect("selectPlaylist dispatches");
+        assert_eq!(chill["active"], json!("Chill"));
+        assert_eq!(restored.scenes_state().scenes.len(), 1);
+        assert_eq!(
+            restored.scenes_state().scenes[0]["name"],
+            json!("Chill Scene")
+        );
     }
 }

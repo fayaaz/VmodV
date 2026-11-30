@@ -20,7 +20,7 @@ use crate::model::{
     SceneCellView, SceneView, TimingUnit, performance_order_label, scene_preview_key, timing_hint,
 };
 use crate::panels::row_monitor::{RowMonitorDisplay, row_monitor_display};
-use crate::state::UiAction;
+use crate::state::{UiAction, UiState};
 use crate::theme;
 
 /// A cell address inside the Scenes grid.
@@ -741,7 +741,7 @@ fn draw_scene_column(
                 grid.scene_drop_target = Some(scene.id.clone());
             }
             let header = header.on_hover_text(if per_row {
-                "Apply this Scene. In performance mode each Group advances independently; APPLIED does not mean the whole column is live."
+                "Apply this Scene. In Auto mode each Group advances independently; APPLIED does not mean the whole column is live."
             } else {
                 "Apply this Scene. Drag to reorder columns; double-click to rename."
             });
@@ -1432,9 +1432,9 @@ fn row_label_menu(
     }
 }
 
-/// The start of the performance controls: the run toggle, Scene order and the
-/// timing unit. The shell places this and [`draw_timing_controls`] on the one
-/// header line.
+/// The start of the Auto mode controls: the run toggle, Playlist selector,
+/// Scene order and the timing unit. The shell places this and
+/// [`draw_timing_controls`] on the one header line.
 pub fn draw_performance_bar(
     ui: &mut egui::Ui,
     snapshot: &EngineSnapshot,
@@ -1443,17 +1443,125 @@ pub fn draw_performance_bar(
     performance_bar(ui, snapshot, actions);
 }
 
-/// Performance-mode run/order/unit controls.
-fn performance_bar(ui: &mut egui::Ui, snapshot: &EngineSnapshot, actions: &mut Vec<UiAction>) {
+/// The performance bar plus the [`UiState`]-held Playlist naming dialog.
+///
+/// The public [`draw_performance_bar`] keeps the pure `actions` API for callers
+/// (and tests) that do not own the UI state; this variant opens the dialog.
+pub fn draw_performance_bar_with_state(
+    ui: &mut egui::Ui,
+    snapshot: &EngineSnapshot,
+    state: &mut UiState,
+) {
+    let new_playlist = performance_bar(ui, snapshot, &mut state.actions);
+    if new_playlist {
+        state.playlist_name_draft = Some(String::new());
+    }
+}
+
+/// The `New Playlist` naming dialog. Drawn only while its draft is open.
+pub fn playlist_name_dialog(ctx: &egui::Context, snapshot: &EngineSnapshot, state: &mut UiState) {
+    let Some(draft) = state.playlist_name_draft.as_mut() else {
+        return;
+    };
+    let mut create = false;
+    let mut cancel = false;
+    egui::Window::new("New Playlist")
+        .id(egui::Id::unique("modv-window:new-playlist"))
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            let label = ui.label("Playlist name");
+            ui.add(
+                egui::TextEdit::singleline(draft)
+                    .desired_width(200.0)
+                    .hint_text("Playlist name"),
+            )
+            .labelled_by(label.id);
+            let name = draft.trim();
+            // The store rejects a duplicate too; this only disables the button
+            // so the user sees why nothing happens.
+            let duplicate = snapshot.playlists.is_active(name)
+                || snapshot
+                    .playlists
+                    .others()
+                    .any(|existing| existing.eq_ignore_ascii_case(name));
+            let valid = !name.is_empty() && !duplicate;
+            let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                if ui.add_enabled(valid, egui::Button::new("Create")).clicked() {
+                    create = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+            if enter && valid {
+                create = true;
+            }
+        });
+    if create {
+        let name = state.playlist_name_draft.take().unwrap_or_default();
+        state.push_action(
+            "scenes/createPlaylist",
+            serde_json::json!({ "name": name.trim() }),
+        );
+    } else if cancel {
+        state.playlist_name_draft = None;
+    }
+}
+
+/// The Auto mode run/order/unit controls. Returns whether `New Playlist` was
+/// clicked, so the state-aware wrapper can open the naming dialog.
+fn performance_bar(
+    ui: &mut egui::Ui,
+    snapshot: &EngineSnapshot,
+    actions: &mut Vec<UiAction>,
+) -> bool {
+    let mut new_playlist = false;
     let label = if snapshot.performance.enabled {
-        "Stop performance"
+        "Stop Auto mode"
     } else {
-        "Start performance"
+        "Start Auto mode"
     };
     if ui.button(label).clicked() {
         actions.push(UiAction::new(
             "scenes/setPerformanceEnabled",
             serde_json::json!({ "enabled": !snapshot.performance.enabled }),
+        ));
+    }
+    // The active Playlist, with the other Playlists and `New Playlist` in its
+    // dropdown. The engine owns the names; the UI only queues the choice.
+    let mut selected_playlist: Option<String> = None;
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new("Playlist")
+                .size(12.0)
+                .color(theme::MUTED),
+        );
+        egui::ComboBox::from_id_salt("performance-playlist")
+            .selected_text(&snapshot.playlists.active)
+            .width(84.0)
+            .show_ui(ui, |ui| {
+                for name in &snapshot.playlists.names {
+                    if ui
+                        .selectable_label(snapshot.playlists.is_active(name), name)
+                        .clicked()
+                    {
+                        selected_playlist = Some(name.clone());
+                    }
+                }
+                ui.separator();
+                if ui.button("New Playlist").clicked() {
+                    new_playlist = true;
+                }
+            });
+    });
+    if let Some(name) = selected_playlist
+        && !snapshot.playlists.is_active(&name)
+    {
+        actions.push(UiAction::new(
+            "scenes/selectPlaylist",
+            serde_json::json!({ "name": name }),
         ));
     }
     ui.separator();
@@ -1514,6 +1622,7 @@ fn performance_bar(ui: &mut egui::Ui, snapshot: &EngineSnapshot, actions: &mut V
             serde_json::json!({ "unit": selected_unit.as_str() }),
         ));
     }
+    new_playlist
 }
 
 /// The rest of the performance controls: the min/max/fade values and the
@@ -2149,9 +2258,9 @@ impl egui::Widget for CellEnableDot {
             painter.circle_stroke(centre, 5.5, Stroke::new(1.0, style.marker));
         }
         let label = if self.disabled {
-            "Enable this cell in performance mode"
+            "Enable this cell in Auto mode"
         } else {
-            "Disable this cell in performance mode"
+            "Disable this cell in Auto mode"
         };
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         response.on_hover_text(label)
@@ -2522,9 +2631,9 @@ fn scene_cell_menu(
         .add_enabled(
             !cell.is_empty(),
             egui::Button::new(if cell.disabled {
-                "Enable cell in performance mode"
+                "Enable cell in Auto mode"
             } else {
-                "Disable cell in performance mode"
+                "Disable cell in Auto mode"
             }),
         )
         .clicked()
@@ -2550,7 +2659,7 @@ fn scene_cell_menu(
     if ui
         .add_enabled(
             snapshot.performance.enabled,
-            egui::Button::new("Stop performance mode"),
+            egui::Button::new("Stop Auto mode"),
         )
         .clicked()
     {
@@ -2584,6 +2693,24 @@ fn scene_column_menu(
         actions.push(apply_scene_action(&scene.id));
         ui.close();
     }
+    // Copy this Scene into another Playlist. The active Playlist is omitted:
+    // the Scene is already in it, and the menu would have nothing to do.
+    ui.menu_button("Copy to Playlist", |ui| {
+        let others: Vec<&str> = snapshot.playlists.others().collect();
+        if others.is_empty() {
+            ui.add_enabled(false, egui::Button::new("No other Playlists"));
+        } else {
+            for name in others {
+                if ui.button(name).clicked() {
+                    actions.push(UiAction::new(
+                        "scenes/copySceneToPlaylist",
+                        serde_json::json!({ "sceneId": scene.id, "playlist": name }),
+                    ));
+                    ui.close();
+                }
+            }
+        }
+    });
     if ui.button("Rename Scene").clicked() {
         grid.begin_rename(scene);
         ui.close();

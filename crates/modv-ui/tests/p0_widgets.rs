@@ -86,13 +86,13 @@ fn the_performance_header_controls_share_one_line() {
 
     assert_shared_header_line(
         &harness,
-        &["Start performance", "min", "max", "fade", "Open output"],
+        &["Start Auto mode", "min", "max", "fade", "Open output"],
     );
 
     // `Open output` stays pinned to the right and the controls must not run
     // underneath it even at the narrowest supported shell width.
     let open = harness.get_by_label("Open output").rect();
-    for label in ["Start performance", "min", "max", "fade"] {
+    for label in ["Start Auto mode", "min", "max", "fade"] {
         let rect = harness.get_by_label(label).rect();
         assert!(
             rect.right() <= open.left(),
@@ -129,11 +129,11 @@ fn the_running_performance_header_keeps_the_chip_on_the_same_line() {
     assert_shared_header_line(
         &harness,
         &[
-            "Stop performance",
+            "Stop Auto mode",
             "min",
             "max",
             "fade",
-            "PERFORMANCE",
+            "AUTO MODE",
             "Open output",
         ],
     );
@@ -143,7 +143,7 @@ fn the_running_performance_header_keeps_the_chip_on_the_same_line() {
     );
 
     let open = harness.get_by_label("Open output").rect();
-    let chip = harness.get_by_label("PERFORMANCE").rect();
+    let chip = harness.get_by_label("AUTO MODE").rect();
     let hint_rect = harness
         .query_all_by_value(&hint)
         .next()
@@ -151,7 +151,7 @@ fn the_running_performance_header_keeps_the_chip_on_the_same_line() {
         .expect("the hint has a rect");
     assert!(
         hint_rect.right() <= chip.left(),
-        "the header must not run under the PERFORMANCE chip: hint {hint_rect:?}, chip {chip:?}"
+        "the header must not run under the AUTO MODE chip: hint {hint_rect:?}, chip {chip:?}"
     );
     assert!(
         chip.right() <= open.left(),
