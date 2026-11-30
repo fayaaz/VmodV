@@ -2485,6 +2485,7 @@ impl VmodvApp {
         let Some(group_id) = action.payload.get("groupId").and_then(Value::as_str) else {
             return;
         };
+        let position = action.payload.get("position").and_then(Value::as_u64);
         match self.store.dispatch(
             "modules/makeActiveModule",
             serde_json::json!({ "moduleName": module_name }),
@@ -2499,10 +2500,11 @@ impl VmodvApp {
                     self.record_error(format!("module {module_name} has no id"));
                     return;
                 }
-                if let Err(error) = self.store.dispatch(
-                    "groups/ADD_MODULE_TO_GROUP",
-                    serde_json::json!({ "groupId": group_id, "moduleId": module_id }),
-                ) {
+                let mut params = serde_json::json!({ "groupId": group_id, "moduleId": module_id });
+                if let Some(position) = position {
+                    params["position"] = Value::from(position);
+                }
+                if let Err(error) = self.store.dispatch("groups/ADD_MODULE_TO_GROUP", params) {
                     self.record_error(format!("addModuleToGroup failed: {error}"));
                 } else {
                     self.ui_state.selected_module = Some(module_id);

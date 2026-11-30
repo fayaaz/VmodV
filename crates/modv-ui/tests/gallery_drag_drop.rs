@@ -43,6 +43,21 @@ fn group(id: &str, name: &str) -> GroupView {
     }
 }
 
+fn module(id: &str, name: &str, group_id: &str) -> ModuleView {
+    ModuleView {
+        id: id.to_string(),
+        module_name: name.to_string(),
+        group_id: group_id.to_string(),
+        enabled: true,
+        alpha: 1.0,
+        alpha_input_id: None,
+        composite_operation: "normal".to_string(),
+        composite_operation_input_id: None,
+        module_type: "shader".to_string(),
+        props: Vec::new(),
+    }
+}
+
 fn snapshot() -> EngineSnapshot {
     EngineSnapshot {
         groups: vec![group("group-a", "Background"), group("group-b", "Group B")],
@@ -58,19 +73,28 @@ fn snapshot_with_module() -> EngineSnapshot {
     groups[0].module_ids.push("bands-1".to_string());
     EngineSnapshot {
         groups,
-        modules: vec![ModuleView {
-            id: "bands-1".to_string(),
-            module_name: "Bands".to_string(),
-            group_id: "group-a".to_string(),
-            enabled: true,
-            alpha: 1.0,
-            alpha_input_id: None,
-            composite_operation: "normal".to_string(),
-            composite_operation_input_id: None,
-            module_type: "shader".to_string(),
-            props: Vec::new(),
-        }],
+        modules: vec![module("bands-1", "Bands", "group-a")],
         registered: vec![meta("Bands"), meta("Ball")],
+        ..Default::default()
+    }
+}
+
+/// A Group with three module rows, giving Gallery drops four insertion gaps.
+fn snapshot_with_three_modules() -> EngineSnapshot {
+    let mut groups = vec![group("group-a", "Background"), group("group-b", "Group B")];
+    groups[0].module_ids.extend(
+        ["bands-1", "ball-1", "bars-1"]
+            .into_iter()
+            .map(str::to_string),
+    );
+    EngineSnapshot {
+        groups,
+        modules: vec![
+            module("bands-1", "Bands", "group-a"),
+            module("ball-1", "Ball", "group-a"),
+            module("bars-1", "Bars", "group-a"),
+        ],
+        registered: vec![meta("Bands"), meta("Ball"), meta("Bars")],
         ..Default::default()
     }
 }
@@ -164,7 +188,8 @@ fn dropping_on_a_groups_module_strip_queues_the_add_action() {
 
     // The row under "Background" belongs to Group A's module strip; the Group
     // already has Bands, and the drop still queues the same action so the
-    // engine decides what a duplicate means.
+    // engine decides what a duplicate means. A row centre is its midpoint, so
+    // it resolves to the gap below that row.
     let strip = harness.get_by_label("Bands  (bands-1)").rect().center();
     let tile = harness.get_by_label("Bands").rect().center();
     drag(&mut harness, tile, strip);
@@ -173,7 +198,74 @@ fn dropping_on_a_groups_module_strip_queues_the_add_action() {
     assert_eq!(actions.len(), 1, "one action queued: {actions:?}");
     assert_eq!(
         actions[0].payload,
-        serde_json::json!({ "moduleName": "Bands", "groupId": "group-a" })
+        serde_json::json!({
+            "moduleName": "Bands",
+            "groupId": "group-a",
+            "position": 1,
+        })
+    );
+}
+
+#[test]
+fn gallery_drops_on_module_rows_queue_the_pointer_resolved_gap() {
+    for expected_position in [0, 1, 3] {
+        let mut harness = harness_for(snapshot_with_three_modules(), None);
+        harness.run();
+
+        let bands = harness.get_by_label("Bands  (bands-1)").rect();
+        let ball = harness.get_by_label("Ball  (ball-1)").rect();
+        let bars = harness.get_by_label("Bars  (bars-1)").rect();
+        assert!(
+            bands.center().y < ball.center().y && ball.center().y < bars.center().y,
+            "the fixture rows are ordered Bands, Ball, Bars"
+        );
+        let target = match expected_position {
+            // Upper half of the first row inserts above it.
+            0 => egui::pos2(bands.center().x, bands.top() + 2.0),
+            // Lower half of the first row inserts below it.
+            1 => egui::pos2(bands.center().x, bands.bottom() - 2.0),
+            // The slot below the last row appends at the three-row boundary.
+            3 => egui::pos2(bars.center().x, bars.bottom() + 3.0),
+            _ => unreachable!("only the requested Gallery drop gaps are tested"),
+        };
+        let tile = harness.get_by_label("Bands").rect().center();
+
+        drag(&mut harness, tile, target);
+
+        let actions = harness.state_mut().take_actions();
+        assert_eq!(
+            actions.len(),
+            1,
+            "one action queued for gap {expected_position} at {target:?}: {actions:?}"
+        );
+        assert_eq!(actions[0].action, "ui/addModuleToGroup");
+        assert_eq!(
+            actions[0].payload,
+            serde_json::json!({
+                "moduleName": "Bands",
+                "groupId": "group-a",
+                "position": expected_position,
+            }),
+            "drop at {target:?} should resolve to gap {expected_position}"
+        );
+    }
+}
+
+#[test]
+fn a_header_drop_still_appends_to_its_own_group_when_the_previous_one_has_rows() {
+    let mut harness = harness_for(snapshot_with_three_modules(), Some("group-a"));
+    harness.run();
+
+    let tile = harness.get_by_label("Bands").rect().center();
+    let target = harness.get_by_label("Group B").rect().center();
+    drag(&mut harness, tile, target);
+
+    let actions = harness.state_mut().take_actions();
+    assert_eq!(actions.len(), 1, "one action queued: {actions:?}");
+    assert_eq!(
+        actions[0].payload,
+        serde_json::json!({ "moduleName": "Bands", "groupId": "group-b" }),
+        "the previous Group's append allowance must not swallow a header drop"
     );
 }
 

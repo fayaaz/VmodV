@@ -10,7 +10,7 @@ use egui::{
 };
 
 use crate::file_dialog::{FileDialogAction, file_dialog_window, profile_dialog_window};
-use crate::gallery_drag::{GalleryDrag, gallery_drop_action};
+use crate::gallery_drag::{GalleryDrag, gallery_drop_action, gallery_drop_action_at};
 use crate::group_drag::GroupDrag;
 use crate::help::HelpTopic;
 use crate::layout::{
@@ -1045,7 +1045,7 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                         // Header, selected-Group controls and the module strip
                         // all accept a Gallery module dropped from the Gallery.
                         let drop_rect = header.response.rect.union(modules.response.rect);
-                        gallery_drop_target(ui, drop_rect, &group.id, state);
+                        gallery_drop_target(ui, drop_rect, &group.id, &modules.inner, state);
                         // Dragging a module row inside the block: a row gap
                         // inserts above/below it, the rest of the block appends.
                         module_group_drop_target(ui, drop_rect, &group.id, &modules.inner, state);
@@ -1140,10 +1140,27 @@ fn help_frame(ui: &mut egui::Ui, state: &UiState) {
 /// pointer release queue the same `ui/addModuleToGroup` action as the tile's
 /// double-click path. The whole block rect (header plus module strip) accepts
 /// the drop, including inside the scrolling Groups list.
-fn gallery_drop_target(ui: &egui::Ui, rect: egui::Rect, group_id: &str, state: &mut UiState) {
-    if !egui::DragAndDrop::has_payload_of_type::<GalleryDrag>(ui.ctx())
-        || !ui.rect_contains_pointer(rect)
-    {
+///
+/// The module rows own the drop first: the pointer's y resolves to a row gap,
+/// so a Gallery tile can be placed anywhere in the Group rather than only
+/// appended. The rest of the block (header, controls, empty Group) appends
+/// without a `position`, which the shell turns into an engine append.
+fn gallery_drop_target(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    group_id: &str,
+    rows: &[egui::Rect],
+    state: &mut UiState,
+) {
+    if !egui::DragAndDrop::has_payload_of_type::<GalleryDrag>(ui.ctx()) {
+        return;
+    }
+    // The rows' span is checked before the block so the append slot just below
+    // the last row stays with this Group and cannot fall into the next one.
+    if gallery_rows_drop_target(ui, rows, group_id, state) {
+        return;
+    }
+    if !ui.rect_contains_pointer(rect) {
         return;
     }
     let Some(payload) = egui::DragAndDrop::payload::<GalleryDrag>(ui.ctx()) else {
@@ -1162,6 +1179,48 @@ fn gallery_drop_target(ui: &egui::Ui, rect: egui::Rect, group_id: &str, state: &
     } else {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
     }
+}
+
+/// Resolve a Gallery drop against a Group's module rows: the pointer's y picks
+/// the insertion gap, the nearest row half is tinted and an accent line marks
+/// the exact gap. Returns whether the rows claimed the pointer.
+///
+/// The span reaches one `item_spacing.y` below the last row: that gap is this
+/// Group's append slot, and egui puts exactly the same spacing between its
+/// block and the next Group's header. The four-pixel floor keeps the slot
+/// usable in themes that shrink the spacing; a release deeper in the header is
+/// still outside the span and targets its own Group.
+fn gallery_rows_drop_target(
+    ui: &egui::Ui,
+    rows: &[egui::Rect],
+    group_id: &str,
+    state: &mut UiState,
+) -> bool {
+    let Some(span) = module_rows_span(rows) else {
+        return false;
+    };
+    let allowance = ui.spacing().item_spacing.y.max(4.0);
+    let span = egui::Rect::from_min_max(span.min, egui::pos2(span.max.x, span.max.y + allowance));
+    if !ui.rect_contains_pointer(span) {
+        return false;
+    }
+    let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) else {
+        return false;
+    };
+
+    let gap = insertion_index(rows, pointer.y);
+    paint_row_insertion_marker(ui, rows, gap);
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+
+    if ui.input(|input| input.pointer.any_released()) {
+        // Consume the payload so neither the Group block nor a later frame can
+        // answer the same release twice.
+        let released = egui::DragAndDrop::take_payload::<GalleryDrag>(ui.ctx());
+        if let Some(action) = gallery_drop_action_at(released.as_deref(), Some(group_id), gap) {
+            state.actions.push(action);
+        }
+    }
+    true
 }
 
 /// The Group drop-target affordance: a translucent accent wash, an accent
@@ -1371,25 +1430,7 @@ fn module_rows_drop_target(
     };
 
     let gap = insertion_index(rows, pointer.y);
-    let (highlight, line_y) = if gap == 0 {
-        let row = rows[0];
-        (
-            egui::Rect::from_min_max(row.min, egui::pos2(row.right(), row.center().y)),
-            row.top(),
-        )
-    } else {
-        let row = rows[gap - 1];
-        (
-            egui::Rect::from_min_max(egui::pos2(row.left(), row.center().y), row.max),
-            row.bottom(),
-        )
-    };
-    ui.painter().rect_filled(
-        highlight,
-        CornerRadius::same(0),
-        theme::ACCENT.gamma_multiply(0.14),
-    );
-    paint_module_insertion_line(ui, ui.max_rect().x_range(), line_y);
+    paint_row_insertion_marker(ui, rows, gap);
     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
 
     if ui.input(|input| input.pointer.any_released()) {
@@ -1454,6 +1495,44 @@ fn paint_module_insertion_line(ui: &egui::Ui, x: egui::Rangef, y: f32) {
     let painter = ui.painter();
     painter.hline(x, y, Stroke::new(2.0, theme::ACCENT));
     painter.circle_filled(egui::pos2(x.min + 2.0, y), 2.5, theme::ACCENT);
+}
+
+/// Paint the shared insertion affordance for a row gap: a tinted nearest row
+/// half and the accent line across the strip. Both drag types use it; only the
+/// cursor icon and the action queued on release differ.
+///
+/// `rows` must be non-empty and `gap` in `0..=rows.len()`, as resolved by
+/// [`insertion_index`]. Both callers first require [`module_rows_span`], which
+/// is `None` for an empty Group.
+fn paint_row_insertion_marker(ui: &egui::Ui, rows: &[egui::Rect], gap: usize) {
+    let (highlight, line_y) = module_insertion_marker(rows, gap);
+    ui.painter().rect_filled(
+        highlight,
+        CornerRadius::same(0),
+        theme::ACCENT.gamma_multiply(0.14),
+    );
+    paint_module_insertion_line(ui, ui.max_rect().x_range(), line_y);
+}
+
+/// The tinted row half and the insertion-line y for `gap`: gap 0 tints the
+/// upper half of the first row, any other gap tints the lower half of the row
+/// above it (`gap == rows.len()` therefore tints the last row). Shared by the
+/// Module-row drag and Gallery row drops. See [`paint_row_insertion_marker`]
+/// for the non-empty/`gap` precondition.
+fn module_insertion_marker(rows: &[egui::Rect], gap: usize) -> (egui::Rect, f32) {
+    if gap == 0 {
+        let row = rows[0];
+        (
+            egui::Rect::from_min_max(row.min, egui::pos2(row.right(), row.center().y)),
+            row.top(),
+        )
+    } else {
+        let row = rows[gap - 1];
+        (
+            egui::Rect::from_min_max(egui::pos2(row.left(), row.center().y), row.max),
+            row.bottom(),
+        )
+    }
 }
 
 /// The rect covering every row and the small gaps between them, so a pointer
