@@ -357,4 +357,96 @@ mod tests {
         control.set_value(2.0);
         assert!((control.normalized() - 1.0).abs() < 1e-6);
     }
+
+    #[test]
+    fn normalized_handles_a_zero_or_reversed_span() {
+        let control = RangeControl::new("gain", 1.0, 1.0, 1.0, 0.001);
+        assert_eq!(control.normalized(), 0.0, "a zero span has no position");
+
+        // min > max still maps monotonically between the endpoints.
+        let mut control = RangeControl::new("gain", 1.0, 2.0, 0.0, 0.001);
+        assert!((control.normalized() - 0.5).abs() < 1e-6);
+        control.set_value(0.0);
+        assert!((control.normalized() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn set_value_ignores_non_finite_values() {
+        let mut control = RangeControl::new("gain", 0.5, 0.0, 2.0, 0.001);
+        assert!(!control.set_value(f64::INFINITY));
+        assert!(!control.set_value(f64::NEG_INFINITY));
+        assert!(!control.set_value(f64::NAN));
+        assert_eq!(control.value, 0.5);
+    }
+
+    #[test]
+    fn commit_text_reports_empty_unit_only_and_non_finite_input() {
+        let mut control = RangeControl::new("gain", 0.5, 0.0, 2.0, 0.001).with_unit("dB");
+
+        control.begin_edit();
+        control.text = "   ".to_string();
+        assert_eq!(control.commit_text(), Err("enter a number".to_string()));
+        assert!(control.editing, "empty input keeps the field open");
+
+        control.text = "dB".to_string();
+        assert_eq!(control.commit_text(), Err("enter a number".to_string()));
+
+        control.text = "inf".to_string();
+        assert_eq!(
+            control.commit_text(),
+            Err("value must be finite".to_string())
+        );
+
+        control.text = "NaN".to_string();
+        assert_eq!(
+            control.commit_text(),
+            Err("value must be finite".to_string())
+        );
+        assert_eq!(control.value, 0.5);
+    }
+
+    #[test]
+    fn commit_text_can_report_an_unchanged_value() {
+        let mut control = RangeControl::new("gain", 0.5, 0.0, 2.0, 0.001);
+        control.begin_edit();
+        control.text = "0.5".to_string();
+        assert_eq!(control.commit_text(), Ok(false));
+        assert!(!control.editing);
+        assert!(control.error.is_none());
+    }
+
+    #[test]
+    fn begin_edit_prefills_the_trimmed_value_and_cancel_clears_the_error() {
+        let mut control = RangeControl::new("gain", 1.5, 0.0, 2.0, 0.001).with_unit("dB");
+        control.begin_edit();
+        assert_eq!(control.text, "1.5");
+        assert!(control.editing);
+
+        control.text = "nope".to_string();
+        assert!(control.commit_text().is_err());
+        assert!(control.error.is_some());
+        control.cancel_edit();
+        assert!(!control.editing);
+        assert!(control.error.is_none());
+    }
+
+    #[test]
+    fn display_value_uses_the_step_precision_and_unit_forms() {
+        // Step >= 1 rounds to whole numbers; 0.01 keeps two decimals; 0.001
+        // keeps three. Trailing zeros are trimmed either way.
+        let whole = RangeControl::new("gain", 1.6, 0.0, 2.0, 1.0);
+        assert_eq!(whole.display_value(), "2");
+
+        let hundredths = RangeControl::new("gain", 1.25, 0.0, 2.0, 0.01);
+        assert_eq!(hundredths.display_value(), "1.25");
+
+        let thousandths = RangeControl::new("gain", 1.5, 0.0, 2.0, 0.001);
+        assert_eq!(thousandths.display_value(), "1.5");
+
+        let percent = RangeControl::new("mix", 42.0, 0.0, 100.0, 0.01).with_unit("%");
+        assert_eq!(percent.display_value(), "42%");
+
+        let unit = RangeControl::new("gain", 1.5, 0.0, 2.0, 0.01).with_unit("dB");
+        assert_eq!(unit.display_value(), "1.5 dB");
+    }
 }

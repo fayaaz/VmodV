@@ -10,6 +10,7 @@ mod gpu_test;
 // Platform-neutral core: the WebAssembly shell (`modv-web`) composes these
 // with browser I/O; the desktop shell composes them with winit/media/control
 // sockets.
+mod civil;
 pub mod compositor;
 pub mod module_preview;
 pub mod module_registry;

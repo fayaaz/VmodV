@@ -964,9 +964,23 @@ mod tests {
 
         bands.update(0.0, &input);
         let payload = bands.update(0.1, &input);
+        let gain = 1.0 / bands.max_level;
 
-        assert_eq!(payload.raw.bands.len(), 3);
-        assert_eq!(payload.raw.lanes.len(), 12);
-        assert_eq!(payload.raw.cells.len(), 16);
+        // The payload's `raw` fields are the internal bands/lanes/cells with
+        // the AGC gain divided back out, then clamped — assert the arithmetic
+        // rather than the (compile-time) array lengths.
+        for (raw, linear) in payload.raw.bands.iter().zip(bands.bands) {
+            assert!((raw - (linear / gain).clamp(0.0, 1.0)).abs() < 1e-6);
+        }
+        for (raw, lane) in payload.raw.lanes.iter().zip(bands.lanes) {
+            assert!((raw - (lane / gain).clamp(0.0, 1.0)).abs() < 1e-6);
+        }
+        for (raw, cell) in payload.raw.cells.iter().zip(bands.grid) {
+            assert!((raw - (cell / gain).clamp(0.0, 1.0)).abs() < 1e-6);
+        }
+        assert!(
+            payload.raw.bands[0] < payload.bands[0],
+            "the raw signal is quieter than the AGC-normalised one for quiet material"
+        );
     }
 }

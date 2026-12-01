@@ -79,6 +79,72 @@ fn isf_uniform_bytes_follow_the_layout_offsets() {
 }
 
 #[test]
+fn isf_time_delta_tracks_the_tick_not_the_absolute_clock() {
+    let layout = r#"{
+        "size": 8,
+        "members": [
+            {"name": "TIME", "kind": "float", "source": "time", "offset": 0},
+            {"name": "TIMEDELTA", "kind": "float", "source": "timeDelta", "offset": 4}
+        ]
+    }"#;
+    let mut runtime = PreviewRuntime::new(640, 360, 120.0);
+
+    runtime.set_time(2.5);
+    runtime.tick(0.25);
+    let bytes = runtime.isf_uniform_bytes(layout, "[]").unwrap();
+    assert_eq!(f32_at(&bytes, 0), 2.75, "time advances by the tick");
+    assert_eq!(
+        f32_at(&bytes, 4),
+        0.25,
+        "timeDelta is the tick, not the clock"
+    );
+
+    runtime.tick(0.0);
+    let bytes = runtime.isf_uniform_bytes(layout, "[]").unwrap();
+    assert_eq!(f32_at(&bytes, 4), 0.0);
+
+    // A seek resets the delta, and non-finite ticks do not poison the clock.
+    runtime.set_time(9.0);
+    runtime.tick(f32::NAN);
+    let bytes = runtime.isf_uniform_bytes(layout, "[]").unwrap();
+    assert_eq!(f32_at(&bytes, 0), 9.0);
+    assert_eq!(f32_at(&bytes, 4), 0.0);
+}
+
+#[test]
+fn isf_uniform_sources_cover_the_engine_fields_and_reject_out_of_range_offsets() {
+    let layout = r#"{
+        "size": 48,
+        "members": [
+            {"name": "DATE", "kind": "vec4", "source": "date", "offset": 0},
+            {"name": "IMAGE_SIZE", "kind": "vec2", "source": "imageSize:inputImage", "offset": 16},
+            {"name": "IMAGE_RECT", "kind": "vec4", "source": "imageRect:inputImage", "offset": 24},
+            {"name": "FLIP", "kind": "float", "source": "imageFlip:inputImage", "offset": 44}
+        ]
+    }"#;
+    let mut runtime = PreviewRuntime::new(320, 180, 120.0);
+    runtime.set_time(3.0);
+    runtime.tick(0.0);
+
+    let bytes = runtime.isf_uniform_bytes(layout, "[]").unwrap();
+    assert_eq!(f32_at(&bytes, 0), 2026.0);
+    assert_eq!(f32_at(&bytes, 4), 10.0);
+    assert_eq!(f32_at(&bytes, 8), 2.0);
+    assert_eq!(f32_at(&bytes, 12), 3.0);
+    assert_eq!(f32_at(&bytes, 16), 320.0);
+    assert_eq!(f32_at(&bytes, 20), 180.0);
+    assert_eq!(f32_at(&bytes, 24), 0.0);
+    assert_eq!(f32_at(&bytes, 32), 320.0);
+    assert_eq!(f32_at(&bytes, 36), 180.0);
+    assert_eq!(f32_at(&bytes, 44), 0.0);
+
+    let outside = r#"{"size": 4, "members": [
+        {"name": "BAD", "kind": "float", "source": "time", "offset": 4}
+    ]}"#;
+    assert!(runtime.isf_uniform_bytes(outside, "[]").is_err());
+}
+
+#[test]
 fn prop_bytes_use_one_16_byte_slot_per_prop() {
     let props = r#"[{"name": "scale", "default": 1.5}, {"name": "colour", "default": [0.1, 0.2, 0.3, 1.0]}]"#;
     let runtime = PreviewRuntime::new(640, 360, 120.0);
@@ -87,6 +153,31 @@ fn prop_bytes_use_one_16_byte_slot_per_prop() {
     assert_eq!(f32_at(&bytes, 0), 1.5);
     assert_eq!(f32_at(&bytes, 16), 0.1);
     assert_eq!(f32_at(&bytes, 28), 1.0);
+}
+
+#[test]
+fn prop_bytes_cover_bools_arrays_and_unknown_defaults() {
+    let props = r#"[
+        {"default": true},
+        {"default": false},
+        {"default": [0.5, 1.5]},
+        {"default": [1.0, 2.0, 3.0, 4.0, 5.0]},
+        {"default": null},
+        {"default": "text"}
+    ]"#;
+    let runtime = PreviewRuntime::new(640, 360, 120.0);
+    let bytes = runtime.prop_bytes(props).unwrap();
+    assert_eq!(bytes.len(), 96);
+    assert_eq!(u32_at(&bytes, 0), 1, "true is a u32 one");
+    assert_eq!(u32_at(&bytes, 16), 0, "false is a u32 zero");
+    assert_eq!(f32_at(&bytes, 32), 0.5);
+    assert_eq!(f32_at(&bytes, 36), 1.5);
+    // Only the first four lanes of a longer array are copied.
+    assert_eq!(f32_at(&bytes, 48), 1.0);
+    assert_eq!(f32_at(&bytes, 60), 4.0);
+    assert_eq!(&bytes[64..96], &[0u8; 32], "unknown defaults stay zero");
+    assert!(runtime.prop_bytes("{}").is_err());
+    assert_eq!(runtime.prop_bytes("[]").unwrap().len(), 0);
 }
 
 #[test]

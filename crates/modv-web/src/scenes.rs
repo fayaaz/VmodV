@@ -464,14 +464,27 @@ impl SceneLibrary {
     }
 
     /// `scenes/updateSceneTiming`.
+    ///
+    /// Values are in the active performance unit and run through the same
+    /// normalisation as the desktop store: a minimum of at least one second
+    /// (one bar), a maximum above it, and non-finite input written as zero.
     pub fn set_timing(&mut self, scene_id: &str, min: f64, max: f64) -> bool {
+        if self.find(scene_id).is_none() {
+            return false;
+        }
+        let candidate = json!({
+            "timingOverride": true,
+            "minSeconds": json_number(min),
+            "maxSeconds": json_number(max),
+        });
+        let timing = normalize_scene_timing_values(Some(&candidate), Some(&self.performance));
         let Some(scene) = self.find_mut(scene_id) else {
             return false;
         };
         if let Some(object) = scene.as_object_mut() {
             object.insert("timingOverride".to_string(), json!(true));
-            object.insert("minSeconds".to_string(), json_number(min));
-            object.insert("maxSeconds".to_string(), json_number(max));
+            object.insert("minSeconds".to_string(), json_number(timing.min));
+            object.insert("maxSeconds".to_string(), json_number(timing.max));
         }
         true
     }
@@ -2064,4 +2077,346 @@ fn create_bpm_tween_link(
         "max": json_number(link.range.max),
     });
     build.input_links.insert(target.input_id.clone(), value);
+}
+
+#[cfg(test)]
+mod tests {
+    //! Pure `SceneLibrary` coverage. The browser has no Store, so this module
+    //! owns the persistence/mutation rules the wasm shell relies on.
+
+    use super::*;
+    use serde_json::json;
+
+    fn name_of(library: &SceneLibrary, id: &str) -> String {
+        library
+            .find(id)
+            .and_then(|scene| scene.get("name"))
+            .and_then(Value::as_str)
+            .expect("the Scene has a name")
+            .to_string()
+    }
+
+    #[test]
+    fn an_empty_library_has_no_scenes_and_the_default_performance() {
+        let library = SceneLibrary::empty();
+
+        assert!(library.scenes().is_empty());
+        assert!(library.views().is_empty());
+        assert_eq!(library.row_count(), 0);
+        assert_eq!(library.current_scene_id(), None);
+        assert_eq!(library.next_id(), 0);
+
+        let performance = library.performance();
+        assert_eq!(performance["enabled"], false);
+        assert_eq!(performance["minSeconds"], 8.0);
+        assert_eq!(performance["maxSeconds"], 24.0);
+        assert_eq!(performance["timingUnit"], "seconds");
+    }
+
+    #[test]
+    fn add_empty_mints_unique_ids_and_unique_names() {
+        let mut library = SceneLibrary::empty();
+
+        let first = library.add_empty(Some("My Scene"));
+        let second = library.add_empty(Some("my scene"));
+        let third = library.add_empty(Some("   "));
+        let fourth = library.add_empty(None);
+
+        let ids = [&first, &second, &third, &fourth];
+        assert_eq!(
+            ids.iter().collect::<HashSet<_>>().len(),
+            4,
+            "every Scene gets its own id"
+        );
+        assert_eq!(name_of(&library, &first), "My Scene");
+        assert_ne!(
+            name_of(&library, &second).to_ascii_lowercase(),
+            "my scene",
+            "a duplicate name falls back to a generated one"
+        );
+        assert!(name_of(&library, &third).starts_with("Scene "));
+        assert!(name_of(&library, &fourth).starts_with("Scene "));
+        assert_eq!(library.next_id(), 4);
+    }
+
+    #[test]
+    fn add_empty_uses_the_performance_timing_as_the_new_scene_default() {
+        let mut library = SceneLibrary::empty();
+        library.update_performance(
+            &json!({ "minSeconds": 3, "maxSeconds": 9 })
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+
+        let id = library.add_empty(None);
+        let scene = library.find(&id).expect("scene");
+
+        assert_eq!(scene["minSeconds"], 3.0);
+        assert_eq!(scene["maxSeconds"], 9.0);
+        assert_eq!(scene["timingOverride"], false);
+    }
+
+    #[test]
+    fn rename_trims_and_rejects_empty_duplicate_or_unknown() {
+        let mut library = SceneLibrary::empty();
+        let first = library.add_empty(Some("Alpha"));
+        let second = library.add_empty(Some("Beta"));
+
+        assert!(library.rename(&first, "  Gamma  "));
+        assert_eq!(name_of(&library, &first), "Gamma");
+
+        assert!(
+            !library.rename(&second, "gamma"),
+            "names are case-insensitive"
+        );
+        assert!(!library.rename(&second, "   "), "an empty name is rejected");
+        assert!(!library.rename("missing", "Delta"));
+
+        assert!(
+            library.rename(&second, "Delta"),
+            "the Scene keeps its old name"
+        );
+        assert_eq!(name_of(&library, &second), "Delta");
+    }
+
+    #[test]
+    fn move_to_clamps_the_target_index_and_reports_a_noop() {
+        let mut library = SceneLibrary::empty();
+        let first = library.add_empty(Some("One"));
+        let second = library.add_empty(Some("Two"));
+        let third = library.add_empty(Some("Three"));
+
+        assert!(library.move_to(&third, 0));
+        assert_eq!(library.find(&third).unwrap()["id"], json!(third));
+        assert_eq!(library.scenes()[0]["id"], json!(third));
+
+        assert!(
+            !library.move_to(&third, 0),
+            "moving to the same index is a no-op"
+        );
+        assert!(
+            library.move_to(&first, 99),
+            "the target is clamped to the end"
+        );
+        assert_eq!(
+            library.scenes().last().unwrap()["id"],
+            json!(first),
+            "the last Scene moved to the end"
+        );
+        assert_eq!(library.scenes()[0]["id"], json!(third));
+        assert_eq!(library.scenes()[1]["id"], json!(second));
+        assert!(!library.move_to("missing", 0));
+    }
+
+    #[test]
+    fn remove_prunes_the_disabled_cell_entry_and_reports_unknown_ids() {
+        let mut library = SceneLibrary::empty();
+        let id = library.add_empty(Some("Alpha"));
+        library.find_mut(&id).unwrap()["groups"] = json!([
+            Value::Null,
+            { "id": "g1", "name": "Group 2", "modules": [] },
+        ]);
+        assert!(library.set_cell_enabled(&id, 1, false));
+        assert!(library.disabled_cells().contains_key(&id));
+
+        assert!(library.remove(&id));
+        assert!(library.find(&id).is_none());
+        assert!(library.disabled_cells().is_empty());
+        assert!(!library.remove(&id), "removing twice reports no change");
+        assert!(!library.remove("missing"));
+    }
+
+    #[test]
+    fn set_enabled_and_timing_roundtrip_through_the_view() {
+        let mut library = SceneLibrary::empty();
+        let id = library.add_empty(Some("Alpha"));
+
+        assert!(library.set_enabled(&id, false));
+        assert!(!library.views()[0].enabled);
+
+        assert!(library.set_timing(&id, 2.0, 4.0));
+        assert_eq!(library.views()[0].timing, Some((2.0, 4.0)));
+        assert_eq!(library.find(&id).unwrap()["timingOverride"], true);
+
+        assert!(library.reset_timing(&id));
+        assert_eq!(library.views()[0].timing, None);
+        assert!(library.find(&id).unwrap().get("minSeconds").is_none());
+        assert!(library.find(&id).unwrap().get("maxSeconds").is_none());
+
+        assert!(!library.set_enabled("missing", true));
+        assert!(!library.set_timing("missing", 1.0, 2.0));
+        assert!(!library.reset_timing("missing"));
+    }
+
+    #[test]
+    fn set_timing_clamps_like_the_desktop_engine() {
+        let mut library = SceneLibrary::empty();
+        let id = library.add_empty(Some("Alpha"));
+
+        // Zero collapses to the engine's one-second floor and keeps a gap.
+        assert!(library.set_timing(&id, 0.0, 0.0));
+        assert_eq!(library.views()[0].timing, Some((1.0, 2.0)));
+
+        // Inverted bounds keep the minimum and push the maximum above it.
+        assert!(library.set_timing(&id, 9.0, 3.0));
+        assert_eq!(library.views()[0].timing, Some((9.0, 10.0)));
+
+        // Non-finite input is written as zero and then clamped.
+        assert!(library.set_timing(&id, f64::NAN, f64::INFINITY));
+        assert_eq!(library.views()[0].timing, Some((1.0, 2.0)));
+    }
+
+    #[test]
+    fn set_cell_enabled_sorts_rows_and_drops_an_empty_entry() {
+        let mut library = SceneLibrary::empty();
+        let id = library.add_empty(Some("Alpha"));
+        // Disabled rows are pruned against the Scene's actual Groups, so give
+        // it rows 0 and 2 (row 1 is an empty hole).
+        library.find_mut(&id).unwrap()["groups"] = json!([
+            { "id": "g0", "name": "Group 1", "modules": [] },
+            Value::Null,
+            { "id": "g2", "name": "Group 3", "modules": [] },
+        ]);
+
+        assert!(library.set_cell_enabled(&id, 2, false));
+        assert!(library.set_cell_enabled(&id, 0, false));
+        assert_eq!(library.disabled_cells().get(&id), Some(&vec![0, 2]));
+        assert!(
+            library.set_cell_enabled(&id, 2, false),
+            "a repeat is harmless"
+        );
+        assert_eq!(library.disabled_cells().get(&id), Some(&vec![0, 2]));
+
+        assert!(library.set_cell_enabled(&id, 0, true));
+        assert_eq!(library.disabled_cells().get(&id), Some(&vec![2]));
+        assert!(library.set_cell_enabled(&id, 2, true));
+        assert!(!library.disabled_cells().contains_key(&id));
+        assert!(!library.set_cell_enabled("missing", 0, false));
+    }
+
+    #[test]
+    fn disabled_cells_prune_ids_that_are_not_in_the_library() {
+        let mut library = SceneLibrary::empty();
+        let id = library.add_empty(Some("Alpha"));
+        library.find_mut(&id).unwrap()["groups"] = json!([
+            Value::Null,
+            { "id": "g1", "name": "Group 2", "modules": [] },
+        ]);
+        library.update_performance(
+            &json!({ "disabledCells": { (id.clone()): [1], "gone": [0] } })
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+
+        let disabled = library.disabled_cells();
+        assert_eq!(disabled.len(), 1);
+        assert_eq!(disabled.get(&id), Some(&vec![1]));
+    }
+
+    #[test]
+    fn row_count_uses_the_longer_of_named_rows_and_the_deepest_scene() {
+        let mut library = SceneLibrary::empty();
+        let id = library.add_empty(Some("Alpha"));
+        library.set_row_names(&json!(["Foreground", "Background"]));
+        assert_eq!(library.row_count(), 2);
+        assert_eq!(
+            library.performance_view().row_names,
+            ["Foreground", "Background"]
+        );
+
+        // Three Groups, two named rows: the deepest Scene wins.
+        let groups = json!([
+            { "id": "g1", "name": "Foreground", "modules": [] },
+            Value::Null,
+            { "id": "g3", "name": "Background", "modules": [] },
+        ]);
+        library.find_mut(&id).unwrap()["groups"] = groups;
+        assert_eq!(library.row_count(), 3);
+    }
+
+    #[test]
+    fn set_timing_unit_converts_the_global_and_scene_overrides() {
+        let mut library = SceneLibrary::empty();
+        let id = library.add_empty(Some("Alpha"));
+        library.set_timing(&id, 2.0, 4.0);
+
+        assert!(library.set_timing_unit("bars", 120.0));
+        let performance = library.performance_view();
+        assert_eq!(performance.timing_unit, modv_ui::TimingUnit::Bars);
+        assert_eq!((performance.min_value, performance.max_value), (4.0, 12.0));
+        assert_eq!(library.views()[0].timing, Some((1.0, 2.0)));
+
+        assert!(library.set_timing_unit("seconds", 120.0));
+        let performance = library.performance_view();
+        assert_eq!(performance.timing_unit, modv_ui::TimingUnit::Seconds);
+        assert_eq!((performance.min_value, performance.max_value), (8.0, 24.0));
+        assert_eq!(library.views()[0].timing, Some((2.0, 4.0)));
+    }
+
+    #[test]
+    fn current_scene_and_performance_toggles_roundtrip() {
+        let mut library = SceneLibrary::empty();
+        let id = library.add_empty(Some("Alpha"));
+
+        library.set_current_scene(Some(&id));
+        assert_eq!(library.current_scene_id().as_deref(), Some(id.as_str()));
+        assert_eq!(
+            library.performance_view().current_scene_id,
+            Some(id.clone())
+        );
+
+        library.set_current_scene(None);
+        assert_eq!(library.current_scene_id(), None);
+        assert_eq!(library.performance()["currentSceneId"], Value::Null);
+
+        assert!(library.set_performance_enabled(true));
+        assert!(library.performance_view().enabled);
+        assert!(library.set_performance_enabled(false));
+        assert!(!library.performance_view().enabled);
+    }
+
+    #[test]
+    fn to_json_and_from_json_roundtrip_the_library() {
+        let mut library = SceneLibrary::empty();
+        let id = library.add_empty(Some("Alpha"));
+        library.set_cell_enabled(&id, 1, false);
+        library.set_current_scene(Some(&id));
+        library.set_row_names(&json!(["Foreground"]));
+
+        let document = library.to_json();
+        let restored = SceneLibrary::from_json(&document).expect("valid document");
+
+        assert_eq!(restored.scenes(), library.scenes());
+        assert_eq!(restored.performance(), library.performance());
+        assert_eq!(restored.next_id(), library.next_id());
+        assert_eq!(restored.row_names(), ["Foreground"]);
+        assert_eq!(restored.disabled_cells(), library.disabled_cells());
+    }
+
+    #[test]
+    fn from_json_rejects_documents_without_a_scene_array() {
+        assert!(SceneLibrary::from_json(&json!({})).is_none());
+        assert!(SceneLibrary::from_json(&json!({ "scenes": {} })).is_none());
+        assert!(SceneLibrary::from_json(&json!({ "scenes": [] })).is_some());
+    }
+
+    #[test]
+    fn performance_view_defaults_invalid_values() {
+        let mut library = SceneLibrary::empty();
+        library.performance = json!({
+            "minSeconds": "not a number",
+            "order": "bogus",
+            "allowedTransitions": ["Fade", 7],
+            "rowNames": ["  Row  ", null],
+        });
+
+        let performance = library.performance_view();
+        assert_eq!(performance.min_value, 8.0, "the default timing value");
+        assert_eq!(performance.max_value, 24.0);
+        assert_eq!(performance.order, "in-order");
+        assert_eq!(performance.allowed_transitions, ["Fade"]);
+        assert_eq!(performance.row_names, ["Row", ""]);
+    }
 }

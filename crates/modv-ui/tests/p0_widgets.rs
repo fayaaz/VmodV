@@ -20,8 +20,19 @@ fn range_control_renders_and_exposes_its_label() {
             control.draw(ui);
         });
     harness.run();
-    // The numeric field is a real egui DragValue; the label and badges are
-    // custom-painted, so they are asserted through the pure logic tests.
+    // The label is an egui Label and the badges register accessibility info,
+    // so the kittest tree exposes both.
+    harness.get_by_label("gain");
+    assert_eq!(
+        harness.query_all_by_label("E").count(),
+        1,
+        "the expression badge is exposed"
+    );
+    assert_eq!(
+        harness.query_all_by_label("T").count(),
+        1,
+        "the tween badge is exposed"
+    );
 }
 
 #[test]

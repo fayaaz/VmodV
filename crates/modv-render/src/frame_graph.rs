@@ -1194,12 +1194,86 @@ fn clamp_unit(value: f64, fallback: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::BlendUniform;
+    use super::{BlendUniform, GraphError, TextureId, clamp_unit, row_fade_alphas};
 
     #[test]
     fn blend_uniform_is_webgpu_aligned() {
         // The browser baseline lacks BUFFER_BINDINGS_NOT_16_BYTE_ALIGNED, so
         // the uniform binding must be a multiple of 16 bytes.
         assert_eq!(std::mem::size_of::<BlendUniform>(), 16);
+    }
+
+    #[test]
+    fn graph_error_display_names_the_pass_and_failure() {
+        assert_eq!(
+            GraphError::MissingTexture {
+                id: TextureId::new("target"),
+                pass: "composite",
+            }
+            .to_string(),
+            "composite: texture target is not registered in TextureSurfaces"
+        );
+        assert_eq!(
+            GraphError::SizeMismatch {
+                pass: "row-fade",
+                detail: "source is 64x64, target is 32x32".to_owned(),
+            }
+            .to_string(),
+            "row-fade: source is 64x64, target is 32x32"
+        );
+        assert_eq!(
+            GraphError::FormatNotRenderable {
+                pass: "composite",
+                format: wgpu::TextureFormat::Bc1RgbaUnorm,
+            }
+            .to_string(),
+            "composite: format Bc1RgbaUnorm cannot be a render attachment"
+        );
+        assert_eq!(
+            GraphError::FormatNotSampleable {
+                pass: "composite",
+                format: wgpu::TextureFormat::Depth32Float,
+            }
+            .to_string(),
+            "composite: format Depth32Float cannot be sampled"
+        );
+    }
+
+    #[test]
+    fn row_fade_alphas_smoothstep_between_the_endpoints() {
+        assert_eq!(row_fade_alphas(0.0, 0.8, 0.2), (0.8, 0.0));
+        assert_eq!(row_fade_alphas(1.0, 0.8, 0.2), (0.0, 0.2));
+        // smoothstep(0.5) == 0.5.
+        let (from, to) = row_fade_alphas(0.5, 0.8, 0.2);
+        assert!((from - 0.4).abs() < 1e-6, "{from}");
+        assert!((to - 0.1).abs() < 1e-6, "{to}");
+    }
+
+    #[test]
+    fn row_fade_alphas_clamp_progress_and_alphas() {
+        assert_eq!(row_fade_alphas(-2.0, 1.0, 1.0), (1.0, 0.0));
+        assert_eq!(row_fade_alphas(2.0, 1.0, 1.0), (0.0, 1.0));
+        assert_eq!(row_fade_alphas(0.0, -1.0, 2.0), (0.0, 0.0));
+        assert_eq!(row_fade_alphas(1.0, 2.0, -1.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn row_fade_alphas_treat_non_finite_values_as_the_default() {
+        // Non-finite progress starts the fade; non-finite alphas fall back to
+        // fully opaque.
+        assert_eq!(row_fade_alphas(f64::NAN, 0.5, 0.5), (0.5, 0.0));
+        assert_eq!(row_fade_alphas(f64::INFINITY, 0.5, 0.5), (0.5, 0.0));
+        assert_eq!(row_fade_alphas(0.0, f64::NAN, f64::NAN), (1.0, 0.0));
+        assert_eq!(row_fade_alphas(1.0, f64::NAN, f64::NAN), (0.0, 1.0));
+    }
+
+    #[test]
+    fn clamp_unit_clamps_finite_values_and_uses_the_fallback_otherwise() {
+        assert_eq!(clamp_unit(-1.0, 0.25), 0.0);
+        assert_eq!(clamp_unit(0.4, 0.25), 0.4);
+        assert_eq!(clamp_unit(1.5, 0.25), 1.0);
+        assert_eq!(clamp_unit(f64::NAN, 0.25), 0.25);
+        assert_eq!(clamp_unit(f64::INFINITY, 0.25), 0.25);
+        assert_eq!(clamp_unit(f64::NEG_INFINITY, 0.75), 0.75);
     }
 }

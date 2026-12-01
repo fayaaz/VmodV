@@ -803,11 +803,21 @@ mod tests {
     }
 
     #[test]
-    fn stop_clears_the_learn_arm() {
-        let (mut client, _store, _key) = client_with_device();
+    fn stop_clears_connections_devices_clock_and_the_learn_arm() {
+        let (mut client, _store, key) = client_with_device();
+        client.devices.push(MidiDevice {
+            key: key.clone(),
+            ..MidiDevice::default()
+        });
+        client.clock.insert(key, ClockState::default());
         client.arm_learn("input-1");
+
         client.stop();
+
         assert!(client.learning().is_none());
+        assert!(client.devices.is_empty());
+        assert!(client.clock.is_empty());
+        assert!(client.connections.is_empty());
     }
 
     #[test]

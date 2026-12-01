@@ -179,6 +179,7 @@ pub fn slider(ui: &mut egui::Ui, slider: egui::Slider<'_>) -> egui::Response {
 /// A small square badge used for expression/tween/status markers.
 pub fn badge(ui: &mut egui::Ui, text: &str, colour: Color32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(0), colour.gamma_multiply(0.22));
     painter.text(
@@ -337,10 +338,13 @@ mod tests {
     }
 
     #[test]
-    fn semantic_colours_stay_outside_the_green_ladder() {
+    fn success_aliases_the_accent_while_other_semantics_stay_distinct() {
+        // The palette deliberately uses the accent as its success colour;
+        // error, warning and tween badges must still be distinguishable.
+        assert_eq!(OK, ACCENT);
         assert_ne!(DANGER, ACCENT);
         assert_ne!(WARNING, ACCENT);
-        assert_eq!(OK, ACCENT);
         assert_ne!(TWEEN, ACCENT);
+        assert_ne!(DANGER, WARNING);
     }
 }

@@ -340,6 +340,7 @@ use modv_renderers::shader::pipeline::{ShaderAudioUniforms, ShaderError, ShaderR
 use modv_renderers::shader::uniforms::{PropKind, PropSlots, ShaderProp};
 use modv_renderers::two_d::{AudioFrame, Canvas, DrawContext, ModuleContext, TwoDModule};
 
+use crate::civil::civil_from_days;
 #[cfg(not(feature = "web"))]
 use crate::media::{MediaHub, padded_rows};
 use crate::module_preview::{ModulePreviews, PreviewError};
@@ -5030,26 +5031,6 @@ pub(crate) fn isf_wall_clock_date() -> [f32; 4] {
     [year as f32, month as f32, day as f32, seconds]
 }
 
-/// Gregorian date from days since 1970-01-01 (Howard Hinnant's `civil_from_days`).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let day_of_era = z - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let year = year_of_era + era * 400;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_prime = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
-    let month = if month_prime < 10 {
-        month_prime + 3
-    } else {
-        month_prime - 9
-    };
-    let year = if month <= 2 { year + 1 } else { year };
-    (year, month as u32, day as u32)
-}
-
 /// Longest frame the Point10 scene clock reports, mirroring
 /// `MAX_FRAME_SECONDS` in `point10/timing.js`.
 pub(crate) const MAX_POINT10_FRAME_SECONDS: f32 = 0.1;
@@ -5086,6 +5067,7 @@ mod tests {
     use super::*;
     use modv_engine::engine_state::ModuleInstance;
     use modv_render::Engine;
+    use modv_renderers::isf::IsfInput;
     use modv_renderers::shader::all_modules;
     use serde_json::json;
 
@@ -9672,6 +9654,116 @@ void main(void) {
         state
     }
 
+    fn isf_document(inputs: &[(&str, &str)]) -> IsfDocument {
+        IsfDocument {
+            version: 2.0,
+            declared_version: Some(2.0),
+            metadata: json!({}),
+            inputs: inputs
+                .iter()
+                .map(|(name, type_)| IsfInput {
+                    name: (*name).to_string(),
+                    type_: (*type_).to_string(),
+                    default: Value::Null,
+                    min: None,
+                    max: None,
+                    values: Vec::new(),
+                    labels: Vec::new(),
+                    label: None,
+                })
+                .collect(),
+            passes: Vec::new(),
+            fragment_source: String::new(),
+            vertex_source: None,
+            upgraded: false,
+        }
+    }
+
+    #[test]
+    fn isf_values_coerce_every_uniform_input_type() {
+        let document = isf_document(&[
+            ("gain", "float"),
+            ("count", "long"),
+            ("enabled", "bool"),
+            ("center", "point2D"),
+            ("tint", "color"),
+            ("inputImage", "image"),
+        ]);
+        let props = json!({
+            "gain": 0.25,
+            "count": 3.9,
+            "enabled": 1,
+            "center": [0.5, -0.5],
+            "tint": [0.1, 0.2, 0.3, 0.4],
+            "inputImage": "ignored"
+        });
+
+        let values = isf_values(&document, &props);
+        assert_eq!(values["gain"], IsfValue::Float(0.25));
+        assert_eq!(values["count"], IsfValue::Int(3));
+        assert_eq!(values["enabled"], IsfValue::Bool(true));
+        assert_eq!(values["center"], IsfValue::Vec2([0.5, -0.5]));
+        assert_eq!(values["tint"], IsfValue::Vec4([0.1, 0.2, 0.3, 0.4]));
+        assert!(
+            !values.contains_key("inputImage"),
+            "texture inputs are not uniform members"
+        );
+    }
+
+    #[test]
+    fn isf_values_skip_missing_or_wrongly_shaped_floats_and_vectors() {
+        let document = isf_document(&[("gain", "float"), ("center", "point2D"), ("tint", "color")]);
+        let props = json!({
+            "gain": "0.5",       // numeric strings are not float props
+            "center": [0.5],     // needs both components
+            "tint": [0.1, 0.2],  // needs all four
+        });
+
+        let values = isf_values(&document, &props);
+        assert!(values.is_empty(), "{values:?}");
+    }
+
+    #[test]
+    fn isf_int_tolerates_numbers_strings_and_bools() {
+        assert_eq!(isf_int(&json!(-7.9)), -7);
+        assert_eq!(isf_int(&json!(" 42 ")), 42);
+        assert_eq!(isf_int(&json!(true)), 1);
+        assert_eq!(isf_int(&json!(false)), 0);
+        assert_eq!(isf_int(&json!("nope")), 0);
+        assert_eq!(isf_int(&json!(null)), 0);
+        assert_eq!(isf_int(&json!([1])), 0);
+    }
+
+    #[test]
+    fn isf_bool_inputs_follow_javascript_truthiness() {
+        let document = isf_document(&[
+            ("zero", "bool"),
+            ("one", "bool"),
+            ("text", "bool"),
+            ("empty", "bool"),
+            ("array", "bool"),
+            ("object", "bool"),
+            ("missing", "bool"),
+        ]);
+        let props = json!({
+            "zero": 0,
+            "one": 1,
+            "text": "false",
+            "empty": "",
+            "array": [],
+            "object": {}
+        });
+
+        let values = isf_values(&document, &props);
+        assert_eq!(values["zero"], IsfValue::Bool(false));
+        assert_eq!(values["one"], IsfValue::Bool(true));
+        assert_eq!(values["text"], IsfValue::Bool(true), "JS `!!'false'`");
+        assert_eq!(values["empty"], IsfValue::Bool(false));
+        assert_eq!(values["array"], IsfValue::Bool(true));
+        assert_eq!(values["object"], IsfValue::Bool(true));
+        assert_eq!(values["missing"], IsfValue::Bool(false));
+    }
+
     #[test]
     fn milkdrop_texture_id_is_distinct_from_other_module_targets() {
         let id = "module-a";
@@ -9683,7 +9775,11 @@ void main(void) {
             "collides with the Point10 target id"
         );
         assert_ne!(milk, two_d_texture_id(id), "collides with the 2D canvas id");
-        assert_eq!(milk, milkdrop_texture_id(id), "the id is stable per module");
+        assert_eq!(
+            milk.as_str(),
+            "milkdrop:module-a",
+            "the id is stable per module"
+        );
         assert_ne!(milk, milkdrop_texture_id("module-b"), "one id per module");
     }
 

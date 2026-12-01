@@ -1051,7 +1051,7 @@ mod tests {
     }
 
     #[test]
-    fn ships_at_least_54_default_scenes_with_unique_names() {
+    fn ships_at_least_51_default_scenes_with_unique_names() {
         // default-scenes.test.js:89-96; version 20 retired ten Scenes
         // (61 → 51).
         assert!(default_scenes().len() >= 51);

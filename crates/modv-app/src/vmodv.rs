@@ -5446,7 +5446,9 @@ mod tests {
     fn previews_wait_for_the_interval() {
         // Hover previews are rendered on the off-thread PreviewWorker with at
         // most one job in flight; the throttle keeps a hover from queuing work
-        // faster than it completes. That guarantee applies in both modes.
+        // faster than it completes. That guarantee applies in both modes:
+        // `answer_preview_requests` has no performance-mode gate, so the
+        // Gallery stays hoverable during a show.
         let now = Instant::now();
         let ready_last = now - PREVIEW_INTERVAL;
 
@@ -5458,22 +5460,7 @@ mod tests {
     }
 
     #[test]
-    fn gallery_module_previews_start_in_performance_mode() {
-        // Regression: the Gallery stays visible and hoverable in performance
-        // mode and `request_gallery_preview` still queues `PreviewRequest::
-        // Module`, so being off-thread/throttled is the only limit on a
-        // preview. A blanket performance-mode veto kills Gallery previews.
-        let now = Instant::now();
-        let ready_last = now - PREVIEW_INTERVAL;
-
-        assert!(
-            preview_ready(now, ready_last),
-            "a due gallery/module preview must start even in performance mode"
-        );
-    }
-
-    #[test]
-    fn hover_previews_render_at_thumbnail_resolution() {
+    fn preview_constants_fit_the_thumbnail_budget() {
         assert!(MODULE_PREVIEW_SIZE.0 <= 128 && MODULE_PREVIEW_SIZE.1 <= 72);
         assert!(SCENE_PREVIEW_SIZE.0 <= 160 && SCENE_PREVIEW_SIZE.1 <= 90);
     }

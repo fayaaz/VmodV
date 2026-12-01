@@ -3014,6 +3014,26 @@ mod tests {
     }
 
     #[test]
+    fn loop_edit_with_both_checkboxes_changed_clears_ping_pong_when_loop_is_off() {
+        let mut view = TweenView {
+            looping: true,
+            loop_mode: Some("pingpong".to_string()),
+            ..Default::default()
+        };
+
+        // Unticking loop (while ping-pong is also reported ticked) must win:
+        // there is nothing to bounce through without a repeat.
+        view.apply_loop_edit(false, true, true, true);
+        assert!(!view.looping);
+        assert_eq!(view.loop_mode.as_deref(), Some("restart"));
+
+        // Ticking both keeps both.
+        view.apply_loop_edit(true, true, true, true);
+        assert!(view.looping);
+        assert_eq!(view.loop_mode.as_deref(), Some("pingpong"));
+    }
+
+    #[test]
     fn un_premultiply_restores_rgb_scaled_by_alpha() {
         // Straight (200, 100, 50) at alpha 51 premultiplies exactly to
         // (40, 20, 10): 200 * 51 / 255 == 40, no rounding on either leg.

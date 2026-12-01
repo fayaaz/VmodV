@@ -561,7 +561,6 @@ mod tests {
         // A full-scale sine's RMS is 1/sqrt(2); the 440 Hz tone is not bin
         // centred, but RMS is time-domain and unaffected by the FFT.
         assert!((features.rms - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-2);
-        assert!((features.rms - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-2);
     }
 
     #[test]

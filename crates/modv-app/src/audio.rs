@@ -527,9 +527,14 @@ mod tests {
     fn live_input_feed_smoke_test_or_skip() {
         match open_feed(AudioSourceSelection::Input, None) {
             Ok(mut feed) => {
-                feed.frame(1.0 / 60.0);
+                let snapshot = feed.frame(1.0 / 60.0);
                 let rate = feed.sample_rate();
 
+                assert!(rate > 0.0, "an open input feed reports its sample rate");
+                assert!(
+                    snapshot.bands.iter().all(|band| band.is_finite()),
+                    "a live input frame exposes finite analysis bands"
+                );
                 println!("live input feed: {rate} Hz");
                 feed.stop();
             }
@@ -552,8 +557,16 @@ mod tests {
 
         match open_feed(AudioSourceSelection::Input, Some(&id)) {
             Ok(mut feed) => {
-                feed.frame(1.0 / 60.0);
+                let snapshot = feed.frame(1.0 / 60.0);
 
+                assert!(
+                    feed.sample_rate() > 0.0,
+                    "an open PipeWire source reports its sample rate"
+                );
+                assert!(
+                    snapshot.bands.iter().all(|band| band.is_finite()),
+                    "a live PipeWire frame exposes finite analysis bands"
+                );
                 println!(
                     "live pipewire source feed: {} Hz ({})",
                     feed.sample_rate(),
@@ -574,6 +587,14 @@ mod tests {
             Ok(mut feed) => {
                 let snapshot = feed.frame(1.0 / 60.0);
 
+                assert!(
+                    feed.sample_rate() > 0.0,
+                    "an open system-audio feed reports its sample rate"
+                );
+                assert!(
+                    snapshot.bands.iter().all(|band| band.is_finite()),
+                    "a live system-audio frame exposes finite analysis bands"
+                );
                 println!(
                     "live system audio feed: {} Hz, bass {:.3}",
                     feed.sample_rate(),
@@ -597,6 +618,14 @@ mod tests {
             Ok(mut feed) => {
                 let snapshot = feed.frame(1.0 / 60.0);
 
+                assert!(
+                    feed.sample_rate() > 0.0,
+                    "an open loopback feed reports its sample rate"
+                );
+                assert!(
+                    snapshot.bands.iter().all(|band| band.is_finite()),
+                    "a live loopback frame exposes finite analysis bands"
+                );
                 println!(
                     "live system loopback feed: {} Hz, bass {:.3}",
                     feed.sample_rate(),

@@ -276,7 +276,7 @@ impl BlendMode {
 /// needed. `uv.y` maps clip `y = +1` (top of the render target) to `v = 0`
 /// (texture row 0), matching canvas's y-down drawImage on an upload that is
 /// row-0-first.
-pub const BLEND_WGSL: &str = r#"// Canvas 2D globalCompositeOperation — one code path for all 28 modes.
+pub const BLEND_WGSL: &str = r#"// Canvas 2D globalCompositeOperation — one code path for all 29 modes.
 // Formulas: W3C Compositing and Blending Level 1 (https://www.w3.org/TR/compositing-1/).
 // Porter-Duff (§9): co = Fa×cs_p + Fb×cb_p on premultiplied inputs.
 // Blend modes (§10): un-premultiply, apply B(cb, cs), recombine with the
@@ -498,9 +498,11 @@ fn fs_main(input: VertexOutput) -> FragmentOutput {
 mod tests {
     use super::*;
 
-    /// The tokens offered by `src/renderer/src/util/composite-operations.js`
-    /// (source checkout; the two menus concatenate to the 28 below).
-    const JS_TOKENS: &[&str] = &[
+    /// The canvas 2D `globalCompositeOperation` roster: the 15 CSS blend
+    /// modes (including `normal`) plus the 13 Porter-Duff composite
+    /// operators, with `screen` appended (valid canvas, not in the legacy
+    /// two-menu list). 29 tokens total.
+    const CANVAS_TOKENS: &[&str] = &[
         "normal",
         "multiply",
         "screen",
@@ -533,12 +535,12 @@ mod tests {
     ];
 
     #[test]
-    fn all_contains_exactly_the_js_tokens() {
+    fn all_contains_exactly_the_canvas_tokens() {
         let mut from_enum: Vec<&str> = BlendMode::ALL.iter().map(BlendMode::name).collect();
         from_enum.sort_unstable();
-        let mut from_js = JS_TOKENS.to_vec();
-        from_js.sort_unstable();
-        assert_eq!(from_enum, from_js);
+        let mut expected = CANVAS_TOKENS.to_vec();
+        expected.sort_unstable();
+        assert_eq!(from_enum, expected);
         assert_eq!(BlendMode::ALL.len(), 29);
     }
 
@@ -546,8 +548,7 @@ mod tests {
     fn mode_indices_are_unique() {
         let mut indices: Vec<u32> = BlendMode::ALL.iter().map(|mode| *mode as u32).collect();
         indices.sort_unstable();
-        let mut expected: Vec<u32> = (0..29).collect();
-        expected.dedup();
+        let expected: Vec<u32> = (0..29).collect();
         assert_eq!(indices, expected);
     }
 
@@ -574,10 +575,11 @@ mod tests {
     }
 
     #[test]
-    fn unknown_tokens_are_rejected() {
-        // `screen` is a CSS blend mode but is NOT one of the 28 canvas
-        // operations in composite-operations.js; it must not silently map.
-        assert!(BlendMode::from_name("screen").is_ok());
+    fn screen_is_a_valid_token_and_unknown_tokens_are_rejected() {
+        // `screen` is valid canvas `globalCompositeOperation` and is appended
+        // to `ALL`; it must map rather than silently fall back.
+        assert_eq!(BlendMode::from_name("screen"), Ok(BlendMode::Screen));
+        assert_eq!(BlendMode::from_name("SCREEN"), Ok(BlendMode::Screen));
         assert!(BlendMode::from_name("plus-lighter").is_err());
         assert!(BlendMode::from_name("").is_err());
         assert!(BlendMode::from_name("normal ").is_err());
@@ -588,8 +590,44 @@ mod tests {
     }
 
     #[test]
-    fn normal_and_source_over_are_distinct_variants_same_names_behaviour() {
+    fn normal_and_source_over_are_distinct_variants_with_distinct_names() {
         assert_ne!(BlendMode::Normal, BlendMode::SourceOver);
         assert_ne!(BlendMode::Normal.name(), BlendMode::SourceOver.name());
+    }
+
+    #[test]
+    fn porter_duff_predicate_covers_the_composite_tail() {
+        let composite: Vec<&str> = BlendMode::ALL
+            .iter()
+            .filter(|mode| mode.is_porter_duff())
+            .map(|mode| mode.name())
+            .collect();
+        assert_eq!(
+            composite,
+            [
+                "clear",
+                "copy",
+                "destination",
+                "source-over",
+                "destination-over",
+                "source-in",
+                "destination-in",
+                "source-out",
+                "destination-out",
+                "source-atop",
+                "destination-atop",
+                "xor",
+                "lighter",
+            ]
+        );
+        assert!(!BlendMode::Normal.is_porter_duff());
+        assert!(!BlendMode::Screen.is_porter_duff());
+    }
+
+    #[test]
+    fn mode_index_is_the_declaration_order() {
+        for (index, mode) in BlendMode::ALL.iter().enumerate() {
+            assert_eq!(mode.mode_index(), index as u32, "{}", mode.name());
+        }
     }
 }

@@ -934,7 +934,7 @@ pub(crate) mod tests {
     // that never completes the registry sync, so inspect the source contract.
     // Residual (out of scope): sources() still runs on the UI thread.
     #[test]
-    fn sources_enumeration_has_a_bounded_registry_wait() {
+    fn sources_enumeration_source_contract_has_a_bounded_registry_wait() {
         let source = include_str!("pipewire.rs");
         let start = source
             .find("pub fn sources()")

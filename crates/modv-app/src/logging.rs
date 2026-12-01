@@ -87,9 +87,9 @@ impl DateTime {
     fn from_unix_utc(secs: u64) -> Self {
         let days = (secs / 86_400) as i64;
         let seconds_of_day = secs % 86_400;
-        let (year, month, day) = civil_from_days(days);
+        let (year, month, day) = crate::civil::civil_from_days(days);
         Self {
-            year,
+            year: year as i32,
             month,
             day,
             hour: (seconds_of_day / 3600) as u32,
@@ -113,21 +113,6 @@ impl DateTime {
             self.second
         )
     }
-}
-
-/// Civil date for a day count since the Unix epoch (Howard Hinnant's
-/// `civil_from_days`, the inverse of `days_from_civil`).
-fn civil_from_days(days: i64) -> (i32, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if month <= 2 { year + 1 } else { year } as i32, month, day)
 }
 
 /// One structured log line, escaped so it stays on a single line.

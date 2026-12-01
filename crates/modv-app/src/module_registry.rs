@@ -3077,10 +3077,18 @@ mod tests {
     fn every_registered_scene_constructs() {
         let registry = ModuleRegistry::builtin();
         for definition in registry.point10_definitions() {
-            assert!(
-                registry.create_point10(definition.meta.name).is_some(),
-                "{} is registered but has no constructor in Point10SceneKind",
-                definition.meta.name
+            let scene = registry
+                .create_point10(definition.meta.name)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{} is registered but has no constructor in Point10SceneKind",
+                        definition.meta.name
+                    )
+                });
+            assert_eq!(
+                scene.name(),
+                definition.meta.name,
+                "the constructor returns the definition it is registered under"
             );
         }
     }

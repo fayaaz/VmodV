@@ -2403,9 +2403,21 @@ mod tests {
             .expect("start");
         store.performance.rows.get_mut(&0).unwrap().dwell_target = 1.0;
         advance(&mut store, 1.05);
+        let transition = store
+            .row_transition(0)
+            .expect("performance changes ignore the allowed list and crossfade");
+        assert_eq!(transition.duration, 1.0, "the configured fade runs");
+        assert_eq!(transition.target_alpha, 1.0);
         assert!(
-            store.row_transition(0).is_some(),
-            "performance changes ignore the allowed list and crossfade"
+            transition.elapsed < transition.duration,
+            "the row fade is still in flight"
+        );
+        assert!(
+            store
+                .state()
+                .find_group(&transition.ghost_group_id)
+                .is_some(),
+            "the outgoing Group is kept as a fade ghost"
         );
     }
 

@@ -141,8 +141,9 @@ mod tests {
 
     #[test]
     fn module_count_is_33() {
+        // `MODULE_COUNT` is a hand-written constant, so asserting it equals 33
+        // restates its definition. Compare the registry itself.
         assert_eq!(all_modules().len(), 33);
-        assert_eq!(MODULE_COUNT, 33);
     }
 
     #[test]

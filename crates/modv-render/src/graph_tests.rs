@@ -22,7 +22,7 @@
 use crate::blend::BlendMode;
 use crate::device::{Engine, EngineConfig};
 use crate::frame_graph::{
-    Executor, FrameGraph, MAIN_TEXTURE_ID, PassNode, TextureId, TextureSurfaces,
+    Executor, FrameGraph, GraphError, MAIN_TEXTURE_ID, PassNode, TextureId, TextureSurfaces,
 };
 use crate::headless::{HeadlessTarget, read_back_rgba8};
 
@@ -368,7 +368,13 @@ fn composite_missing_texture_reports_error() {
     let error = executor
         .execute(&graph, &mut surfaces)
         .expect_err("missing target must error");
-    assert!(format!("{error}").contains("nope"));
+    match error {
+        GraphError::MissingTexture { id, pass } => {
+            assert_eq!(id.as_str(), "nope");
+            assert_eq!(pass, "composite");
+        }
+        other => panic!("expected MissingTexture, got {other:?}"),
+    }
 }
 
 #[test]
@@ -515,9 +521,18 @@ fn non_separable_composite_rejects_a_destination_without_copy_dst() {
     let error = executor
         .execute(&graph, &mut surfaces)
         .expect_err("hue must reject a destination without COPY_DST");
-    let message = format!("{error}");
-    assert!(message.contains("COPY_DST"), "{message}");
-    assert!(message.contains("composite"), "{message}");
+    match error {
+        GraphError::MissingUsage {
+            pass,
+            required,
+            actual,
+        } => {
+            assert_eq!(pass, "composite");
+            assert!(required.contains(wgpu::TextureUsages::COPY_DST));
+            assert!(!actual.contains(wgpu::TextureUsages::COPY_DST));
+        }
+        other => panic!("expected MissingUsage, got {other:?}"),
+    }
 }
 
 /// Module nodes are documented no-ops until M3/M4 and the executor must not
@@ -559,6 +574,14 @@ fn frame_graph_module_slots_compile_and_noop() {
     executor
         .execute(&graph, &mut surfaces)
         .expect("module/scene-transition/present nodes must be no-ops in M2b");
+
+    // "No-op" means the target keeps its contents; assert that instead of
+    // only checking that execution returned Ok.
+    let target = surfaces
+        .get(&id("target"))
+        .expect("target stays registered");
+    let pixels = read_pixels(&engine, target);
+    assert_pixels_close(&pixels, RED, 0, "module nodes leave the target untouched");
 }
 
 /// The M2 default: the `main` texture is cleared to transparent black at the

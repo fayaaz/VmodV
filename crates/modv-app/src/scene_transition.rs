@@ -982,7 +982,13 @@ void main() {
             _pad: 0.0,
         }
         .to_bytes();
-        assert_eq!(bytes.len(), 16);
+        // `to_bytes` returns `[u8; 16]`, so the useful check is the byte
+        // layout, not the (compile-time) length.
+        let mut expected = [0_u8; 16];
+        expected[0..4].copy_from_slice(&128.0_f32.to_ne_bytes());
+        expected[4..8].copy_from_slice(&72.0_f32.to_ne_bytes());
+        expected[8..12].copy_from_slice(&0.5_f32.to_ne_bytes());
+        assert_eq!(bytes, expected);
         let first = f32::from_ne_bytes(bytes[0..4].try_into().unwrap());
         let second = f32::from_ne_bytes(bytes[4..8].try_into().unwrap());
         let progress = f32::from_ne_bytes(bytes[8..12].try_into().unwrap());

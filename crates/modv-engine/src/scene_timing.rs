@@ -879,11 +879,28 @@ mod tests {
     }
 
     #[test]
-    fn resolve_scene_timing_matches_normalize() {
+    fn resolve_scene_timing_reads_the_override_in_seconds_and_bars() {
         let scene = json!({"timingOverride": true, "minSeconds": 2, "maxSeconds": 5});
         assert_eq!(
             resolve_scene_timing(Some(&scene), None),
-            normalize_scene_timing(Some(&scene), None)
+            SceneTiming {
+                min_seconds: 2.0,
+                max_seconds: 5.0,
+                timing_override: true,
+            }
+        );
+
+        // The unit lives on the performance config, not the Scene. A bar is
+        // 4 beats, so at the 120 BPM fallback one bar is 2 seconds.
+        let bars = json!({"timingOverride": true, "minSeconds": 1, "maxSeconds": 2});
+        let performance = json!({"timingUnit": "bars"});
+        assert_eq!(
+            resolve_scene_timing(Some(&bars), Some(&performance)),
+            SceneTiming {
+                min_seconds: 2.0,
+                max_seconds: 4.0,
+                timing_override: true,
+            }
         );
     }
 

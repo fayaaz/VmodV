@@ -14,9 +14,17 @@ pub use crate::point10::chromatic::line::*;
 mod tests {
     #[test]
     fn the_historical_path_still_exports_the_scene() {
-        // Type-check only: constructing needs a device, but the public types
-        // must resolve from this path.
+        // Constructing needs a device, but the public types must resolve from
+        // this path *and* be the canonical types (a duplicate struct/module
+        // would have a different TypeId).
         fn _accepts(_: &crate::point10::chromatic_line::ChromaticLine) {}
-        let _ = std::mem::size_of::<crate::point10::chromatic_line::SyntheticSine>();
+        assert_eq!(
+            std::any::TypeId::of::<crate::point10::chromatic_line::SyntheticSine>(),
+            std::any::TypeId::of::<crate::point10::chromatic::SyntheticSine>(),
+        );
+        assert_eq!(
+            std::any::TypeId::of::<crate::point10::chromatic_line::ChromaticLine>(),
+            std::any::TypeId::of::<crate::point10::chromatic::line::ChromaticLine>(),
+        );
     }
 }

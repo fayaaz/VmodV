@@ -2945,6 +2945,30 @@ mod tests {
     }
 
     #[test]
+    fn scene_actions_emit_the_store_payloads() {
+        let apply_row = apply_scene_row_action("scene-a", 3);
+        assert_eq!(apply_row.action, "scenes/applySceneRow");
+        assert_eq!(
+            apply_row.payload,
+            serde_json::json!({ "sceneId": "scene-a", "rowIndex": 3 })
+        );
+
+        let apply_scene = apply_scene_action("scene-b");
+        assert_eq!(apply_scene.action, "scenes/applyScene");
+        assert_eq!(
+            apply_scene.payload,
+            serde_json::json!({ "sceneId": "scene-b" })
+        );
+
+        let clear = clear_cell_action("scene-c", 1);
+        assert_eq!(clear.action, "scenes/clearSceneCell");
+        assert_eq!(
+            clear.payload,
+            serde_json::json!({ "sceneId": "scene-c", "rowIndex": 1 })
+        );
+    }
+
+    #[test]
     fn same_cell_drop_cancels_without_an_action() {
         let mut grid = SceneGridState::default();
         let cell = CellRef::new("scene-a", 0);

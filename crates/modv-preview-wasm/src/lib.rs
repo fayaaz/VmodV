@@ -28,6 +28,9 @@ pub mod runtime {
         height: u32,
         bpm: f32,
         time: f32,
+        /// Seconds since the previous `tick` (0 for a seek); the native ISF
+        /// renderer's `timeDelta` source.
+        time_delta: f32,
         frame: i32,
         bass: f32,
         mid: f32,
@@ -43,6 +46,7 @@ pub mod runtime {
                 height: height.max(1),
                 bpm: if bpm > 0.0 { bpm } else { 120.0 },
                 time: 0.0,
+                time_delta: 0.0,
                 frame: 0,
                 bass: 0.0,
                 mid: 0.0,
@@ -62,12 +66,21 @@ pub mod runtime {
         /// Jump to an absolute time in seconds.
         pub fn set_time(&mut self, seconds: f32) {
             self.time = seconds.max(0.0);
+            // A seek has no delta; the native ISF instance also reports 0 on
+            // its first frame.
+            self.time_delta = 0.0;
             self.refresh_audio();
         }
 
         /// Advance the clock by `dt_seconds` and refresh the audio bands.
         pub fn tick(&mut self, dt_seconds: f32) {
-            self.time += dt_seconds.max(0.0);
+            let dt = if dt_seconds.is_finite() {
+                dt_seconds.max(0.0)
+            } else {
+                0.0
+            };
+            self.time += dt;
+            self.time_delta = dt;
             self.frame = self.frame.wrapping_add(1);
             self.refresh_audio();
         }
@@ -163,7 +176,9 @@ pub mod runtime {
                 let source = member["source"].as_str().unwrap_or("");
                 match source {
                     "time" => write_scalar(&mut bytes, offset, kind, Value::from(self.time))?,
-                    "timeDelta" => write_scalar(&mut bytes, offset, kind, Value::from(self.time))?,
+                    "timeDelta" => {
+                        write_scalar(&mut bytes, offset, kind, Value::from(self.time_delta))?
+                    }
                     "frameIndex" => {
                         write_scalar(&mut bytes, offset, kind, Value::from(self.frame))?
                     }

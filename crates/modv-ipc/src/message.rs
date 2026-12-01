@@ -309,10 +309,38 @@ mod tests {
         let frame = event.clone().into_frame();
         let incoming = from_frame(KIND_EVENT, &frame[5..]).expect("decode");
         match incoming {
-            Incoming::Event(decoded) => assert_eq!(decoded, event),
+            Incoming::Event(decoded) => {
+                assert_eq!(decoded, event);
+                assert_eq!(decoded.event, "state/delta");
+                assert_eq!(decoded.data["type"], "groups/UPDATE_GROUP");
+                assert_eq!(decoded.data["payload"]["..."], "...");
+            }
             other => panic!("expected event, got {other:?}"),
         }
-        assert_eq!(event.data["type"], "groups/UPDATE_GROUP");
+    }
+
+    #[test]
+    fn kind_3_is_rejected_with_a_typed_error() {
+        match from_frame(3, b"{}") {
+            Err(MessageError::InvalidKind(3)) => {}
+            other => panic!("expected InvalidKind(3), got {other:?}"),
+        }
+        assert_eq!(
+            MessageError::InvalidKind(3).to_string(),
+            "unsupported frame kind 3 (0/1/2 expected; 3 is reserved)"
+        );
+    }
+
+    #[test]
+    fn malformed_json_reports_the_json_error_variant() {
+        match from_frame(KIND_REQUEST, b"{") {
+            Err(MessageError::JsonError(detail)) => assert!(!detail.is_empty()),
+            other => panic!("expected JsonError, got {other:?}"),
+        }
+        assert_eq!(
+            MessageError::JsonError("boom".to_owned()).to_string(),
+            "invalid JSON message: boom"
+        );
     }
 
     #[test]
