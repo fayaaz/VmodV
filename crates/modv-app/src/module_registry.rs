@@ -1174,6 +1174,39 @@ impl ModuleRegistry {
         self
     }
 
+    /// Register an in-memory MilkDrop corpus (browser build).
+    ///
+    /// Each tuple is `(module name, preset source)`. Names that collide with an
+    /// existing shader/2D/Point10/ISF/MilkDrop definition are ignored, matching
+    /// the file scanner's corpus-wins rule. Parsing is header-only, exactly like
+    /// [`Self::build_with_milkdrop`]; the compositor compiles the preset's
+    /// EEL equations and shaders on first draw.
+    pub fn with_milkdrop_sources(mut self, sources: &[(String, String)]) -> Self {
+        for (name, source) in sources {
+            if self.has_definition_name(name) {
+                continue;
+            }
+            match parse_milk(source, name) {
+                Ok(document) => {
+                    let meta = milk_meta_from_document(&document);
+                    let props = milk_synthesise_props(&document);
+                    self.milkdrop.push(MilkdropDefinition {
+                        name: name.clone(),
+                        meta,
+                        props,
+                        document,
+                    });
+                }
+                Err(error) => {
+                    eprintln!("engine: WARN skipping bundled MilkDrop preset {name}: {error}");
+                }
+            }
+        }
+        self.registered_cache = OnceLock::new();
+        self.kind_index = OnceLock::new();
+        self
+    }
+
     fn has_definition_name(&self, name: &str) -> bool {
         self.shader
             .iter()
@@ -3782,6 +3815,41 @@ void main() { gl_FragColor = vec4(1.0); }
                 "{name} must be registered as a MilkDrop module"
             );
         }
+    }
+
+    #[test]
+    fn with_milkdrop_sources_registers_in_memory_presets() {
+        // The browser build has no filesystem scanner, so it registers the
+        // bundled corpus from embedded strings. The in-memory path must produce
+        // the same definition the file scanner does, and duplicates (a bundled
+        // preset shadowing a built-in name) must be ignored.
+        let source = "[preset00]\ntitle=Embedded Aurora - Test Author\n\
+                      per_frame_1=q1 = bass;\n\
+                      warp_1=`shader_body { ret = tex2D(sampler_main, uv_orig).rgb; }\n";
+        let registry = ModuleRegistry::builtin()
+            .with_milkdrop_sources(&[("Embedded Aurora".to_string(), source.to_string())]);
+
+        assert_eq!(registry.kind("Embedded Aurora"), Some(ModuleKind::Milkdrop));
+        let definition = registry
+            .milkdrop_definition("Embedded Aurora")
+            .expect("the in-memory preset registers a definition");
+        assert_eq!(definition.meta.author, "Test Author");
+        assert!(
+            !definition.props.is_empty(),
+            "the in-memory preset must synthesise its Inspector look controls"
+        );
+        assert!(
+            registry
+                .registered_modules()
+                .as_object()
+                .is_some_and(|modules| modules.contains_key("Embedded Aurora")),
+            "the in-memory preset must appear in the Gallery module list"
+        );
+
+        // A name that is already taken is ignored, matching the scanner.
+        let registry =
+            registry.with_milkdrop_sources(&[("Embedded Aurora".to_string(), source.to_string())]);
+        assert_eq!(registry.milkdrop_definitions().len(), 1);
     }
 
     #[test]

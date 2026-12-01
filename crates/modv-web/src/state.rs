@@ -2178,6 +2178,12 @@ impl WebState {
 /// The browser has no filesystem scanner, so the same `resources/isf` tree
 /// the desktop app ships is embedded here. Parsing is header-only.
 static ISF_CORPUS: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/../../resources/isf");
+/// The bundled MilkDrop preset corpus, compiled into the wasm binary.
+///
+/// Read-only MIT presets (`resources/milkdrop` on disk, `usr/share/vmodv/milkdrop`
+/// in the desktop packages); the browser embeds the same files because it has no
+/// filesystem scanner. Parsing is header-only.
+static MILKDROP_CORPUS: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/../../resources/milkdrop");
 static BUNDLED_REGISTRY: OnceLock<Arc<ModuleRegistry>> = OnceLock::new();
 
 fn bundled_registry() -> Arc<ModuleRegistry> {
@@ -2203,7 +2209,33 @@ fn bundled_registry() -> Arc<ModuleRegistry> {
                     .map(str::to_string);
                 sources.push((name.to_string(), fragment.to_string(), vertex));
             }
-            Arc::new(ModuleRegistry::builtin().with_isf_sources(&sources))
+
+            let mut presets: Vec<_> = MILKDROP_CORPUS.files().collect();
+            presets.sort_by(|left, right| left.path().cmp(right.path()));
+            let mut milkdrop = Vec::with_capacity(presets.len());
+            for file in presets {
+                let path = file.path();
+                if path
+                    .extension()
+                    .and_then(OsStr::to_str)
+                    .is_none_or(|extension| !extension.eq_ignore_ascii_case("milk"))
+                {
+                    continue;
+                }
+                let Some(name) = path.file_stem().and_then(OsStr::to_str) else {
+                    continue;
+                };
+                let Some(source) = file.contents_utf8() else {
+                    continue;
+                };
+                milkdrop.push((name.to_string(), source.to_string()));
+            }
+
+            Arc::new(
+                ModuleRegistry::builtin()
+                    .with_isf_sources(&sources)
+                    .with_milkdrop_sources(&milkdrop),
+            )
         })
         .clone()
 }
@@ -2775,6 +2807,44 @@ mod tests {
         let snapshot = state.snapshot([640, 360], 60.0, 16.0);
         assert_eq!(snapshot.input_links[&input].source.as_deref(), Some("draw"));
         assert!(snapshot.tweens[&input].keyframe_times.is_some());
+    }
+
+    #[test]
+    fn the_bundled_milkdrop_corpus_is_registered() {
+        // The browser has no filesystem scanner, so the same MIT preset corpus
+        // the desktop shell ships is embedded in the wasm binary and must reach
+        // the Gallery.
+        let state = WebState::new();
+        assert!(
+            state.registry().milkdrop_definitions().len() >= 8,
+            "the bundled MilkDrop corpus must be available in the browser, got {}",
+            state.registry().milkdrop_definitions().len()
+        );
+        let snapshot = state.snapshot([640, 360], 60.0, 16.0);
+        assert!(
+            snapshot
+                .registered
+                .iter()
+                .any(|module| module.name == "M0Rf30 - Aurora Cathedral"),
+            "Aurora Cathedral must appear in the browser Gallery"
+        );
+    }
+
+    #[test]
+    fn a_bundled_milkdrop_preset_can_be_added() {
+        let mut state = WebState::new();
+        let id = state
+            .add_module("M0Rf30 - Aurora Cathedral")
+            .expect("the embedded corpus knows Aurora Cathedral");
+        let module = &state.state().modules[&id];
+        assert_eq!(module.meta["type"], json!("milkdrop"));
+        assert!(
+            !module
+                .props
+                .as_object()
+                .is_some_and(serde_json::Map::is_empty),
+            "a MilkDrop preset exposes its look controls"
+        );
     }
 
     #[test]

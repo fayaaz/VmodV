@@ -96,8 +96,9 @@ These are out of scope for this branch, not accidental omissions:
 - Filesystem persistence: presets, `scenes.json` files, project profiles,
   media library folders and user ISF/MilkDrop hot-reload. The browser keeps
   its own state in `localStorage` instead.
-- MilkDrop presets. The ISF corpus is embedded and parsed at startup; user
-  ISF/MilkDrop folders still need the browser file API.
+- Filesystem presets and user ISF/MilkDrop folders, which still need the
+  browser file API. The bundled corpora (ISF shaders and the MIT MilkDrop
+  preset pack) are embedded in the wasm binary and registered at startup.
 - Input-link expressions, MIDI/OSC link sources and plugin-provided features
   are not wired in the browser shell.
 - OSC, NDI, MIDI and the local JavaScript plugin host.
