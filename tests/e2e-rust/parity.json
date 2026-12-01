@@ -791,7 +791,7 @@
           "name": "ships at least 18 default scenes with unique names",
           "status": "covered",
           "rust": [
-            "crates/modv-engine/src/default_scenes.rs:ships_at_least_54_default_scenes_with_unique_names",
+            "crates/modv-engine/src/default_scenes.rs:ships_at_least_51_default_scenes_with_unique_names",
             "crates/modv-engine/src/default_scenes.rs:bumps_the_defaults_version_to_21"
           ],
           "notes": ""

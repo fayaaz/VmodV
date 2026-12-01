@@ -100,6 +100,14 @@ bugs I found but did **not** change. Read this alongside `TEST_REVIEW.md`.
 4. **Three copies of `civil_from_days`** (`compositor`, `window`, `logging`)
    are now one `modv-app::civil` module with known-date and weekday tests. This
    removes the window/logging copies that had no direct coverage.
+5. **`StartHueRng::next_hue` could duplicate a start hue.** After seven random
+   retries it fell back to the last used hue, so `AttractorParticles` could
+   load two lava balls in the same colour (caught by the Release workflow's
+   renderer job). The fallback now scans the ROYGBIV pool for a free hue, and
+   `every_seed_picks_five_visibly_distinct_start_hues` scans 10,000 seeds.
+6. **The parity manifest referenced the old `ships_at_least_54...` test name**
+   after the rename; `tests/e2e-rust/parity.json` now points at
+   `ships_at_least_51...` (caught by the Release e2e job).
 
 ## Similar problems / residual risks for you to review
 
@@ -144,8 +152,10 @@ Run in this worktree:
 - `make engine-test ARGS="-p modv-engine -p modv-render -p modv-ipc -p modv-media --lib"` — 928 passed.
 - `make engine-test ARGS="-p modv-ui -p modv-web -p modv-preview-wasm --lib"` — 350 passed.
 - `make engine-test ARGS="-p modv-ui --test p0_widgets"` — 5 passed.
-- `make engine-test ARGS="-p modv-renderers --lib"` — 1135 passed, 2 ignored.
+- `make engine-test ARGS="-p modv-renderers --lib"` — 1136 passed, 2 ignored.
 - `make engine-test ARGS="-p modv-app --lib"` — 885 passed.
+- `make engine-test ARGS="-p modv-app --test e2e_manifest"` — passed.
+- `make test-e2e-vmodv` — all ten real-binary suites passed.
 - `make engine-lint` — clippy `-D warnings` + `rustfmt --check` clean.
 - `make test-static-guards` — all guards passed.
 - `make web-check` — wasm32 compile gate passed.

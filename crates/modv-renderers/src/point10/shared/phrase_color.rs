@@ -233,8 +233,15 @@ impl StartHueRng {
                 return hue;
             }
         }
-        // All seven hues are taken (no scene asks for more than five).
-        let hue = *self.used.last().unwrap_or(&ROYGBIV_HUES[0]);
+        // The random retries failed (they can keep landing on an already-used
+        // hue). Pick a free pool entry deterministically instead of returning
+        // the last hue, which duplicated a lava-ball colour. No scene asks for
+        // more than five hues, so a free entry exists in practice.
+        let hue = ROYGBIV_HUES
+            .iter()
+            .copied()
+            .find(|hue| self.used.iter().all(|used| (hue - used).abs() > 0.2))
+            .unwrap_or_else(|| *self.used.last().unwrap_or(&ROYGBIV_HUES[0]));
         self.used.push(hue);
         hue
     }
@@ -541,6 +548,30 @@ mod tests {
                 .all(|earlier| (hue - earlier).abs() > 0.2)),
             "draws must differ visibly from every earlier one: {hues:?}"
         );
+    }
+
+    #[test]
+    fn every_seed_picks_five_visibly_distinct_start_hues() {
+        // The random draw may land on a hue this instance already used; the
+        // retry loop must keep looking until it finds a free one instead of
+        // falling back to the last used hue (which made AttractorParticles
+        // flake when two lava balls got the same colour).
+        for seed in 0..10_000 {
+            let mut rng = StartHueRng::seeded(seed);
+            let hues: Vec<f32> = (0..5).map(|_| rng.next_hue()).collect();
+            for (index, hue) in hues.iter().enumerate() {
+                assert!(
+                    ROYGBIV_HUES.contains(hue),
+                    "seed {seed} picked a hue outside the ROYGBIV pool: {hues:?}"
+                );
+                assert!(
+                    hues[..index]
+                        .iter()
+                        .all(|earlier| (hue - earlier).abs() > 0.2),
+                    "seed {seed} repeated a start hue: {hues:?}"
+                );
+            }
+        }
     }
 
     #[test]
