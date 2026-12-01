@@ -222,6 +222,8 @@ else
         "$APPDIR/usr/share/vmodv/isf"
     ln -sfn "$ROOT/resources/point10/textures" \
         "$APPDIR/usr/share/vmodv/textures"
+    ln -sfn "$ROOT/resources/milkdrop" \
+        "$APPDIR/usr/share/vmodv/milkdrop"
     MODE="assembled AppDir ($BIN)"
     APP_CMD=("$APPDIR/AppRun")
 fi

@@ -3,6 +3,7 @@ set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 export MODV_ISF_DIR="${MODV_ISF_DIR:-$HERE/usr/share/vmodv/isf}"
 export MODV_ASSETS_DIR="${MODV_ASSETS_DIR:-$HERE/usr/share/vmodv/textures}"
+export MODV_MILKDROP_DIR="${MODV_MILKDROP_DIR:-$HERE/usr/share/vmodv/milkdrop}"
 
 # The fat AppImage bundles the build container's GStreamer runtime under
 # usr/lib/gstreamer-1.0 (plugins), usr/libexec/gstreamer-1.0 (the plugin

@@ -15,7 +15,8 @@ LOG_RUN="$PREFIX/lib/vmodv/log-run.sh"
 
 : "${MODV_ISF_DIR:=$PREFIX/share/vmodv/isf}"
 : "${MODV_ASSETS_DIR:=$PREFIX/share/vmodv/textures}"
-export MODV_ISF_DIR MODV_ASSETS_DIR
+: "${MODV_MILKDROP_DIR:=$PREFIX/share/vmodv/milkdrop}"
+export MODV_ISF_DIR MODV_ASSETS_DIR MODV_MILKDROP_DIR
 if [ -x "$LOG_RUN" ]; then
     exec "$LOG_RUN" "$BIN" "$@"
 fi

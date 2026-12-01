@@ -393,10 +393,10 @@ fn scan_source_files(dir: &Path, root: &Path, found: &mut Vec<(String, String)>)
     }
 }
 
-/// The in-tree roots the NC-SA guard scans. `resources/milkdrop` is absent in
-/// this tree (no presets are bundled) and is a no-op; the `.mlk` guard fixture
-/// lives under `crates/`, which is scanned. See the module docs for the
-/// bundled-vs-user-supplied distinction.
+/// The in-tree roots the NC-SA guard scans. `resources/milkdrop` holds the
+/// bundled MIT preset corpus, so the scan proves no NC-SA preset slipped into
+/// it; the `.mlk` guard fixture lives under `crates/`, which is scanned too.
+/// See the module docs for the bundled-vs-user-supplied distinction.
 fn nc_sa_sources(root: &Path) -> Vec<(String, String)> {
     let mut found = Vec::new();
     for directory in [
@@ -671,7 +671,7 @@ fn milkdrop_presets_guide_is_linked_and_has_required_sections() {
         "## What are MilkDrop presets",
         "## Where to put MilkDrop files",
         "## User files are read in place, never redistributed",
-        "## Why no presets are bundled",
+        "## Which presets are bundled",
         "## Your responsibilities",
         "## Troubleshooting",
     ] {
@@ -694,12 +694,86 @@ fn milkdrop_presets_guide_is_linked_and_has_required_sections() {
 
 #[test]
 fn notices_header_distinguishes_bundled_and_user_supplied_presets() {
-    const LINE: &str = "MilkDrop `.mlk` presets are not bundled: user-supplied presets are read in place and never redistributed by VmodV.";
+    const LINE: &str = "VmodV ships a small MIT-licensed MilkDrop preset corpus (`resources/milkdrop`, `usr/share/vmodv/milkdrop`); user-supplied presets are read in place and never redistributed by VmodV.";
     assert!(
         NOTICES.contains(LINE),
-        "the THIRD_PARTY_NOTICES.md header must distinguish bundled content \
-         from user-supplied MilkDrop presets; expected a line containing {LINE:?}"
+        "the THIRD_PARTY_NOTICES.md header must distinguish the bundled MIT \
+         corpus from user-supplied MilkDrop presets; expected a line containing {LINE:?}"
     );
+}
+
+/// The bundled MilkDrop corpus is the only preset data VmodV redistributes.
+///
+/// It has to stay MIT and attributable: every shipped `.milk` file named in
+/// the notices, the upstream repository and author named, and the upstream
+/// licence text shipped beside the presets (MIT requires the copyright and
+/// permission notice to travel with copies).
+#[test]
+fn bundled_milkdrop_corpus_is_mit_and_attributed() {
+    let corpus = repo_root().join("resources/milkdrop");
+    let licence = corpus.join("LICENSE");
+    let licence_text = fs::read_to_string(&licence).unwrap_or_else(|error| {
+        panic!(
+            "{} must ship the upstream licence text: {error}",
+            licence.display()
+        )
+    });
+    assert!(
+        licence_text.contains("MIT License"),
+        "{} must carry the upstream MIT licence",
+        licence.display()
+    );
+    assert!(
+        licence_text.contains("Gianluca Boiano"),
+        "{} must name the preset author",
+        licence.display()
+    );
+
+    let mut presets: Vec<String> = fs::read_dir(&corpus)
+        .unwrap_or_else(|error| panic!("{} is readable: {error}", corpus.display()))
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("milk"))
+        })
+        .map(|path| {
+            path.file_name()
+                .expect("a preset file name")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    presets.sort();
+    assert!(
+        !presets.is_empty(),
+        "resources/milkdrop must contain the bundled presets"
+    );
+
+    let section = NOTICES
+        .find("## MilkDrop presets (bundled)")
+        .map(|start| &NOTICES[start..])
+        .map(|rest| rest.split("\n## ").next().unwrap_or(rest))
+        .expect("THIRD_PARTY_NOTICES.md must have a bundled MilkDrop section");
+
+    for tokens in [
+        "https://github.com/M0Rf30/projectm-presets",
+        "Gianluca Boiano",
+        "M0Rf30",
+        "MIT",
+        "resources/milkdrop/LICENSE",
+    ] {
+        assert!(
+            section.contains(tokens),
+            "the bundled MilkDrop section must contain {tokens:?}"
+        );
+    }
+    for preset in &presets {
+        assert!(
+            section.contains(preset),
+            "the bundled MilkDrop section must name the shipped preset {preset:?}"
+        );
+    }
 }
 
 #[test]

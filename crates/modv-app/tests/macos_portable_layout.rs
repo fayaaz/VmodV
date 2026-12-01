@@ -159,6 +159,23 @@ fn dry_run_stages_the_portable_macos_app_bundle() {
         staged_textures.display()
     );
 
+    // The bundled MilkDrop corpus ships in Resources and is pointed at by the
+    // launcher.
+    let staged_presets = staging.join("VmodV.app/Contents/Resources/milkdrop");
+    assert!(
+        staged_presets.is_dir(),
+        "{} is not a directory",
+        staged_presets.display()
+    );
+    assert!(
+        fs::read_dir(&staged_presets)
+            .expect("read the staged milkdrop directory")
+            .filter_map(Result::ok)
+            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "milk")),
+        "{} contains no copied .milk presets",
+        staged_presets.display()
+    );
+
     // The launcher exports the env vars and starts the bundled binary.
     let launcher = staging.join("VmodV.command");
     assert!(launcher.is_file(), "{} is not a file", launcher.display());
@@ -168,6 +185,7 @@ fn dry_run_stages_the_portable_macos_app_bundle() {
         "MODV_PORTABLE_ROOT",
         "MODV_ISF_DIR",
         "MODV_ASSETS_DIR",
+        "MODV_MILKDROP_DIR",
         "GST_PLUGIN_PATH",
         "DYLD_FALLBACK_LIBRARY_PATH",
         "VmodV.app/Contents/MacOS/modv",

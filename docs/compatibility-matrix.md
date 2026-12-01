@@ -134,11 +134,17 @@ deterministic 256×256 RGBA8 fields generated on the CPU.
 **Sampling dialect** (`milkdrop/translate.rs`) — HLSL spellings bridge to GLSL
 via `naga` (desktop GLSL 450):
 
-- Macros: `tex2D`, `tex3D`, `GetMain`, `GetPixel`, `GetBlur1..3`, `lum`,
-  `lerp`→`mix`, `saturate`, `frac`, `M_PI`, `M_PI_2`, `M_INV_PI_2`.
+- Macros: `tex2D`, `tex2Dlod`, `tex3D`, `GetMain`, `GetPixel`, `GetBlur1..3`,
+  `lum`, `lerp`→`mix`, `saturate`, `frac`, `ddx`/`ddy`→`dFdx`/`dFdy`,
+  `atan2`→`atan`, `M_PI`, `M_PI_2`, `M_INV_PI_2`.
 - v2 conventions: helper functions (HLSL `float2/3/4` → GLSL vector types),
   `static` globals, `shader_body { … }` split into prelude + body, bare `ret`
-  declarations, redeclared noise samplers stripped.
+  declarations, redeclared noise samplers stripped, scalar swizzles
+  (`rand_frame.xy` → `vec2(rand_frame, rand_frame)`), and a `pow(genType,
+  float)` overload set for HLSL's scalar-exponent broadcast.
+- Not implemented: the volumetric noise samplers `sampler_noisevol_lq/hq`
+  (`tex3D` currently samples a 2D field), which is why
+  `M0Rf30 - Tramonto sul Golfo.milk` is not in the bundled corpus.
 
 **Globals** (warp + comp bodies; `milkdrop/translate.rs` + `runtime.rs`)
 

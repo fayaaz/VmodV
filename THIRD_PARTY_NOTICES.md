@@ -15,7 +15,7 @@ Files known to carry an NC (non-commercial) license — notably everything whose
 license defaults to CC BY-NC-SA 3.0 — may not be used commercially, and
 modified versions must remain under the same license ("share-alike").
 
-MilkDrop `.mlk` presets are not bundled: user-supplied presets are read in place and never redistributed by VmodV.
+VmodV ships a small MIT-licensed MilkDrop preset corpus (`resources/milkdrop`, `usr/share/vmodv/milkdrop`); user-supplied presets are read in place and never redistributed by VmodV.
 See [docs/milkdrop-presets.md](docs/milkdrop-presets.md) for where user presets
 are loaded from and what that means when redistributing a build.
 
@@ -472,13 +472,37 @@ Other Point10 textures use ambientCG assets (CC0; e.g. `tinore`, `rubber002`,
 NASA-derived Earth/Milky Way imagery. Where an asset's provenance or license
 is unclear it is not relicensed under MIT.
 
+## MilkDrop presets (bundled)
+
+VmodV ships one preset corpus: the MIT-licensed "modern" selection from
+[M0Rf30/projectm-presets](https://github.com/M0Rf30/projectm-presets), imported
+via [howels/milk-ddp](https://github.com/howels/milk-ddp) `presets/modern/`
+(that repository's own `src/` and its other preset packs are GPL-3.0-or-later
+and are **not** imported). The files live in `resources/milkdrop/` and are
+installed read-only as `usr/share/vmodv/milkdrop/`; the upstream licence text
+ships beside them as `resources/milkdrop/LICENSE`.
+
+| File(s) | Source | Author | License |
+| --- | --- | --- | --- |
+| `resources/milkdrop/M0Rf30 - Aurora Cathedral.milk` | [projectm-presets](https://github.com/M0Rf30/projectm-presets) `modern/` | Gianluca Boiano (M0Rf30) | MIT |
+| `resources/milkdrop/M0Rf30 - Bioluminescent Abyss.milk` | [projectm-presets](https://github.com/M0Rf30/projectm-presets) `modern/` | Gianluca Boiano (M0Rf30) | MIT |
+| `resources/milkdrop/M0Rf30 - Fractal Sanctum.milk` | [projectm-presets](https://github.com/M0Rf30/projectm-presets) `modern/` | Gianluca Boiano (M0Rf30) | MIT |
+| `resources/milkdrop/M0Rf30 - Hyperspace.milk` | [projectm-presets](https://github.com/M0Rf30/projectm-presets) `modern/` | Gianluca Boiano (M0Rf30) | MIT |
+| `resources/milkdrop/M0Rf30 - Kali Nebula Flythrough.milk` | [projectm-presets](https://github.com/M0Rf30/projectm-presets) `modern/` | Gianluca Boiano (M0Rf30) | MIT |
+| `resources/milkdrop/M0Rf30 - Liquid Chrome Kaleidoscope.milk` | [projectm-presets](https://github.com/M0Rf30/projectm-presets) `modern/` | Gianluca Boiano (M0Rf30) | MIT |
+| `resources/milkdrop/M0Rf30 - Nebula Forge.milk` | [projectm-presets](https://github.com/M0Rf30/projectm-presets) `modern/` | Gianluca Boiano (M0Rf30) | MIT |
+| `resources/milkdrop/M0Rf30 - Neon Sacred Geometry.milk` | [projectm-presets](https://github.com/M0Rf30/projectm-presets) `modern/` | Gianluca Boiano (M0Rf30) | MIT |
+
+`M0Rf30 - Tramonto sul Golfo.milk` from the same pack is **not** bundled: it
+samples MilkDrop's volumetric noise samplers (`sampler_noisevol_lq/hq`), which
+this runtime does not implement.
+
 ## MilkDrop user presets (not bundled)
 
-No MilkDrop preset corpus is shipped with VmodV. User-supplied `.mlk` presets
-are read in place from the user's media folders and are never copied into the
-installer, AppImage or `.deb`. The only `.mlk` file in this tree is a test
-fixture that exists solely so the NC-SA scanner above is exercised for the
-MilkDrop format; it is not shipped as a preset.
+User-supplied `.mlk`/`.milk` presets are read in place from the user's media
+folders and are never copied into the installer, AppImage or `.deb`. The
+`.mlk` guard fixture below exists solely so the NC-SA scanner is exercised for
+the MilkDrop format; it is not shipped as a preset.
 
 | Fixture | Source | Author | License |
 | --- | --- | --- | --- |

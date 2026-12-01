@@ -516,11 +516,13 @@ pub struct VmodvApp {
     last_osc_poll: Instant,
     isf_dir: Option<PathBuf>,
     user_isf_dirs: Vec<PathBuf>,
-    /// The user MilkDrop preset folders to scan (mirrors `user_isf_dirs`).
-    /// Resolved in [`VmodvApp::new`], refreshed with the watcher in
+    /// Every MilkDrop preset folder to scan: the bundled read-only corpus plus
+    /// the user's own folders (mirrors `user_isf_dirs`). Resolved in
+    /// [`VmodvApp::new`], refreshed with the watcher in
     /// [`VmodvApp::rebuild_user_isf_dirs`], and handed to the store so the
-    /// module registry can pick up `.mlk` presets on startup and on rescan.
-    user_milkdrop_dirs: Vec<PathBuf>,
+    /// module registry can pick up `.mlk`/`.milk` presets on startup and on
+    /// rescan.
+    milkdrop_dirs: Vec<PathBuf>,
     /// The user-authored WGSL + JSON module folders to scan (mirrors
     /// `user_isf_dirs`). Resolved in [`VmodvApp::new`], refreshed with the
     /// watcher in [`VmodvApp::rebuild_user_isf_dirs`], and applied to the
@@ -624,10 +626,13 @@ impl VmodvApp {
         let profiles = prepared.profiles;
         let extra_isf_dirs = project_settings.isf_dirs.clone();
         // Resolve the user's module source folders for the active profile, then
-        // seed the store's registry with both. The paths are mirrored below in
-        // `user_*_dirs` so a profile switch or watcher burst can rebuild it.
+        // seed the store's registry with all of them. The paths are mirrored
+        // below in `user_*_dirs` (plus the bundled MilkDrop corpus) so a
+        // profile switch or watcher burst can rebuild it.
         let user_isf_dirs = user_isf_dirs(&media_root, &active_profile, &extra_isf_dirs);
-        let user_milkdrop_dirs = user_milkdrop_dirs(&media_root, &active_profile, &extra_isf_dirs);
+        // `milkdrop_dirs` already includes the bundled corpus, so the very
+        // first registry gets the shipped presets.
+        let milkdrop_dirs = milkdrop_scan_dirs(&media_root, &active_profile, &extra_isf_dirs);
         let user_module_dirs = user_module_dirs(&media_root, &active_profile);
         let VmodvStoreBootstrap {
             mut store,
@@ -637,7 +642,7 @@ impl VmodvApp {
             &user_data,
             isf_dir.as_deref(),
             &user_isf_dirs,
-            &user_milkdrop_dirs,
+            &milkdrop_dirs,
         );
         // Apply the user module folders to the store registry before the
         // compositor is built from `registry_arc()` in `init`, so a dropped
@@ -645,7 +650,7 @@ impl VmodvApp {
         store.reload_modules_with_user_modules(
             isf_dir.as_deref(),
             &user_isf_dirs,
-            &user_milkdrop_dirs,
+            &milkdrop_dirs,
             &user_module_dirs,
         );
         // The VmodV shell has no renderer to forward the media manager's
@@ -1004,7 +1009,7 @@ impl VmodvApp {
             last_osc_poll: start,
             isf_dir,
             user_isf_dirs,
-            user_milkdrop_dirs,
+            milkdrop_dirs,
             user_module_dirs,
             registry_rescan: crate::registry_worker::RegistryRescan::new(),
             media_watcher,
@@ -2780,8 +2785,8 @@ impl VmodvApp {
     fn rebuild_user_isf_dirs(&mut self) {
         self.user_isf_dirs =
             user_isf_dirs(&self.media_root, &self.active_profile, &self.extra_isf_dirs);
-        self.user_milkdrop_dirs =
-            user_milkdrop_dirs(&self.media_root, &self.active_profile, &self.extra_isf_dirs);
+        self.milkdrop_dirs =
+            milkdrop_scan_dirs(&self.media_root, &self.active_profile, &self.extra_isf_dirs);
         self.user_module_dirs = user_module_dirs(&self.media_root, &self.active_profile);
         self.media_watcher =
             MediaWatcher::for_profile(&self.media_root, &self.active_profile, &self.extra_isf_dirs);
@@ -3331,7 +3336,7 @@ impl VmodvApp {
             .request(crate::registry_worker::RegistrySpec {
                 isf_dir: self.isf_dir.clone(),
                 extra_isf_dirs: self.user_isf_dirs.clone(),
-                milkdrop_dirs: self.user_milkdrop_dirs.clone(),
+                milkdrop_dirs: self.milkdrop_dirs.clone(),
                 user_module_dirs: self.user_module_dirs.clone(),
             });
         eprintln!("ui: INFO module registry rescan started in the background");
@@ -4972,6 +4977,23 @@ fn user_milkdrop_dirs(media_root: &Path, profile: &str, extra: &[PathBuf]) -> Ve
     media_profiles::user_milkdrop_dirs(media_root, profile, extra)
 }
 
+/// Every MilkDrop preset folder the module registry scans.
+///
+/// The read-only corpus that ships with VmodV (`resources/milkdrop` in a
+/// checkout, `usr/share/vmodv/milkdrop` in the installers) plus the user's own
+/// folders. The bundled corpus is data, not a user folder: it is never written
+/// to and never merged into `<userData>`. The registry sorts and dedupes the
+/// roots, so a user preset that shares a file name with a bundled one keeps its
+/// own file and the bundled copy is logged and skipped.
+fn milkdrop_scan_dirs(media_root: &Path, profile: &str, extra: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(bundled) = crate::cli::resolve_bundled_milkdrop_dir() {
+        dirs.push(bundled);
+    }
+    dirs.extend(user_milkdrop_dirs(media_root, profile, extra));
+    dirs
+}
+
 /// User-authored WGSL + JSON module folders under `<userData>/media`.
 ///
 /// Mirrors [`user_isf_dirs`]: resolved in [`VmodvApp::new`], refreshed with the
@@ -6181,6 +6203,30 @@ module.exports = {
         assert!(
             !dirs.contains(&root.join("media/default/milkdrop")),
             "a switch must not keep scanning the previous profile"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn milkdrop_scan_dirs_add_the_bundled_corpus_to_the_user_folders() {
+        let root = temp_dir("modv-milkdrop-scan");
+        std::fs::create_dir_all(root.join("media/live/milkdrop")).expect("live milkdrop");
+
+        let dirs = milkdrop_scan_dirs(&root.join("media"), "live", &[]);
+
+        assert!(
+            dirs.contains(&root.join("media/live/milkdrop")),
+            "the user's active-profile folder must still be scanned, got {dirs:?}"
+        );
+        let bundled = crate::cli::resolve_bundled_milkdrop_dir()
+            .expect("the development checkout resolves resources/milkdrop");
+        assert!(
+            dirs.contains(&bundled),
+            "the bundled read-only corpus must always be scanned, got {dirs:?}"
+        );
+        assert!(
+            dirs.len() >= 2,
+            "user folders and the bundled corpus are both present, got {dirs:?}"
         );
         let _ = std::fs::remove_dir_all(root);
     }

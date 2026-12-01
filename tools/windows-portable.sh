@@ -100,6 +100,8 @@ fail() {
 [ -d "$PROJECT_ROOT/resources/isf" ] || fail "missing ISF corpus at $PROJECT_ROOT/resources/isf"
 [ -d "$PROJECT_ROOT/resources/point10/textures" ] || \
     fail "missing textures at $PROJECT_ROOT/resources/point10/textures"
+[ -d "$PROJECT_ROOT/resources/milkdrop" ] || \
+    fail "missing bundled MilkDrop presets at $PROJECT_ROOT/resources/milkdrop"
 [ -d "$GST_ROOT/bin" ] || fail "missing GStreamer bin directory at $GST_ROOT/bin"
 [ -d "$GST_ROOT/lib/gstreamer-1.0" ] || \
     fail "missing GStreamer plugin directory at $GST_ROOT/lib/gstreamer-1.0"
@@ -115,6 +117,7 @@ cp -f "$BINARY" "$ROOT/modv.exe"
 # Application assets. `cp -a` preserves the directory trees verbatim.
 cp -a "$PROJECT_ROOT/resources/isf" "$ROOT/isf"
 cp -a "$PROJECT_ROOT/resources/point10/textures" "$ROOT/textures"
+cp -a "$PROJECT_ROOT/resources/milkdrop" "$ROOT/milkdrop"
 
 # GStreamer runtime + plugins (excluded artifacts are listed in the header).
 # find -print0 + `read -d ''` keeps filenames with spaces intact and works in
@@ -145,6 +148,7 @@ rem extracted ZIP works from any directory.
 set "MODV_PORTABLE_ROOT=%~dp0"
 set "MODV_ISF_DIR=%MODV_PORTABLE_ROOT%isf"
 set "MODV_ASSETS_DIR=%MODV_PORTABLE_ROOT%textures"
+set "MODV_MILKDROP_DIR=%MODV_PORTABLE_ROOT%milkdrop"
 set "GST_PLUGIN_PATH=%MODV_PORTABLE_ROOT%gstreamer\lib\gstreamer-1.0"
 set "PATH=%MODV_PORTABLE_ROOT%gstreamer\bin;%PATH%"
 start "" "%MODV_PORTABLE_ROOT%modv.exe" %*

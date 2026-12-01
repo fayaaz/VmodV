@@ -90,6 +90,8 @@ fail() {
 [ -d "$PROJECT_ROOT/resources/isf" ] || fail "missing ISF corpus at $PROJECT_ROOT/resources/isf"
 [ -d "$PROJECT_ROOT/resources/point10/textures" ] || \
     fail "missing textures at $PROJECT_ROOT/resources/point10/textures"
+[ -d "$PROJECT_ROOT/resources/milkdrop" ] || \
+    fail "missing bundled MilkDrop presets at $PROJECT_ROOT/resources/milkdrop"
 
 APP="$ROOT/VmodV.app"
 CONTENTS="$APP/Contents"
@@ -108,6 +110,7 @@ chmod +x "$MACOS_DIR/modv"
 # Application assets. `cp -a` preserves the directory trees verbatim.
 cp -a "$PROJECT_ROOT/resources/isf" "$RESOURCES/isf"
 cp -a "$PROJECT_ROOT/resources/point10/textures" "$RESOURCES/textures"
+cp -a "$PROJECT_ROOT/resources/milkdrop" "$RESOURCES/milkdrop"
 
 # Bundle metadata. Escape the version so a hostile APP_VERSION cannot break the
 # XML. `CFBundleExecutable` must match the staged binary name exactly.
@@ -151,6 +154,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export MODV_PORTABLE_ROOT="$HERE"
 export MODV_ISF_DIR="$HERE/VmodV.app/Contents/Resources/isf"
 export MODV_ASSETS_DIR="$HERE/VmodV.app/Contents/Resources/textures"
+export MODV_MILKDROP_DIR="$HERE/VmodV.app/Contents/Resources/milkdrop"
 
 # GStreamer is a Homebrew host prerequisite. Prefer the Apple Silicon prefix,
 # then fall back to the Intel one.

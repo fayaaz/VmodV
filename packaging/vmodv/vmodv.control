@@ -13,5 +13,6 @@ Description: VmodV audio visualiser from the VmodV project
  visualiser with WebGPU and ISF scenes, performance mode and live audio
  analysis.
  .
- It ships the ISF corpus and Point10 textures. GStreamer, PipeWire, Vulkan and
- the X11/Wayland libraries are provided by the host distribution.
+ It ships the ISF corpus, the Point10 textures and a small MIT-licensed
+ MilkDrop preset corpus. GStreamer, PipeWire, Vulkan and the X11/Wayland
+ libraries are provided by the host distribution.

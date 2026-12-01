@@ -574,10 +574,57 @@ pub fn resolve_isf_dir(explicit: Option<PathBuf>) -> Option<PathBuf> {
 
 /// The corpus directory inside a development checkout, relative to its root.
 pub const DEV_ISF_DIR: &str = "resources/isf";
-
 /// The development-only corpus lookup described on [`resolve_isf_dir`].
 fn development_isf_dir() -> Option<PathBuf> {
-    let relative = Path::new(DEV_ISF_DIR);
+    development_resource_dir(DEV_ISF_DIR)
+}
+
+/// Environment variable naming the bundled (read-only) MilkDrop corpus.
+pub const MILKDROP_DIR_ENV: &str = "MODV_MILKDROP_DIR";
+
+/// The bundled MilkDrop corpus inside a portable/IPC bundle: the directory
+/// name under `$MODV_PORTABLE_ROOT` and under `usr/share/vmodv` in the
+/// installers.
+pub const MILKDROP_SUBDIR: &str = "milkdrop";
+
+/// The bundled preset corpus inside a development checkout, relative to its
+/// root.
+pub const DEV_MILKDROP_DIR: &str = "resources/milkdrop";
+
+/// Resolve the read-only MilkDrop corpus that ships with VmodV.
+///
+/// Order (first match wins):
+///
+/// 1. `$MODV_MILKDROP_DIR` (the launchers in `packaging/vmodv/` set this to
+///    `usr/share/vmodv/milkdrop`);
+/// 2. `<$MODV_PORTABLE_ROOT>/milkdrop`, when the portable root is set and that
+///    directory exists;
+/// 3. a development default relative to the executable or the current
+///    directory, i.e. `resources/milkdrop` in a checkout.
+///
+/// The result is scanned read-only alongside the user's `<userData>/media`
+/// preset folders; it is never written to. `None` means no bundled corpus is
+/// reachable, which is not an error — the registry then registers only the
+/// user's own presets.
+pub fn resolve_bundled_milkdrop_dir() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os(MILKDROP_DIR_ENV) {
+        return Some(PathBuf::from(path));
+    }
+    if let Some(root) = std::env::var_os(PORTABLE_ROOT_ENV)
+        && !root.is_empty()
+    {
+        let corpus = PathBuf::from(root).join(MILKDROP_SUBDIR);
+        if corpus.is_dir() {
+            return Some(corpus);
+        }
+    }
+    development_resource_dir(DEV_MILKDROP_DIR)
+}
+
+/// The development lookup for a `resources/…` directory, shared by the ISF
+/// corpus and the bundled MilkDrop presets.
+fn development_resource_dir(relative: &str) -> Option<PathBuf> {
+    let relative = Path::new(relative);
     let mut candidates = Vec::new();
     if let Ok(executable) = std::env::current_exe()
         && let Some(binary_dir) = executable.parent()
@@ -590,6 +637,13 @@ fn development_isf_dir() -> Option<PathBuf> {
     if let Ok(cwd) = std::env::current_dir() {
         candidates.push(cwd.join(relative));
     }
+    // Compile-time checkout root: makes `cargo test`/`cargo run` find the
+    // corpus no matter which directory the build invoked them from.
+    candidates.push(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(relative),
+    );
     candidates.into_iter().find(|candidate| candidate.is_dir())
 }
 
@@ -915,5 +969,54 @@ mod tests {
         let _isf_env = EnvGuard::set(ISF_DIR_ENV, &env_isf);
 
         assert_eq!(resolve_isf_dir(None), Some(env_isf));
+    }
+
+    #[test]
+    fn resolve_bundled_milkdrop_dir_uses_the_portable_root_when_present() {
+        let root = TempDir::new("milkdrop-portable");
+        let corpus = root.path().join(MILKDROP_SUBDIR);
+        std::fs::create_dir_all(&corpus).expect("create portable milkdrop dir");
+        let _corpus_env = EnvGuard::remove(MILKDROP_DIR_ENV);
+        let _portable_env = EnvGuard::set(PORTABLE_ROOT_ENV, root.path());
+
+        assert_eq!(
+            resolve_bundled_milkdrop_dir(),
+            Some(corpus.clone()),
+            "when MODV_MILKDROP_DIR is unset and <portable-root>/milkdrop exists, \
+             the bundled corpus must resolve there (got {:?})",
+            resolve_bundled_milkdrop_dir()
+        );
+    }
+
+    #[test]
+    fn resolve_bundled_milkdrop_dir_environment_wins_over_the_portable_root() {
+        let root = TempDir::new("milkdrop-env");
+        std::fs::create_dir_all(root.path().join(MILKDROP_SUBDIR))
+            .expect("create portable milkdrop dir");
+        let _portable_env = EnvGuard::set(PORTABLE_ROOT_ENV, root.path());
+
+        let env_corpus = root.path().join("env-milkdrop");
+        let _corpus_env = EnvGuard::set(MILKDROP_DIR_ENV, &env_corpus);
+
+        assert_eq!(resolve_bundled_milkdrop_dir(), Some(env_corpus));
+    }
+
+    #[test]
+    fn resolve_bundled_milkdrop_dir_falls_back_to_the_development_corpus() {
+        let _corpus_env = EnvGuard::remove(MILKDROP_DIR_ENV);
+        let _portable_env = EnvGuard::remove(PORTABLE_ROOT_ENV);
+
+        let resolved = resolve_bundled_milkdrop_dir()
+            .expect("a development checkout resolves resources/milkdrop");
+        assert!(
+            resolved.ends_with(DEV_MILKDROP_DIR),
+            "the development fallback must point at {DEV_MILKDROP_DIR}, got {}",
+            resolved.display()
+        );
+        assert!(
+            resolved.join("M0Rf30 - Aurora Cathedral.milk").is_file(),
+            "the development corpus must contain the shipped presets, got {}",
+            resolved.display()
+        );
     }
 }

@@ -55,7 +55,9 @@ the newest build on each platform, then start vjing.
 > licensed three.js/CodePen demos or are first-party MIT. See
 > [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full per-file
 > attribution before redistributing or selling a build.
-> MilkDrop `.mlk` presets are **not** bundled; user-supplied presets are read in
+> A small MilkDrop preset corpus (the MIT M0Rf30 "modern" selection, including
+> Aurora Cathedral) ships with the app under
+> [`resources/milkdrop/`](resources/milkdrop); user-supplied presets are read in
 > place and never redistributed — see
 > [docs/milkdrop-presets.md](docs/milkdrop-presets.md).
 

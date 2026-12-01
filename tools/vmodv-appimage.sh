@@ -164,6 +164,8 @@ IMAGE="$OUT/VmodV-$VERSION-$APPIMAGE_ARCH.AppImage"
 [ -d "$ROOT/resources/isf" ] || fail "missing ISF corpus at $ROOT/resources/isf"
 [ -d "$ROOT/resources/point10/textures" ] || \
     fail "missing textures at $ROOT/resources/point10/textures"
+[ -d "$ROOT/resources/milkdrop" ] || \
+    fail "missing bundled MilkDrop presets at $ROOT/resources/milkdrop"
 
 # ---------------------------------------------------------------------------
 # Filters and small predicates shared by both modes.
@@ -391,6 +393,7 @@ stage_application_payload() {
     install -Dm755 -- "$ROOT/packaging/vmodv/log-run.sh" "$APPDIR/usr/bin/log-run.sh"
     cp -a -- "$ROOT/resources/isf" "$APPDIR/usr/share/vmodv/isf"
     cp -a -- "$ROOT/resources/point10/textures" "$APPDIR/usr/share/vmodv/textures"
+    cp -a -- "$ROOT/resources/milkdrop" "$APPDIR/usr/share/vmodv/milkdrop"
     install -Dm755 -- "$ROOT/packaging/vmodv/AppRun" "$APPDIR/AppRun"
     install -Dm644 -- "$ROOT/packaging/vmodv/vmodv.desktop" "$APPDIR/vmodv.desktop"
     install -Dm644 -- "$ROOT/resources/icon.png" "$APPDIR/vmodv.png"

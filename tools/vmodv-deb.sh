@@ -147,10 +147,17 @@ install -Dm755 "$ROOT/packaging/vmodv/log-run.sh" \
 install -Dm755 "$ROOT/packaging/vmodv/deb-launcher.sh" "$PKGROOT/usr/bin/modv"
 ln -s modv "$PKGROOT/usr/bin/vmodv"
 
+[ -d "$ROOT/resources/milkdrop" ] || {
+    echo "vmodv-deb: missing bundled MilkDrop presets at $ROOT/resources/milkdrop" >&2
+    exit 1
+}
+
 cp -a "$ROOT/resources/isf" \
     "$PKGROOT/usr/share/vmodv/isf"
 cp -a "$ROOT/resources/point10/textures" \
     "$PKGROOT/usr/share/vmodv/textures"
+cp -a "$ROOT/resources/milkdrop" \
+    "$PKGROOT/usr/share/vmodv/milkdrop"
 install -Dm644 "$ROOT/packaging/vmodv/vmodv.desktop" \
     "$PKGROOT/usr/share/applications/vmodv.desktop"
 install -Dm644 "$ROOT/resources/icon.png" \

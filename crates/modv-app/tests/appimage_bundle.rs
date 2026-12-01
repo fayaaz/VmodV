@@ -1155,6 +1155,8 @@ fn dry_run_bundles_the_gstreamer_runtime_into_the_appdir() {
     for relative in [
         "usr/bin/log-run.sh",
         "usr/share/vmodv/isf/Bloom.fs",
+        "usr/share/vmodv/milkdrop/LICENSE",
+        "usr/share/vmodv/milkdrop/M0Rf30 - Aurora Cathedral.milk",
         "AppRun",
         "vmodv.desktop",
     ] {
@@ -1385,7 +1387,12 @@ fn apprun_exports_the_bundled_gstreamer_plugin_environment() {
         );
     }
     // The asset paths and the logging launch chain stay as they are.
-    for token in ["MODV_ISF_DIR", "MODV_ASSETS_DIR", "log-run.sh"] {
+    for token in [
+        "MODV_ISF_DIR",
+        "MODV_ASSETS_DIR",
+        "MODV_MILKDROP_DIR",
+        "log-run.sh",
+    ] {
         assert!(
             apprun_text.contains(token),
             "packaging/vmodv/AppRun no longer mentions {token}"

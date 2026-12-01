@@ -34,6 +34,12 @@ if [ -z "$EXPECTED_ISF" ]; then
 fi
 EXPECTED_TEXTURES="${EXPECTED_TEXTURES:-}"
 if [ -z "$EXPECTED_TEXTURES" ]; then
+    if [ -d "$ROOT/resources/milkdrop" ]; then
+        EXPECTED_MILKDROP=$(find "$ROOT/resources/milkdrop" \
+            -maxdepth 1 -type f -name '*.milk' | wc -l)
+    else
+        EXPECTED_MILKDROP=0
+    fi
     if [ -d "$ROOT/resources/point10/textures" ]; then
         EXPECTED_TEXTURES=$(find "$ROOT/resources/point10/textures" \
             -type f | wc -l | tr -d ' ')
@@ -128,6 +134,12 @@ texture_count=$(grep -cE '^-.* \./usr/share/vmodv/textures/.*$' <<<"$CONTENTS" |
 [ "$texture_count" -eq "$EXPECTED_TEXTURES" ] ||
     fail "packaged textures: $texture_count files, expected $EXPECTED_TEXTURES"
 
+milkdrop_count=$(grep -cE '^-.* \./usr/share/vmodv/milkdrop/.*\.milk$' <<<"$CONTENTS" || true)
+[ "$milkdrop_count" -eq "$EXPECTED_MILKDROP" ] ||
+    fail "packaged MilkDrop presets: $milkdrop_count .milk files, expected $EXPECTED_MILKDROP"
+grep -qE '^-.* \./usr/share/vmodv/milkdrop/LICENSE$' <<<"$CONTENTS" ||
+    fail "the bundled MilkDrop corpus must ship its upstream LICENSE text"
+
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 dpkg-deb -x "$DEB" "$TMP"
@@ -219,5 +231,5 @@ if [ -f "$ROOT/tools/vmodv-log-run-check.sh" ]; then
 fi
 
 echo "vmodv-deb-check: OK $DEB"
-echo "  isf files: $isf_count, textures: $texture_count, installed: ${INSTALLED_SIZE} KiB"
+echo "  isf files: $isf_count, textures: $texture_count, milkdrop presets: $milkdrop_count, installed: ${INSTALLED_SIZE} KiB"
 echo "  packaged binary: $BINARY_VERSION"

@@ -345,7 +345,8 @@ fn stage_deb_dry_run_with_path_prefix(base: &Path, path_prefix: Option<&Path>) -
     let packaging = project.join("packaging/vmodv");
     let isf = project.join("resources/isf");
     let textures = project.join("resources/point10/textures");
-    for dir in [&packaging, &isf, &textures] {
+    let milkdrop = project.join("resources/milkdrop");
+    for dir in [&packaging, &isf, &textures, &milkdrop] {
         fs::create_dir_all(dir)
             .unwrap_or_else(|error| panic!("cannot create {}: {error}", dir.display()));
     }
@@ -363,6 +364,12 @@ fn stage_deb_dry_run_with_path_prefix(base: &Path, path_prefix: Option<&Path>) -
     }
     fs::write(isf.join("Bloom.fs"), "fake ISF shader\n").expect("write a fake ISF file");
     fs::write(textures.join("stub.png"), "fake texture\n").expect("write a fake texture");
+    fs::write(
+        milkdrop.join("M0Rf30 - Aurora Cathedral.milk"),
+        "[preset00]\n",
+    )
+    .expect("write a fake bundled preset");
+    fs::write(milkdrop.join("LICENSE"), "MIT License\n").expect("write the preset licence");
     fs::write(project.join("resources/icon.png"), "fake icon\n").expect("write a fake icon");
     fs::write(project.join("LICENSE"), "fake licence\n").expect("write a fake LICENSE");
     fs::write(

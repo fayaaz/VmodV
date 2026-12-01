@@ -175,6 +175,23 @@ fn dry_run_stages_the_portable_windows_layout() {
         staged_textures.display()
     );
 
+    // The bundled MilkDrop corpus ships beside the ISF corpus and is pointed
+    // at by the launcher, so the portable ZIP has presets out of the box.
+    let staged_presets = staging.join("milkdrop");
+    assert!(
+        staged_presets.is_dir(),
+        "{} is not a directory",
+        staged_presets.display()
+    );
+    assert!(
+        fs::read_dir(&staged_presets)
+            .expect("read the staged milkdrop directory")
+            .filter_map(Result::ok)
+            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "milk")),
+        "{} contains no copied .milk presets",
+        staged_presets.display()
+    );
+
     // GStreamer runtime + plugin trees.
     for relative in ["gstreamer/bin", "gstreamer/lib/gstreamer-1.0"] {
         let path = staging.join(relative);
@@ -190,6 +207,7 @@ fn dry_run_stages_the_portable_windows_layout() {
         "MODV_PORTABLE_ROOT",
         "MODV_ISF_DIR",
         "MODV_ASSETS_DIR",
+        "MODV_MILKDROP_DIR",
         "GST_PLUGIN_PATH",
         "modv.exe",
     ] {

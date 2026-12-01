@@ -1,9 +1,9 @@
 # MilkDrop presets in VmodV
 
-VmodV can load MilkDrop-style `.mlk` and `.milk` presets as modules, but it
-does **not** ship a preset collection of its own. This guide explains where
-your own files go, what happens to them, and what you are responsible for
-when you share a build or a preset.
+VmodV loads MilkDrop-style `.mlk` and `.milk` presets as modules and ships a
+small MIT-licensed corpus of its own. This guide explains which presets are
+bundled, where your own files go, what happens to them, and what you are
+responsible for when you share a build or a preset.
 
 ## What are MilkDrop presets
 
@@ -13,7 +13,9 @@ warp, wave, shape and video settings, while `warp=` and `comp=` carry the EEL
 equations that animate the visuals. VmodV registers a loaded preset as a
 `milkdrop` module and renders it with its own MilkDrop runtime. Because they
 are ordinary text files, presets are read from disk when VmodV builds its
-module registry — none are baked into the app or the installer.
+module registry — the bundled corpus is scanned from `/usr/share/vmodv/milkdrop`
+(inside the AppImage: `usr/share/vmodv/milkdrop`) rather than compiled into the
+binary.
 
 ## Where to put MilkDrop files
 
@@ -35,6 +37,12 @@ into its media tree. VmodV watches these folders for changes; a burst of edits
 is coalesced after **500 ms** of quiet before the presets are reloaded, so a
 save is picked up without restarting the app.
 
+The bundled corpus is scanned in addition to your folders and is read-only: it
+lives at `<install prefix>/share/vmodv/milkdrop` (the launchers export it as
+`MODV_MILKDROP_DIR`; a checkout resolves `resources/milkdrop`). If your preset
+has the same file name as a bundled one, yours wins and the bundled copy is
+skipped: user files are never overwritten.
+
 ## User files are read in place, never redistributed
 
 VmodV reads your MilkDrop presets from the folders above in place. It does not
@@ -42,15 +50,25 @@ copy them into the source tree, the AppImage, the `.deb`, or any release
 archive. Your collection stays on your machine under your control; only you
 decide whether to share a particular preset with someone else.
 
-## Why no presets are bundled
+## Which presets are bundled
 
-MilkDrop presets are third-party creative works with widely varying licenses —
-many are non-commercial and/or share-alike, and the author and terms are not
-always clear. Bundling a corpus would mean redistributing those files and
-taking on their attribution and license obligations. VmodV therefore ships no
-presets at all: the only MilkDrop preset in this repository is a `.mlk` test
-fixture used to exercise the notices guard, not a preset that is installed for
-users.
+VmodV ships one corpus: the MIT-licensed "modern" selection from
+[M0Rf30/projectm-presets](https://github.com/M0Rf30/projectm-presets), imported
+from [howels/milk-ddp](https://github.com/howels/milk-ddp) `presets/modern/`.
+It is eight presets — Aurora Cathedral, Bioluminescent Abyss, Fractal Sanctum,
+Hyperspace, Kali Nebula Flythrough, Liquid Chrome Kaleidoscope, Nebula Forge
+and Neon Sacred Geometry — installed read-only as `usr/share/vmodv/milkdrop`.
+
+That is deliberately the whole of it. MilkDrop presets are third-party
+creative works with widely varying licenses — many are non-commercial and/or
+share-alike — so only a pack whose author released it under a permissive
+licence can be redistributed with a build. milk-ddp's other packs (lowres,
+fractal, neon, jelly, rush, cellular, surfaces) are GPL-3.0-or-later and are
+**not** imported, and `M0Rf30 - Tramonto sul Golfo.milk` is excluded because it
+needs MilkDrop's volumetric noise samplers (`sampler_noisevol_lq/hq`), which
+this runtime does not implement. Provenance, authorship and the exact file list
+are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md); the upstream licence
+text travels with the files as `resources/milkdrop/LICENSE`.
 
 ## Your responsibilities
 

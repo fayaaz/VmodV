@@ -240,9 +240,26 @@ const HLSL_MACROS: &str = "\
 #define lerp mix
 #define saturate(x) clamp((x), 0.0, 1.0)
 #define frac fract
+#define ddx(x) dFdx(x)
+#define ddy(x) dFdy(x)
+#define atan2(y, x) atan(y, x)
+#define tex2Dlod(s, uvl) textureLod(s, (uvl).xy, (uvl).w)
 #define M_PI 3.14159265358979323846
 #define M_PI_2 1.57079632679489661923
 #define M_INV_PI_2 0.63661977236758134308
+";
+
+/// HLSL-style builtin overloads that GLSL's standard library does not offer.
+///
+/// `pow` is the only observed case: HLSL broadcasts a scalar exponent
+/// (`pow(vec3, float)`), while GLSL declares `pow(genType, genType)` only.
+/// `clamp`/`min`/`max` already have `(genType, float)` overloads in GLSL, so
+/// they need nothing here. Emitted after [`HLSL_MACROS`] and before the uniform
+/// block; the overloads forward to the built-in, so no macro is involved.
+const HLSL_OVERLOADS: &str = "\
+vec2 pow(vec2 base, float exponent) { return pow(base, vec2(exponent)); }
+vec3 pow(vec3 base, float exponent) { return pow(base, vec3(exponent)); }
+vec4 pow(vec4 base, float exponent) { return pow(base, vec4(exponent)); }
 ";
 
 // --- Body rewriting --------------------------------------------------------
@@ -294,6 +311,76 @@ fn rewrite_hlsl_types(body: &str) -> String {
     let body = replace_ident(body, "float2", "vec2");
     let body = replace_ident(&body, "float3", "vec3");
     replace_ident(&body, "float4", "vec4")
+}
+
+/// Every scalar (`float`) uniform name a shader body can reference: the
+/// `MilkUniforms` float members plus the q1..q32 block.
+fn scalar_uniform_names() -> impl Iterator<Item = &'static str> {
+    UNIFORM_MEMBERS
+        .iter()
+        .filter(|(ty, _)| *ty == "float")
+        .map(|(_, name)| *name)
+        .chain(Q_UNIFORM_MEMBERS.iter().copied())
+}
+
+/// True when `swizzle` is a run of 1–4 HLSL component names.
+fn is_swizzle(swizzle: &str) -> bool {
+    (1..=4).contains(&swizzle.len()) && swizzle.chars().all(|c| matches!(c, 'x' | 'y' | 'z' | 'w'))
+}
+
+/// Expand one scalar swizzle into a GLSL expression.
+///
+/// HLSL allows member access on a scalar (`float f; f.xy` is `(f, f)`); GLSL
+/// rejects it, so `.x` becomes the scalar itself and longer swizzles become a
+/// constructor. Bundled presets hit this through scalar uniforms, e.g. Kali
+/// Nebula Flythrough's `rand_frame.xy`.
+fn expand_swizzle(name: &str, swizzle: &str) -> String {
+    let count = swizzle.chars().count();
+    if count == 1 {
+        return name.to_string();
+    }
+    format!("vec{count}({})", vec![name; count].join(", "))
+}
+
+/// Rewrite `<scalar-uniform>.<swizzle>` into a GLSL-legal expression.
+///
+/// Only the known scalar uniforms are rewritten, so vector swizzles
+/// (`texsize.xy`, `uv_orig.xy`) and arbitrary identifiers pass through
+/// untouched.
+fn expand_scalar_swizzles(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(first) = rest.chars().next() {
+        if !is_ident_char(first) {
+            out.push(first);
+            rest = &rest[first.len_utf8()..];
+            continue;
+        }
+        let end = rest
+            .find(|character: char| !is_ident_char(character))
+            .unwrap_or(rest.len());
+        let ident = &rest[..end];
+        let after = &rest[end..];
+
+        if scalar_uniform_names().any(|scalar| scalar == ident)
+            && let Some(tail) = after.strip_prefix('.')
+        {
+            let swizzle_end = tail
+                .find(|character: char| !matches!(character, 'x' | 'y' | 'z' | 'w'))
+                .unwrap_or(tail.len());
+            let swizzle = &tail[..swizzle_end];
+            let following = tail[swizzle_end..].chars().next();
+            if is_swizzle(swizzle) && !following.is_some_and(is_ident_char) {
+                out.push_str(&expand_swizzle(ident, swizzle));
+                rest = &tail[swizzle_end..];
+                continue;
+            }
+        }
+
+        out.push_str(ident);
+        rest = after;
+    }
+    out
 }
 
 /// True when `body` already declares a local `ret`, either with HLSL
@@ -568,7 +655,7 @@ fn retained_prelude(prelude: &str) -> String {
         // shielded by the new depth.
         depth = (depth + brace_delta(line)).max(0);
     }
-    rewrite_hlsl_types(&out)
+    expand_scalar_swizzles(&rewrite_hlsl_types(&out))
 }
 
 /// Wrap a MilkDrop `prelude`/`body` pair in a complete desktop-GLSL 450 shader.
@@ -584,7 +671,7 @@ pub fn wrap_milk_shader(prelude: &str, body: &str, stage: MilkShaderStage) -> St
     // a named binding while preserving use sites inside helper bodies.
     let retained = retained_prelude(prelude);
     let samplers = samplers_for_prelude(prelude, &retained, body);
-    let body = rewrite_hlsl_types(body);
+    let body = expand_scalar_swizzles(&rewrite_hlsl_types(body));
     // Real v2 preset shaders assign to a bare `ret` that MilkDrop itself
     // injects. Inject a local declaration when the body uses `ret` without
     // declaring it, but leave already-declared bodies alone.
@@ -594,6 +681,8 @@ pub fn wrap_milk_shader(prelude: &str, body: &str, stage: MilkShaderStage) -> St
     out.push_str("#version 450\n\n");
     out.push_str(&format!("// MilkDrop {stage:?} shader\n"));
     out.push_str(HLSL_MACROS);
+    out.push('\n');
+    out.push_str(HLSL_OVERLOADS);
     out.push('\n');
     out.push_str(&uniform_block_glsl(prelude));
     out.push_str(&q_uniform_block_glsl());
@@ -1310,6 +1399,131 @@ vec3 ret = m + b1 + b2 + b3;\n";
                 "wrapped GLSL colour-sampler macro must return vec3 via `.rgb`, missing `{expected_macro}`, got {wrapped:?}"
             );
         }
+    }
+
+    /// HLSL derivative builtins. MilkDrop's fxc accepts `ddx`/`ddy` (used by
+    /// screen-space anti-aliasing in the bundled M0Rf30 presets, e.g. Fractal
+    /// Sanctum's `length(vec2(ddx(nc), ddy(nc)))`); GLSL spells them `dFdx`/
+    /// `dFdy`, so the compatibility prelude must define them.
+    #[test]
+    fn hlsl_derivative_builtins_ddx_and_ddy_translate() {
+        let body = "\
+float nc = uv_orig.x * 10.0;\n\
+float fw = min(length(vec2(ddx(nc), ddy(nc))), 1.0);\n\
+vec3 ret = vec3(fw);\n";
+
+        let wrapped = wrap_milk_shader("", body, MilkShaderStage::Comp);
+        assert!(
+            wrapped.contains("#define ddx(x) dFdx(x)")
+                && wrapped.contains("#define ddy(x) dFdy(x)"),
+            "the HLSL prelude must define ddx/ddy as dFdx/dFdy, got {wrapped:?}"
+        );
+
+        let compiled = translate_milk_shader("", body, MilkShaderStage::Comp);
+        assert!(
+            compiled.is_ok(),
+            "a body using ddx/ddy must translate (real v2 preset pattern), got {compiled:?}"
+        );
+    }
+
+    /// HLSL's `atan2(y, x)` is GLSL's two-argument `atan(y, x)`. Bundled
+    /// presets call it in warp and comp bodies (Hyperspace, Liquid Chrome
+    /// Kaleidoscope); naga rejects the HLSL name as an unknown function.
+    #[test]
+    fn hlsl_atan2_translates_to_two_argument_atan() {
+        let body = "\
+float a = atan2(uv_orig.y - 0.5, uv_orig.x - 0.5) * 0.1591549 + 0.5;\n\
+vec3 ret = vec3(a, uv_orig.x, 0.0);\n";
+
+        let wrapped = wrap_milk_shader("", body, MilkShaderStage::Comp);
+        assert!(
+            wrapped.contains("#define atan2(y, x) atan(y, x)"),
+            "the HLSL prelude must map atan2 to atan, got {wrapped:?}"
+        );
+
+        let compiled = translate_milk_shader("", body, MilkShaderStage::Comp);
+        assert!(
+            compiled.is_ok(),
+            "a body calling atan2 must translate (real v2 preset pattern), got {compiled:?}"
+        );
+    }
+
+    /// HLSL lets a scalar be swizzled: `float r = rand_frame; r.xy` yields
+    /// `(r, r)`. GLSL rejects a member lookup on a scalar, so the wrapped
+    /// source must expand scalar-uniform swizzles into a constructor. Kali
+    /// Nebula Flythrough uses this in its warp shader.
+    #[test]
+    fn scalar_uniform_swizzles_expand_to_vector_constructors() {
+        let body = "\
+vec2 jit = tex2D(sampler_noise_lq, uv_orig * texsize.xy / 256.0 + rand_frame.xy).rg;\n\
+vec3 ret = vec3(jit, q1.x);\n";
+
+        let wrapped = wrap_milk_shader("", body, MilkShaderStage::Comp);
+        assert!(
+            wrapped.contains("vec2(rand_frame, rand_frame)"),
+            "a `.xy` swizzle on the scalar uniform rand_frame must become \
+             vec2(rand_frame, rand_frame), got {wrapped:?}"
+        );
+        assert!(
+            !wrapped.contains("rand_frame.xy"),
+            "the scalar swizzle must be gone from the wrapped source, got {wrapped:?}"
+        );
+        assert!(
+            wrapped.contains("texsize.xy"),
+            "vector swizzles must be left untouched, got {wrapped:?}"
+        );
+
+        let compiled = translate_milk_shader("", body, MilkShaderStage::Comp);
+        assert!(
+            compiled.is_ok(),
+            "scalar swizzles must translate, got {compiled:?}"
+        );
+    }
+
+    /// HLSL's `tex2Dlod(s, float4(uv, 0, lod))` samples at an explicit LOD.
+    /// Hyperspace uses it for its noise octaves; GLSL spells it
+    /// `textureLod(s, uv, lod)`.
+    #[test]
+    fn hlsl_explicit_lod_tex2dlod_translates() {
+        let body = "\
+float n = tex2Dlod(sampler_noise_hq, vec4(uv_orig.x, uv_orig.y, 0.0, 0.0)).x;\n\
+vec3 ret = vec3(n);\n";
+
+        let wrapped = wrap_milk_shader("", body, MilkShaderStage::Warp);
+        assert!(
+            wrapped.contains("#define tex2Dlod(s, uvl) textureLod(s, (uvl).xy, (uvl).w)"),
+            "the HLSL prelude must map tex2Dlod to textureLod, got {wrapped:?}"
+        );
+
+        let compiled = translate_milk_shader("", body, MilkShaderStage::Warp);
+        assert!(
+            compiled.is_ok(),
+            "a warp body sampling with tex2Dlod must translate, got {compiled:?}"
+        );
+    }
+
+    /// HLSL broadcasts a scalar second argument in `pow(v, f)`; GLSL only has
+    /// `pow(genType, genType)`. Hyperspace's comp shader calls
+    /// `pow(saturate(1.0 - dd/Lu), 2.0)` with a `vec3` base, so the prelude
+    /// provides vector overloads that forward to the built-in.
+    #[test]
+    fn hlsl_pow_with_a_scalar_exponent_translates() {
+        let body = "\
+vec3 dd = vec3(uv_orig.x, uv_orig.y, 0.0);\n\
+vec3 along = pow(saturate(vec3(1.0) - dd), 2.0);\n\
+vec3 ret = along;\n";
+
+        let wrapped = wrap_milk_shader("", body, MilkShaderStage::Comp);
+        assert!(
+            wrapped.contains("vec3 pow(vec3 base, float exponent)"),
+            "the HLSL prelude must overload pow with a scalar exponent, got {wrapped:?}"
+        );
+
+        let compiled = translate_milk_shader("", body, MilkShaderStage::Comp);
+        assert!(
+            compiled.is_ok(),
+            "pow(vec3, float) must translate, got {compiled:?}"
+        );
     }
 
     /// Guards against double-swizzle breakage: our existing fixtures chain

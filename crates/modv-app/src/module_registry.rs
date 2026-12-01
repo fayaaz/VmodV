@@ -3748,6 +3748,43 @@ void main() { gl_FragColor = vec4(1.0); }
     }
 
     #[test]
+    fn the_bundled_milkdrop_corpus_registers_as_modules() {
+        // `resources/milkdrop` is the corpus the installers ship; every file in
+        // it must reach the Gallery as a `milkdrop` module, not just compile in
+        // the renderer's own test.
+        let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/milkdrop");
+        assert!(
+            corpus.is_dir(),
+            "the bundled MilkDrop corpus is missing at {}",
+            corpus.display()
+        );
+
+        let registry =
+            ModuleRegistry::build_with_milkdrop(None, &[], std::slice::from_ref(&corpus));
+        let names: Vec<&str> = registry
+            .milkdrop_definitions()
+            .iter()
+            .map(|definition| definition.name.as_str())
+            .collect();
+
+        assert!(
+            names.contains(&"M0Rf30 - Aurora Cathedral"),
+            "the bundled Aurora Cathedral preset must register, got {names:?}"
+        );
+        assert!(
+            names.len() >= 8,
+            "the bundled corpus must register its eight presets, got {names:?}"
+        );
+        for name in &names {
+            assert_eq!(
+                registry.kind(name),
+                Some(ModuleKind::Milkdrop),
+                "{name} must be registered as a MilkDrop module"
+            );
+        }
+    }
+
+    #[test]
     fn milkdrop_scan_is_case_insensitive_and_extension_scoped() {
         let dir = registry_temp_dir("modv-milk-extension");
         write_milk_preset(&dir.join("Upper Preset.MLK"), "Upper Preset");
