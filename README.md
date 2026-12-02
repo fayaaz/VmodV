@@ -48,18 +48,14 @@ the newest build on each platform, then start vjing.
   Try every bundled module in the [VmodV browser app](https://fayaaz.github.io/VmodV/),
   which runs the real compositor and UI in WebAssembly.
 
-> **License note:** VmodV's own code is MIT-licensed. It also bundles
-> third-party modules and assets under other terms: several Shadertoy modules
-> and the Point10 scenes adapted from Plane9 presets are CC BY-NC-SA (no
-> commercial use, share-alike), while other Point10 scenes come from MIT-
-> licensed three.js/CodePen demos or are first-party MIT. See
-> [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full per-file
-> attribution before redistributing or selling a build.
-> A small MilkDrop preset corpus (the MIT M0Rf30 "modern" selection, including
-> Aurora Cathedral) ships with the app under
-> [`resources/milkdrop/`](resources/milkdrop); user-supplied presets are read in
-> place and never redistributed — see
-> [docs/milkdrop-presets.md](docs/milkdrop-presets.md).
+> **License note:** VmodV's own code is MIT-licensed, but many of the bundled
+> scenes and modules come from third parties under other terms, including
+> non-commercial and share-alike licences, which can affect how a build may be
+> used or distributed. Check
+> [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for per-file attribution and
+> terms. Bundled MilkDrop presets are MIT;
+> user-supplied presets are used in place and never redistributed (see
+> [docs/milkdrop-presets.md](docs/milkdrop-presets.md)).
 
 ## Install (Linux)
 
