@@ -66,10 +66,10 @@ jobs:
       DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Cache cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
@@ -82,10 +82,10 @@ jobs:
         uses: ./.github/actions/prepare-linux-runner
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build Rust toolchain image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: rust
@@ -109,10 +109,10 @@ jobs:
       COVERAGE: "1"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Cache cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
@@ -126,10 +126,10 @@ jobs:
         uses: ./.github/actions/prepare-linux-runner
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build Rust toolchain image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: rust
@@ -150,7 +150,7 @@ jobs:
         run: make coverage-lcov
 
       - name: Upload coverage profile
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vmodv-coverage-workspace
           path: coverage/lcov.info
@@ -170,10 +170,10 @@ jobs:
       COVERAGE: "1"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Cache cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
@@ -186,10 +186,10 @@ jobs:
         uses: ./.github/actions/prepare-linux-runner
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build Rust toolchain image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: rust
@@ -213,7 +213,7 @@ jobs:
         run: make coverage-lcov
 
       - name: Upload coverage profile
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vmodv-coverage-test
           path: coverage/lcov.info
@@ -230,10 +230,10 @@ jobs:
       COVERAGE: "1"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Cache cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
@@ -247,10 +247,10 @@ jobs:
         uses: ./.github/actions/prepare-linux-runner
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build Rust toolchain image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: rust
@@ -274,7 +274,7 @@ jobs:
         run: make coverage-lcov
 
       - name: Upload coverage profile
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vmodv-coverage-renderers
           path: coverage/lcov.info
@@ -291,10 +291,10 @@ jobs:
       COVERAGE: "1"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Cache cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
@@ -308,10 +308,10 @@ jobs:
         uses: ./.github/actions/prepare-linux-runner
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build Rust toolchain image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: rust
@@ -333,7 +333,7 @@ jobs:
         run: make coverage-lcov
 
       - name: Upload coverage profile
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vmodv-coverage-e2e
           path: coverage/lcov.info
@@ -348,28 +348,28 @@ jobs:
     needs: [workspace, test, renderers, e2e]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download workspace profile
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: vmodv-coverage-workspace
           path: coverage/profiles/workspace
 
       - name: Download unit and guard profile
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: vmodv-coverage-test
           path: coverage/profiles/validate
 
       - name: Download renderer profile
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: vmodv-coverage-renderers
           path: coverage/profiles/renderers
 
       - name: Download e2e profile
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: vmodv-coverage-e2e
           path: coverage/profiles/e2e
@@ -378,10 +378,10 @@ jobs:
         uses: ./.github/actions/prepare-linux-runner
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build Rust toolchain image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: rust
@@ -397,7 +397,7 @@ jobs:
         run: make coverage-summary >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload coverage HTML report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vmodv-coverage-html
           path: coverage/html
@@ -425,13 +425,13 @@ jobs:
       DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain-${{ matrix.arch }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # tools/version.sh derives the installer version from the tags
           fetch-depth: 0
 
       - name: Cache cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
@@ -444,10 +444,10 @@ jobs:
         uses: ./.github/actions/prepare-linux-runner
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build Rust toolchain image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: rust
@@ -479,7 +479,7 @@ jobs:
 
       - name: Upload VmodV installers (x86_64)
         if: matrix.arch == 'x86_64'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vmodv-linux-x64
           path: |
@@ -491,7 +491,7 @@ jobs:
 
       - name: Upload VmodV AppImage (arm64)
         if: matrix.arch == 'aarch64'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vmodv-linux-arm64
           path: dist/VmodV-*.AppImage
@@ -512,12 +512,12 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0 # tools/version.sh derives the version from git tags
 
       - name: Cache cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -528,7 +528,7 @@ jobs:
             ${{ runner.os }}-ci-cargo-
 
       - name: Cache GStreamer MSIs
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .gst-cache
           key: ${{ runner.os }}-gstreamer-msi-1.24.13-pkgconf-3.0.11
@@ -566,7 +566,7 @@ jobs:
           Get-Item $out | Select-Object FullName, Length
 
       - name: Upload portable Windows ZIP
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vmodv-windows-x86_64-portable
           path: dist/VmodV-Windows-x86_64-portable-*.zip

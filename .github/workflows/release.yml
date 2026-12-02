@@ -68,7 +68,7 @@ jobs:
       should_release: ${{ steps.next.outputs.should_release }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -102,10 +102,10 @@ jobs:
       COVERAGE: "1"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Cache cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
@@ -119,10 +119,10 @@ jobs:
         uses: ./.github/actions/prepare-linux-runner
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build Rust toolchain image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: rust
@@ -143,7 +143,7 @@ jobs:
         run: make coverage-lcov
 
       - name: Upload coverage profile
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vmodv-coverage-workspace
           path: coverage/lcov.info
@@ -169,10 +169,10 @@ jobs:
       COVERAGE: "1"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Cache cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
@@ -185,10 +185,10 @@ jobs:
         uses: ./.github/actions/prepare-linux-runner
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build Rust toolchain image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: rust
@@ -218,7 +218,7 @@ jobs:
         run: make coverage-lcov
 
       - name: Upload coverage profile
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vmodv-coverage-validate
           path: coverage/lcov.info
@@ -238,10 +238,10 @@ jobs:
       COVERAGE: "1"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Cache cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
@@ -255,10 +255,10 @@ jobs:
         uses: ./.github/actions/prepare-linux-runner
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build Rust toolchain image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: rust
@@ -280,7 +280,7 @@ jobs:
         run: make coverage-lcov
 
       - name: Upload coverage profile
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vmodv-coverage-renderers
           path: coverage/lcov.info
@@ -300,10 +300,10 @@ jobs:
       COVERAGE: "1"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Cache cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
@@ -317,10 +317,10 @@ jobs:
         uses: ./.github/actions/prepare-linux-runner
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build Rust toolchain image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: rust
@@ -341,7 +341,7 @@ jobs:
         run: make coverage-lcov
 
       - name: Upload coverage profile
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vmodv-coverage-e2e
           path: coverage/lcov.info
@@ -361,28 +361,28 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download workspace profile
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: vmodv-coverage-workspace
           path: coverage/profiles/workspace
 
       - name: Download validate profile
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: vmodv-coverage-validate
           path: coverage/profiles/validate
 
       - name: Download renderer profile
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: vmodv-coverage-renderers
           path: coverage/profiles/renderers
 
       - name: Download e2e profile
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: vmodv-coverage-e2e
           path: coverage/profiles/e2e
@@ -391,10 +391,10 @@ jobs:
         uses: ./.github/actions/prepare-linux-runner
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build Rust toolchain image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: rust
@@ -412,7 +412,7 @@ jobs:
         run: make coverage-summary >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload merged coverage HTML report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vmodv-coverage-html-main
           path: coverage/html
@@ -446,12 +446,12 @@ jobs:
       DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain-${{ matrix.arch }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Cache cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
@@ -464,10 +464,10 @@ jobs:
         uses: ./.github/actions/prepare-linux-runner
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build Rust toolchain image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: rust
@@ -490,7 +490,7 @@ jobs:
         run: ls -lh dist
 
       - name: Upload AppImage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: dist/VmodV-*.AppImage
@@ -512,10 +512,10 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Cache cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -526,7 +526,7 @@ jobs:
             ${{ runner.os }}-release-cargo-
 
       - name: Cache GStreamer MSIs
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .gst-cache
           key: ${{ runner.os }}-gstreamer-msi-1.24.13-pkgconf-3.0.11
@@ -560,7 +560,7 @@ jobs:
           Get-Item $out | Select-Object FullName, Length
 
       - name: Upload portable Windows ZIP
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vmodv-windows-x86_64-portable
           path: dist/VmodV-Windows-x86_64-portable-*.zip
@@ -599,12 +599,12 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0 # tools/version.sh derives the version from tags.
 
       - name: Cache cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -653,7 +653,7 @@ jobs:
             "$PWD/dist/${{ matrix.zip_prefix }}$MACOS_VERSION.zip"
 
       - name: Upload portable macOS ZIP
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: dist/${{ matrix.zip_prefix }}*.zip
@@ -697,12 +697,12 @@ jobs:
       DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain-${{ matrix.cache_scope }} --cache-to type=gha,mode=max,scope=rust-toolchain-${{ matrix.cache_scope }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Cache cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
@@ -715,7 +715,7 @@ jobs:
         uses: ./.github/actions/prepare-linux-runner
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       # `make vmodv-deb` builds the toolchain image itself (docker-rust) with
       # the GHA cache args from DOCKER_BUILD_ARGS above; no separate uncached
@@ -727,7 +727,7 @@ jobs:
           DEB_SUFFIX: ${{ matrix.suffix }}
 
       - name: Upload Ubuntu .deb
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
           path: dist/VmodV-*.deb
@@ -749,10 +749,10 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download Ubuntu debs
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: vmodv-deb-*
           merge-multiple: true
@@ -780,7 +780,7 @@ jobs:
       PREV_TAG: ${{ needs.version.outputs.previous_tag }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -866,13 +866,13 @@ jobs:
       # gh infers OWNER/REPO from the git remote; without a checkout the upload
       # fails with "fatal: not a git repository".
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # A missing architecture must not abort attachment of the surviving one,
       # so a failed wildcard download only fails this step, not the job.
       - name: Download AppImages
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: vmodv-appimage-*
           merge-multiple: true
@@ -902,10 +902,10 @@ jobs:
       # gh infers OWNER/REPO from the git remote; without a checkout the upload
       # fails with "fatal: not a git repository".
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download portable Windows ZIP
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: vmodv-windows-x86_64-portable
           path: dist-windows
@@ -931,20 +931,20 @@ jobs:
       # gh infers OWNER/REPO from the git remote; without a checkout the upload
       # fails with "fatal: not a git repository".
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # A failed or absent architecture must not sink the other one, so a
       # missing artifact only marks this step as failed, not the job.
       - name: Download portable macOS ZIP (x86_64)
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: vmodv-macos-x86_64-portable
           path: dist-macos
 
       - name: Download portable macOS ZIP (arm64)
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: vmodv-macos-arm64-portable
           path: dist-macos
