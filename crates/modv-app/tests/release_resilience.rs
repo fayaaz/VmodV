@@ -587,7 +587,7 @@ fn attach_jobs_can_resolve_the_github_repository() {
         let resolves_repo = block.contains("GH_REPO:")
             || block
                 .lines()
-                .any(|line| line.trim() == "uses: actions/checkout@v4");
+                .any(|line| line.trim().starts_with("uses: actions/checkout@"));
         assert!(
             resolves_repo,
             "`{job}` runs `gh release upload` without a checkout or GH_REPO; \

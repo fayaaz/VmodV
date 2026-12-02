@@ -286,8 +286,8 @@ fn release_workflow_builds_both_macos_architectures() {
         "VmodV-macOS-x86_64-portable-",
         "vmodv-macos-arm64-portable",
         "VmodV-macOS-arm64-portable-",
-        "actions/upload-artifact@v4",
-        "actions/download-artifact@v4",
+        "actions/upload-artifact@",
+        "actions/download-artifact@",
         "dist-macos/*.zip",
     ] {
         assert!(

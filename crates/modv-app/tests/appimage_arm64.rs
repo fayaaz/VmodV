@@ -151,7 +151,7 @@ fn assert_cargo_cache_is_per_arch(block: &str, context: &str) {
     let cache = job_steps(block)
         .into_iter()
         .find(|step| {
-            step.contains("uses: actions/cache@v4")
+            step.contains("uses: actions/cache@")
                 && step.contains(".cargo-cache")
                 && step.contains("crates/target")
         })
@@ -351,7 +351,7 @@ fn release_workflow_builds_the_arm64_appimage_on_the_arm64_runner() {
         );
     }
     assert!(
-        build.contains("uses: actions/upload-artifact@v4")
+        build.contains("uses: actions/upload-artifact@")
             && build.contains("name: ${{ matrix.artifact }}")
             && build.contains("path: dist/VmodV-*.AppImage"),
         "build-appimage must upload each leg's dist/VmodV-*.AppImage as \
@@ -421,7 +421,7 @@ fn release_attach_keeps_the_surviving_architectures_appimage() {
     let download = steps
         .iter()
         .find(|step| {
-            step.contains("uses: actions/download-artifact@v4")
+            step.contains("uses: actions/download-artifact@")
                 && step.contains("pattern: vmodv-appimage-*")
         })
         .unwrap_or_else(|| {
@@ -540,7 +540,7 @@ fn ci_package_workflow_builds_the_arm64_appimage() {
 
     let uploads: Vec<&String> = steps
         .iter()
-        .filter(|step| step.contains("uses: actions/upload-artifact@v4"))
+        .filter(|step| step.contains("uses: actions/upload-artifact@"))
         .collect();
     assert!(
         !uploads.is_empty(),

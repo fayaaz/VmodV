@@ -192,7 +192,7 @@ fn pr_ci_measures_coverage_and_publishes_the_html_artifact() {
         .expect("the coverage job must run the unit-coverage canary");
     assert!(merge < summary, "the canary must inspect the merged report");
     let upload = coverage
-        .find("actions/upload-artifact@v4")
+        .find("actions/upload-artifact@")
         .expect("the coverage job must upload the HTML artifact");
     assert!(
         merge < upload,
@@ -231,7 +231,7 @@ fn release_validation_jobs_publish_their_coverage_profiles() {
             "`{job}` must produce an LCOV profile from its instrumented suites"
         );
         let upload = block
-            .find("actions/upload-artifact@v4")
+            .find("actions/upload-artifact@")
             .unwrap_or_else(|| panic!("`{job}` must upload its coverage profile"));
         let upload_block = &block[upload..];
         assert!(
@@ -265,7 +265,7 @@ fn release_merges_all_four_profiles_into_one_coverage_report() {
         );
     }
     assert!(
-        coverage.contains("actions/download-artifact@v4"),
+        coverage.contains("actions/download-artifact@"),
         "the coverage job must download all four uploaded profiles"
     );
     for (artifact, profile) in [

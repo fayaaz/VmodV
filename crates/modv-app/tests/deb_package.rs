@@ -766,7 +766,7 @@ fn release_workflow_builds_and_publishes_four_ubuntu_debs() {
     );
     assert_contains(
         &linux,
-        "uses: actions/upload-artifact@v4",
+        "uses: actions/upload-artifact@",
         "the linux-debs job",
     );
     assert_contains(&linux, "BASE_IMAGE", "the linux-debs job");

@@ -719,12 +719,12 @@ fn ci_windows_uses_native_pkgconf_for_drive_letter_paths() {
 ///
 /// The cache must be keyed on the dependency lockfile so a lockfile change
 /// invalidates it, and each Linux Docker job plus each Windows job needs its
-/// own `actions/cache@v4` step. Pure string scanning: no YAML crate, no
+/// own `actions/cache@` step. Pure string scanning: no YAML crate, no
 /// network, no env mutation.
 #[test]
 fn ci_workflows_cache_cargo_and_gstreamer_downloads() {
-    const CACHE_ACTION: &str = "actions/cache@v4";
-    const CACHE_STEP: &str = "uses: actions/cache@v4";
+    const CACHE_ACTION: &str = "actions/cache@";
+    const CACHE_STEP: &str = "uses: actions/cache@";
     const LOCKFILE_KEY: &str = "hashFiles('crates/Cargo.lock')";
     const CARGO_CACHE_DIR: &str = ".cargo-cache";
     const CARGO_VOLUME_ENV: &str = "CARGO_VOLUME: ${{ github.workspace }}/.cargo-cache";
