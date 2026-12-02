@@ -522,6 +522,12 @@ struct MilkGpuCache {
     sampler: Option<wgpu::Sampler>,
     dummy: Option<(wgpu::Texture, wgpu::TextureView)>,
     noise: Option<MilkNoiseGpu>,
+    /// Per-frame uniform buffers, allocated once and rewritten each frame
+    /// instead of recreated (three fixed-size plus one per blur level).
+    uniform_buffer: Option<wgpu::Buffer>,
+    post_uniform_buffer: Option<wgpu::Buffer>,
+    q_uniform_buffer: Option<wgpu::Buffer>,
+    blur_uniform_buffers: Option<[wgpu::Buffer; 3]>,
     /// WGSL sources already known to fail validation, so a broken preset is
     /// reported as a typed [`MilkRuntimeError::Draw`] without recompiling.
     failed: HashSet<String>,
@@ -539,6 +545,10 @@ impl MilkGpuCache {
             sampler: None,
             dummy: None,
             noise: None,
+            uniform_buffer: None,
+            post_uniform_buffer: None,
+            q_uniform_buffer: None,
+            blur_uniform_buffers: None,
             failed: HashSet::new(),
         }
     }
@@ -750,6 +760,40 @@ impl MilkGpuCache {
                     ],
                 },
             ));
+        }
+        if self.uniform_buffer.is_none() {
+            self.uniform_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("modV MilkDrop uniform buffer"),
+                size: MILK_UNIFORM_STRIDE as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        if self.post_uniform_buffer.is_none() {
+            self.post_uniform_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("modV MilkDrop post uniform buffer"),
+                size: MILK_POST_UNIFORM_BYTES as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        if self.q_uniform_buffer.is_none() {
+            self.q_uniform_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("modV MilkDrop q uniform buffer"),
+                size: MILK_Q_STRIDE as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        if self.blur_uniform_buffers.is_none() {
+            self.blur_uniform_buffers = Some(std::array::from_fn(|_| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("modV MilkDrop blur radius"),
+                    size: SMALL_UNIFORM_BYTES,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            }));
         }
     }
 
@@ -1276,6 +1320,11 @@ impl MilkUniforms {
     }
 
     /// The WGSL-aligned bytes to upload into `@group(0) @binding(0)`.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The WGSL-aligned bytes to upload into `@group(0) @binding(0)`.
     pub fn to_bytes(&self) -> Vec<u8> {
         self.bytes.clone()
     }
@@ -1396,6 +1445,11 @@ impl MilkPostUniforms {
         Self { bytes }
     }
 
+    /// The bytes to upload into the post/legacy-composite binding.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
         self.bytes.clone()
     }
@@ -1427,6 +1481,11 @@ impl MilkQUniforms {
     }
 
     /// The bytes to upload into the q binding (always [`MILK_Q_STRIDE`] bytes).
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The bytes to upload into the q binding (always [`MILK_Q_STRIDE`] bytes).
     pub fn to_bytes(&self) -> Vec<u8> {
         self.bytes.clone()
     }
@@ -1449,6 +1508,16 @@ pub struct MilkGpuTargets {
     feedback: Option<wgpu::Texture>,
     feedback_cleared: bool,
     blur: [Option<wgpu::Texture>; 3],
+    /// Cached views for the targets above, recreated only by `allocate` (a
+    /// resize). The render path used to create six views per frame.
+    warp_view: Option<wgpu::TextureView>,
+    comp_view: Option<wgpu::TextureView>,
+    feedback_view: Option<wgpu::TextureView>,
+    blur_views: [Option<wgpu::TextureView>; 3],
+    /// Cached warp-grid index buffer keyed by grid dimensions. The grid is a
+    /// fixed 32×24 for the compositor, so rebuilding and re-uploading it every
+    /// frame was pure overhead.
+    mesh_index: Option<(u32, u32, wgpu::Buffer, usize)>,
 }
 
 impl MilkGpuTargets {
@@ -1462,9 +1531,40 @@ impl MilkGpuTargets {
             feedback: None,
             feedback_cleared: false,
             blur: [None, None, None],
+            warp_view: None,
+            comp_view: None,
+            feedback_view: None,
+            blur_views: [None, None, None],
+            mesh_index: None,
         };
         targets.allocate(device);
         targets
+    }
+
+    /// The warp-grid index buffer for `width`×`height`, built once and reused.
+    fn mesh_index_buffer(
+        &mut self,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+    ) -> (wgpu::Buffer, usize) {
+        if let Some((cached_width, cached_height, buffer, count)) = &self.mesh_index
+            && *cached_width == width
+            && *cached_height == height
+        {
+            return (buffer.clone(), *count);
+        }
+        use wgpu::util::DeviceExt;
+        let indices = mesh_triangle_indices(width, height);
+        let count = indices.len();
+        let index_bytes: Vec<u8> = indices.iter().flat_map(|i| i.to_ne_bytes()).collect();
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("modV MilkDrop mesh indices"),
+            contents: &index_bytes,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+        });
+        self.mesh_index = Some((width, height, buffer.clone(), count));
+        (buffer, count)
     }
 
     /// Allocate (or replace) all intermediate textures.
@@ -1496,6 +1596,15 @@ impl MilkGpuTargets {
                 &format!("modV MilkDrop blur{index}"),
             ))
         });
+        let view = |texture: &Option<wgpu::Texture>| {
+            texture
+                .as_ref()
+                .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()))
+        };
+        self.warp_view = view(&self.warp);
+        self.comp_view = view(&self.comp);
+        self.feedback_view = view(&self.feedback);
+        self.blur_views = std::array::from_fn(|index| view(&self.blur[index]));
     }
 
     /// Reallocate only when the requested size differs from the current one.
@@ -1527,14 +1636,49 @@ impl MilkGpuTargets {
     pub fn blur_texture(&self, index: usize) -> Option<&wgpu::Texture> {
         self.blur.get(index).and_then(|texture| texture.as_ref())
     }
+
+    /// Cached warp-pass target view.
+    fn warp_view(&self) -> Option<&wgpu::TextureView> {
+        self.warp_view.as_ref()
+    }
+
+    /// Cached composite-pass target view.
+    fn comp_view(&self) -> Option<&wgpu::TextureView> {
+        self.comp_view.as_ref()
+    }
+
+    /// Cached pre-post feedback view.
+    fn feedback_view(&self) -> Option<&wgpu::TextureView> {
+        self.feedback_view.as_ref()
+    }
+
+    /// Cached blur target `index` view.
+    fn blur_view(&self, index: usize) -> Option<&wgpu::TextureView> {
+        self.blur_views.get(index).and_then(|view| view.as_ref())
+    }
 }
 
 /// Default bound on the MilkDrop pipeline cache.
 ///
-/// One rendered frame needs five pipelines at once — warp, comp, blur, copy
-/// and post — so a smaller cache evicts entries and recompiles every frame.
-/// Eight leaves headroom for overlay and utility pipelines.
-pub const DEFAULT_PIPELINE_CACHE_CAPACITY: usize = 8;
+/// One rendered frame needs **nine** pipelines at once — warp, comp, blur,
+/// copy and post, plus the four overlay variants (alpha/additive × line/dot)
+/// whenever a built-in or custom wave/shape is visible. A cache smaller than
+/// nine evicts an entry and recompiles a translated preset shader every frame,
+/// so sixteen leaves headroom for preset swaps and utility pipelines.
+pub const DEFAULT_PIPELINE_CACHE_CAPACITY: usize = 16;
+
+/// A compact, stable cache key for a translated shader.
+///
+/// The previous keys embedded the whole WGSL source, so every frame rebuilt
+/// and compared multi-KB `String`s for each pass. Hashing the source once keeps
+/// the key short while still invalidating a preset swap; the embedded length
+/// makes an accidental hash collision vanishingly unlikely.
+fn milk_pipeline_key(tag: &str, source: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    source.hash(&mut hasher);
+    format!("{tag}|{}|{:016x}", source.len(), hasher.finish())
+}
 
 /// Per-compositor owner of MilkDrop state.
 ///
@@ -1631,9 +1775,10 @@ impl MilkRuntime {
         // The cache capacity is applied in `new`/`default` when the cache is
         // created; the mesh itself is uploaded once per frame below.
         let _ = self.cache_capacity;
-        let gpu_mesh = MilkMeshGpu::new(device, mesh);
 
         targets.resize(device, frame.width.max(1), frame.height.max(1));
+        let cached_indices = targets.mesh_index_buffer(device, mesh.width, mesh.height);
+        let gpu_mesh = MilkMeshGpu::new_with_index(device, mesh, Some(cached_indices));
 
         let mut cache = self
             .cache
@@ -1643,8 +1788,8 @@ impl MilkRuntime {
 
         // Compile (or fetch from the bounded LRU) each pass pipeline. Warp and
         // comp are keyed by their WGSL so a preset swap invalidates the entry.
-        let warp_key = format!("wmesh|{}", instance.compiled.warp.wgsl);
-        let comp_key = format!("comp|{}", instance.compiled.comp.wgsl);
+        let warp_key = milk_pipeline_key("wmesh", &instance.compiled.warp.wgsl);
+        let comp_key = milk_pipeline_key("comp", &instance.compiled.comp.wgsl);
         let warp_pipeline =
             cache.mesh_pipeline(device, warp_key, &instance.compiled.warp.wgsl, "main")?;
         let comp_pipeline = cache.pipeline(
@@ -1677,34 +1822,29 @@ impl MilkRuntime {
         )?;
 
         // One 256-byte uniform slice serves the warp/comp/blur-translated
-        // passes; the post stage has its own compact 80-byte block.
-        let uniform_bytes = MilkUniforms::from_frame(instance, frame).to_bytes();
-        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("modV MilkDrop uniform buffer"),
-            size: MILK_UNIFORM_STRIDE as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        queue.write_buffer(&uniform_buffer, 0, &uniform_bytes);
-        let post_bytes = MilkPostUniforms::from_instance(instance).to_bytes();
-        let post_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("modV MilkDrop post uniform buffer"),
-            size: MILK_POST_UNIFORM_BYTES as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        queue.write_buffer(&post_uniform_buffer, 0, &post_bytes);
+        // passes; the post stage has its own compact 80-byte block. The
+        // buffers are owned by the cache and rewritten each frame.
+        let uniform_buffer = cache
+            .uniform_buffer
+            .clone()
+            .ok_or_else(|| MilkRuntimeError::Draw("MilkDrop uniform buffer missing".into()))?;
+        let uniforms = MilkUniforms::from_frame(instance, frame);
+        queue.write_buffer(&uniform_buffer, 0, uniforms.as_bytes());
+        let post_uniform_buffer = cache
+            .post_uniform_buffer
+            .clone()
+            .ok_or_else(|| MilkRuntimeError::Draw("MilkDrop post uniform buffer missing".into()))?;
+        let post_uniforms = MilkPostUniforms::from_instance(instance);
+        queue.write_buffer(&post_uniform_buffer, 0, post_uniforms.as_bytes());
         // The q block carries the instance's live `q1..q32` values to
         // `@group(0)` at `MILK_Q_BINDING`. Kept separate from the main uniform
         // so none of its byte offsets or the sampler bindings change.
-        let q_bytes = MilkQUniforms::from_instance(instance).to_bytes();
-        let q_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("modV MilkDrop q uniform buffer"),
-            size: MILK_Q_STRIDE as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        queue.write_buffer(&q_uniform_buffer, 0, &q_bytes);
+        let q_uniform_buffer = cache
+            .q_uniform_buffer
+            .clone()
+            .ok_or_else(|| MilkRuntimeError::Draw("MilkDrop q uniform buffer missing".into()))?;
+        let q_uniforms = MilkQUniforms::from_instance(instance);
+        queue.write_buffer(&q_uniform_buffer, 0, q_uniforms.as_bytes());
         // One small uniform per blur level carries the radius (in texels)
         // derived from the `b1n`/`b2n`/`b3n` base-val minima. The kernel is a
         // normalized 5x5 Gaussian in `BLUR_FRAGMENT_WGSL`, so a non-zero
@@ -1723,42 +1863,41 @@ impl MilkRuntime {
             live_or("b2n", base.b2n),
             live_or("b3n", base.b3n),
         ];
+        let blur_buffers = cache
+            .blur_uniform_buffers
+            .clone()
+            .ok_or_else(|| MilkRuntimeError::Draw("MilkDrop blur buffers missing".into()))?;
         let blur_uniforms: Vec<wgpu::Buffer> = blur_strengths
             .iter()
-            .map(|&strength| {
-                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("modV MilkDrop blur radius"),
-                    size: SMALL_UNIFORM_BYTES,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
+            .zip(blur_buffers.iter())
+            .map(|(&strength, buffer)| {
                 let mut data = [0u8; SMALL_UNIFORM_BYTES as usize];
                 write_f32(&mut data, 0, blur_radius_texels(strength));
-                queue.write_buffer(&buffer, 0, &data);
-                buffer
+                queue.write_buffer(buffer, 0, &data);
+                buffer.clone()
             })
             .collect();
 
         let warp_view = targets
-            .warp_texture()
+            .warp_view()
             .ok_or_else(|| MilkRuntimeError::Draw("MilkDrop warp target missing".into()))?
-            .create_view(&wgpu::TextureViewDescriptor::default());
+            .clone();
         let comp_view = targets
-            .comp_texture()
+            .comp_view()
             .ok_or_else(|| MilkRuntimeError::Draw("MilkDrop comp target missing".into()))?
-            .create_view(&wgpu::TextureViewDescriptor::default());
+            .clone();
         let feedback_view = targets
-            .feedback_texture()
+            .feedback_view()
             .ok_or_else(|| MilkRuntimeError::Draw("MilkDrop feedback target missing".into()))?
-            .create_view(&wgpu::TextureViewDescriptor::default());
+            .clone();
         let blur_views: Vec<wgpu::TextureView> = (0..3)
             .map(|index| {
                 targets
-                    .blur_texture(index)
+                    .blur_view(index)
                     .ok_or_else(|| {
                         MilkRuntimeError::Draw(format!("MilkDrop blur{index} target missing"))
                     })
-                    .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()))
+                    .cloned()
             })
             .collect::<Result<_, _>>()?;
         let blur_refs: [&wgpu::TextureView; 3] = [&blur_views[0], &blur_views[1], &blur_views[2]];
@@ -2189,7 +2328,12 @@ fn evaluate_builtin_waves(instance: &MilkInstance, audio_wave: &[f32]) -> Vec<Wa
         pool.get("wave_b").clamp(0.0, 1.0),
         alpha,
     ];
-    let mut overlay_pool = VarPool::new();
+    // Fork the frame pool instead of allocating a fresh one: `VarPool::new`
+    // allocates a 4 MiB megabuf, and this runs once per frame whenever the
+    // built-in wave is visible. The clone shares the megabuf copy-on-write
+    // (and the built-in wave never writes it), so drawing semantics are
+    // unchanged while the per-frame 4 MiB allocation disappears.
+    let mut overlay_pool = pool.clone();
     overlay_pool.set("r", color[0]);
     overlay_pool.set("g", color[1]);
     overlay_pool.set("b", color[2]);
@@ -3187,17 +3331,24 @@ impl MilkMeshGpu {
     ///
     /// Called once per frame: the UVs are time-varying (zoom/rot/warp and the
     /// per-frame variables feeding [`warped_uv`]), so caching the vertex buffer
-    /// across frames would reuse stale samples. The index buffer is rebuilt
-    /// alongside it for simplicity — its contents depend only on the grid
-    /// dimensions and are small compared with the vertices.
+    /// across frames would reuse stale samples. The index buffer depends only
+    /// on the grid dimensions; the compositor passes a cached one via
+    /// [`Self::new_with_index`].
     pub fn new(device: &wgpu::Device, mesh: &MilkMesh) -> Self {
+        Self::new_with_index(device, mesh, None)
+    }
+
+    /// [`Self::new`] with an optional pre-built index buffer and its count.
+    fn new_with_index(
+        device: &wgpu::Device,
+        mesh: &MilkMesh,
+        cached_index: Option<(wgpu::Buffer, usize)>,
+    ) -> Self {
         use wgpu::util::DeviceExt;
 
         let width = mesh.width;
         let height = mesh.height;
         let vertex_count = (width as usize).saturating_mul(height as usize);
-        let indices = mesh_triangle_indices(width, height);
-        let index_count = indices.len();
 
         // One vertex is two f32 for the fixed NDC grid position and two f32
         // for the warped sampling UV (see `MESH_VERTEX_WGSL`).
@@ -3226,7 +3377,6 @@ impl MilkMeshGpu {
             }
         }
         let vertex_bytes: Vec<u8> = vertices.iter().flat_map(|v| v.to_ne_bytes()).collect();
-        let index_bytes: Vec<u8> = indices.iter().flat_map(|i| i.to_ne_bytes()).collect();
 
         let vertex_buffer = Some(
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -3235,13 +3385,23 @@ impl MilkMeshGpu {
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             }),
         );
-        let index_buffer = Some(
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("modV MilkDrop mesh indices"),
-                contents: &index_bytes,
-                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-            }),
-        );
+        let (index_buffer, index_count) = match cached_index {
+            Some((buffer, count)) => (Some(buffer), count),
+            None => {
+                let indices = mesh_triangle_indices(width, height);
+                let index_bytes: Vec<u8> = indices.iter().flat_map(|i| i.to_ne_bytes()).collect();
+                (
+                    Some(
+                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("modV MilkDrop mesh indices"),
+                            contents: &index_bytes,
+                            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                        }),
+                    ),
+                    indices.len(),
+                )
+            }
+        };
 
         Self {
             width,
@@ -3893,30 +4053,86 @@ ret = uv;\n\
         let runtime = MilkRuntime::default();
 
         // The compositor's create_milk_runtime must use this same default
-        // capacity, not a literal 4 that silently undersizes the working set.
+        // capacity, not a literal that silently undersizes the working set.
+        // Nine pipelines are live at once: five core passes plus the four
+        // alpha/additive × line/dot overlay variants a visible wave needs.
         assert!(
-            runtime.cache_capacity >= 5,
-            "MilkDrop pipeline cache capacity ({}) must hold all five per-frame \
-             pipelines (warp, comp, blur, copy, post); otherwise LRU eviction \
-             forces pipeline recreation every frame",
+            runtime.cache_capacity >= 9,
+            "MilkDrop pipeline cache capacity ({}) must hold all nine per-frame \
+             pipelines (warp, comp, blur, copy, post and four overlay variants); \
+             otherwise LRU eviction forces pipeline recreation every frame",
             runtime.cache_capacity
         );
 
+        let keys = [
+            "warp",
+            "comp",
+            "blur",
+            "copy",
+            "post",
+            "overlay-a",
+            "overlay-add",
+            "overlay-dots",
+            "overlay-add-dots",
+        ];
         let mut cache = BoundedCache::new(runtime.cache_capacity);
-        for key in ["warp", "comp", "blur", "copy", "post"] {
+        for key in keys {
             cache.insert(key.to_string(), ());
         }
         assert_eq!(
             cache.len(),
-            5,
+            keys.len(),
             "the pipeline cache must retain the complete per-frame working set"
         );
-        for key in ["warp", "comp", "blur", "copy", "post"] {
+        for key in keys {
             assert!(
                 cache.get(&key.to_string()).is_some(),
                 "the {key} pipeline was evicted from the per-frame working set"
             );
         }
+    }
+
+    #[test]
+    fn milk_pipeline_keys_are_compact_and_source_sensitive() {
+        let a = milk_pipeline_key("wmesh", VALID_WARP);
+        let b = milk_pipeline_key("wmesh", VALID_WARP);
+        let c = milk_pipeline_key("wmesh", VALID_COMP);
+        assert_eq!(a, b, "the same source must reuse the same cached pipeline");
+        assert_ne!(
+            a, c,
+            "a different source must invalidate the cached pipeline"
+        );
+        assert_ne!(
+            milk_pipeline_key("wmesh", VALID_WARP),
+            milk_pipeline_key("comp", VALID_WARP),
+            "the pass tag must be part of the key"
+        );
+        assert!(
+            a.len() < 80,
+            "keys must not embed the whole WGSL source (got {} bytes)",
+            a.len()
+        );
+    }
+
+    #[test]
+    fn builtin_wave_reuses_the_frame_pool_megabuf() {
+        let mut doc = doc_with("", "", "", VALID_WARP, VALID_COMP);
+        doc.base.wave_a = 1.0;
+        let cache = MilkFailureCache::new();
+        let compiled = compile_preset("builtin-wave-pool", &doc, &cache).expect("compiles");
+        let mut instance = new_instance(compiled, 0x5EED);
+        let f = frame(0.1, 0.2, 0.3, 1, 0.016);
+        begin_frame(&mut instance, &f).expect("begin_frame");
+
+        let overlays = evaluate_overlays(&mut instance, &f).expect("evaluate_overlays");
+        let builtin = overlays
+            .waves
+            .last()
+            .expect("the built-in wave is visible with the default wave_a");
+        assert!(
+            builtin.pool.shares_megabuf(&instance.pool),
+            "the built-in wave must fork the frame pool rather than allocating a fresh 4 MiB megabuf per frame"
+        );
     }
 
     #[test]
@@ -5331,6 +5547,29 @@ mod gpu_tests {
             ((mesh.width - 1) * (mesh.height - 1) * 6) as usize,
             "index_count == meshx * meshy * 6 (two triangles per grid cell)"
         );
+    }
+
+    #[test]
+    fn mesh_index_buffer_is_reused_for_the_same_grid() {
+        let (device, _queue) = match gpu() {
+            Some(pair) => pair,
+            None => {
+                eprintln!("skipping mesh_index_buffer_is_reused_for_the_same_grid: no GPU adapter");
+                return;
+            }
+        };
+        let mut targets = MilkGpuTargets::new(&device, WIDTH, HEIGHT);
+        let (first, first_count) = targets.mesh_index_buffer(&device, 32, 24);
+        let (second, second_count) = targets.mesh_index_buffer(&device, 32, 24);
+        assert_eq!(first_count, second_count);
+        assert_eq!(
+            first, second,
+            "the same grid must reuse the cached index buffer"
+        );
+
+        let (other, other_count) = targets.mesh_index_buffer(&device, 8, 6);
+        assert_ne!(other, first, "a different grid must rebuild the buffer");
+        assert_eq!(other_count, 7 * 5 * 6);
     }
 
     #[test]

@@ -126,7 +126,10 @@ pub fn strict_matches_row_name(group: &Value, row_name: &str) -> bool {
         return false;
     }
 
-    key == row_key || key.starts_with(&format!("{row_key} "))
+    key == row_key
+        || key
+            .strip_prefix(&row_key)
+            .is_some_and(|rest| rest.starts_with(' '))
 }
 
 /// `matchesRowName` (`scene-rows.js:68-81`): the strict match plus the loose
@@ -435,6 +438,40 @@ pub fn assign_scene_row_indexes(groups: &[Value], row_names: &[String]) -> Vec<O
 /// make every caller that materialises rows (the capture path, the
 /// performance advance loops) allocate or iterate from it (R-15).
 pub fn get_row_count(scenes: &[Value], live_groups: &[Value], row_names: &[String]) -> usize {
+    let live_rows: Vec<usize> = live_groups
+        .iter()
+        .filter_map(|group| {
+            if group.is_null() || is_gallery_group(group) {
+                return None;
+            }
+
+            if group.get("transitionGhost").and_then(Value::as_bool) == Some(true) {
+                return None;
+            }
+
+            // `Number.isFinite(group.sceneRow) ? group.sceneRow + 1 : 0`
+            let scene_row = group
+                .get("sceneRow")
+                .and_then(Value::as_f64)
+                .filter(|row| row.is_finite())
+                .map(|row| (row + 1.0).max(0.0))
+                .unwrap_or(0.0);
+            Some(scene_row as usize)
+        })
+        .collect();
+    get_row_count_for_live_rows(scenes, &live_rows, row_names)
+}
+
+/// [`get_row_count`] from already-filtered live rows (`sceneRow + 1`, or 0).
+///
+/// The performance tick has typed [`Group`](crate::engine_state::Group)s and
+/// used to serialise every one to JSON just to call [`get_row_count`]; this
+/// variant keeps the same arithmetic without the round trip.
+pub fn get_row_count_for_live_rows(
+    scenes: &[Value],
+    live_rows: &[usize],
+    row_names: &[String],
+) -> usize {
     let mut row_count = row_names.len();
 
     for scene in scenes {
@@ -446,31 +483,11 @@ pub fn get_row_count(scenes: &[Value], live_groups: &[Value], row_names: &[Strin
         row_count = row_count.max(groups);
     }
 
-    let mut live_count = 0usize;
-
-    for group in live_groups {
-        if group.is_null() || is_gallery_group(group) {
-            continue;
-        }
-
-        if group.get("transitionGhost").and_then(Value::as_bool) == Some(true) {
-            continue;
-        }
-
-        live_count += 1;
-
-        // `Number.isFinite(group.sceneRow) ? group.sceneRow + 1 : 0`
-        let scene_row = group
-            .get("sceneRow")
-            .and_then(Value::as_f64)
-            .filter(|row| row.is_finite())
-            .map(|row| (row + 1.0).max(0.0))
-            .unwrap_or(0.0);
-
-        row_count = row_count.max(scene_row as usize);
+    for &scene_row in live_rows {
+        row_count = row_count.max(scene_row);
     }
 
-    row_count.max(live_count).min(MAX_SCENE_ROWS)
+    row_count.max(live_rows.len()).min(MAX_SCENE_ROWS)
 }
 
 /// `getRowLabel` (`scene-rows.js:280-321`): the explicit row name, else the
@@ -1216,6 +1233,24 @@ mod tests {
             group_with("B", json!(["b"]), json!({"sceneRow": 2})),
         ];
         assert_eq!(get_row_count(&[], &live, &[]), 3);
+    }
+
+    #[test]
+    fn row_count_for_live_rows_matches_the_json_path() {
+        let scenes = [scene("one", json!([a("A"), b("B")]))];
+        let live = [
+            group_with("A", json!(["a"]), json!({"sceneRow": 0})),
+            Value::Null,
+            group_with("B", json!(["b"]), json!({"sceneRow": 2})),
+            group_with("D", json!(["d"]), json!({"sceneRow": 5})),
+        ];
+        // Two filtered live rows: sceneRow 0 and 2 → two live entries, max
+        // row 3, plus the Scene's two groups.
+        assert_eq!(
+            get_row_count_for_live_rows(&scenes, &[1, 3], &[]),
+            get_row_count(&scenes, &[live[0].clone(), live[2].clone()], &[])
+        );
+        assert_eq!(get_row_count_for_live_rows(&scenes, &[1, 3], &[]), 3);
     }
 
     #[test]

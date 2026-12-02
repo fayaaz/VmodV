@@ -450,6 +450,69 @@ fn composite_scales_a_larger_source_down_onto_the_destination() {
     }
 }
 
+/// Scratch retention is per frame, not per graph: the compositor executes one
+/// graph per composite, and evicting after each churned the pool for a deep
+/// stack. The pool must keep every entry until `end_frame`.
+#[test]
+fn scratch_pool_is_retained_until_end_frame() {
+    let Some(engine) = try_engine() else {
+        return;
+    };
+    let mut executor = Executor::new(&engine.device, &engine.queue);
+
+    for index in 0..20u32 {
+        let size = 32 + index;
+        let make = |usage: wgpu::TextureUsages| {
+            engine.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("modv-test-pool-retention"),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let mut surfaces = TextureSurfaces::new();
+        surfaces.insert(id("src"), make(wgpu::TextureUsages::TEXTURE_BINDING));
+        surfaces.insert(
+            id("dst"),
+            make(
+                wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_DST,
+            ),
+        );
+        let graph = FrameGraph {
+            nodes: vec![PassNode::Composite {
+                source: id("src"),
+                target: id("dst"),
+                alpha: 1.0,
+                // A non-separable mode uses the pooled scratch + copy-back.
+                blend: BlendMode::Multiply,
+            }],
+        };
+        executor.execute(&graph, &mut surfaces).expect("execute");
+    }
+
+    assert!(
+        executor.pool.len() > 16,
+        "pool entries were evicted between graphs ({} kept)",
+        executor.pool.len()
+    );
+    executor.end_frame();
+    assert!(
+        executor.pool.len() <= 16,
+        "end_frame must trim the pool to its working set ({} kept)",
+        executor.pool.len()
+    );
+}
+
 /// `normal`/`source-over` render directly into the destination, so they do
 /// not require `COPY_DST` for a scratch copy-back.
 #[test]

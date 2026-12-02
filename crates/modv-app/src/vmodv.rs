@@ -3528,58 +3528,69 @@ impl VmodvApp {
                 self.audio_capture_rate.get(),
             )
         };
-        let mut texture_sources = state
-            .groups
-            .iter()
-            .map(|group| TextureSourceView {
-                id: format!("group:{}", group.id),
-                label: group.name.clone(),
-                kind: "group".to_string(),
-            })
-            .collect::<Vec<_>>();
-        texture_sources.extend(self.media_hub.statuses().into_iter().map(|source| {
-            let kind = match source.kind {
-                "camera" => "camera",
-                "file" => "video",
-                other => other,
-            };
-            TextureSourceView {
-                id: source.source_id.clone(),
-                label: format!("{} ({})", source.source_id, source.state),
-                kind: kind.to_string(),
-            }
-        }));
-        // NDI receivers are textures the compositor uploads as `ndi:<id>`
-        // (the legacy `outputs/ADD_AUXILLARY` group); list them so the
-        // Inspector's texture picker can bind one.
-        texture_sources.extend(
-            self.ndi_view
-                .receivers
+        // The texture picker is only drawn by the Inspector. Outside that tab
+        // the list is unused, so skip re-projecting every group/media/module
+        // into `TextureSourceView` each frame.
+        let inspector_visible = self.ui_state.is_tab_visible(SidePanelTab::Inspector);
+        let mut texture_sources = if inspector_visible {
+            state
+                .groups
                 .iter()
-                .map(|receiver| TextureSourceView {
+                .map(|group| TextureSourceView {
+                    id: format!("group:{}", group.id),
+                    label: group.name.clone(),
+                    kind: "group".to_string(),
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        // One GStreamer poll for the whole snapshot: `statuses()` queries every
+        // open clip, and this used to run twice per frame (textures + media
+        // panel).
+        let media_statuses = self.media_hub.statuses();
+        if inspector_visible {
+            texture_sources.extend(media_statuses.iter().map(|source| {
+                let kind = match source.kind {
+                    "camera" => "camera",
+                    "file" => "video",
+                    other => other,
+                };
+                TextureSourceView {
+                    id: source.source_id.clone(),
+                    label: format!("{} ({})", source.source_id, source.state),
+                    kind: kind.to_string(),
+                }
+            }));
+            // NDI receivers are textures the compositor uploads as `ndi:<id>`
+            // (the legacy `outputs/ADD_AUXILLARY` group); list them so the
+            // Inspector's texture picker can bind one.
+            texture_sources.extend(self.ndi_view.receivers.iter().map(|receiver| {
+                TextureSourceView {
                     id: format!("ndi:{}", receiver.id),
                     label: format!("{} (NDI)", receiver.source_name),
                     kind: "ndi".to_string(),
-                }),
-        );
-        texture_sources.extend(state.modules.values().map(|module| {
-            let kind = match module
-                .meta
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-            {
-                "isf" => "isf",
-                "2d" => "two-d",
-                "3d" | "point10" => "point10",
-                _ => "isf",
-            };
-            TextureSourceView {
-                id: format!("{kind}:{}", module.id),
-                label: module.module_name.clone(),
-                kind: kind.to_string(),
-            }
-        }));
+                }
+            }));
+            texture_sources.extend(state.modules.values().map(|module| {
+                let kind = match module
+                    .meta
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                {
+                    "isf" => "isf",
+                    "2d" => "two-d",
+                    "3d" | "point10" => "point10",
+                    _ => "isf",
+                };
+                TextureSourceView {
+                    id: format!("{kind}:{}", module.id),
+                    label: module.module_name.clone(),
+                    kind: kind.to_string(),
+                }
+            }));
+        }
         let input_links = state
             .input_links
             .values()
@@ -3588,7 +3599,7 @@ impl VmodvApp {
                     link.id.clone(),
                     InputLinkView {
                         input_id: link.id.clone(),
-                        kind: format!("{:?}", link.kind).to_ascii_lowercase(),
+                        kind: link.kind.as_str().to_string(),
                         location: link.location.clone(),
                         args: link.args.clone().map(serde_json::Value::Array),
                         source: link.source.clone(),
@@ -3651,12 +3662,10 @@ impl VmodvApp {
                     }
                 })
                 .collect(),
-            sources: self
-                .media_hub
-                .statuses()
-                .into_iter()
+            sources: media_statuses
+                .iter()
                 .map(|source| MediaSourceView {
-                    source_id: source.source_id,
+                    source_id: source.source_id.clone(),
                     kind: source.kind.to_string(),
                     index: source.index,
                     state: source.state.to_string(),
@@ -3664,7 +3673,7 @@ impl VmodvApp {
                     height: source.height,
                     frames: source.frames,
                     dropped: source.dropped,
-                    last_error: source.last_error,
+                    last_error: source.last_error.clone(),
                     // Only files have a user-facing transport (a camera has no
                     // timeline and Restart/Speed would be rejected).
                     transport: (source.kind == "file")
@@ -3900,7 +3909,8 @@ impl VmodvApp {
     /// Best-effort like the window state: a read-only userData directory logs
     /// once and never blocks the frame loop or quit.
     fn save_layout(&mut self) {
-        self.sync_layout();
+        // `sync_layout` already ran after the UI pass this frame; repeating it
+        // here re-serialised the whole layout document a second time.
         if !self.layout_dirty {
             return;
         }
@@ -4411,8 +4421,8 @@ fn module_view(
 ) -> ModuleView {
     let meta = module.meta.as_object();
     let module_type = registry
-        .meta_fields(&module.module_name)
-        .and_then(|meta| meta.get("type").and_then(Value::as_str).map(str::to_string))
+        .module_type(&module.module_name)
+        .map(str::to_string)
         .or_else(|| {
             module
                 .meta

@@ -26,6 +26,11 @@ pub struct RenderPass {
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     bind_group: Option<wgpu::BindGroup>,
+    /// Bind groups cached by sampled view. A feedback pass alternates two
+    /// views, so caching both makes the per-frame `set_source` a no-op.
+    /// `TextureView` compares by its underlying handle and keeps the view
+    /// alive, so this cannot confuse a recycled allocation.
+    bind_groups: Vec<(wgpu::TextureView, wgpu::BindGroup)>,
 }
 
 impl RenderPass {
@@ -102,13 +107,28 @@ impl RenderPass {
             bind_group_layout,
             sampler: linear_sampler(device, "point10-postfx-blit-sampler"),
             bind_group: None,
+            bind_groups: Vec::new(),
         }
     }
 
     /// Point the pass at `source` (the composer's scene target). Call on build
     /// and after every resize, since the target views are re-created.
+    ///
+    /// Repeating the call with the same live view is a no-op: `TextureView`
+    /// compares by its underlying handle and the cached bind group keeps the
+    /// view alive.
     pub fn set_source(&mut self, device: &wgpu::Device, source: &wgpu::TextureView) {
-        self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+        if let Some((_, bind_group)) = self.bind_groups.iter().find(|(view, _)| view == source) {
+            self.bind_group = Some(bind_group.clone());
+            return;
+        }
+        // A small bound covers the scene view plus a feedback pass's two
+        // alternating views; anything beyond it resets rather than pinning
+        // stale resize targets.
+        if self.bind_groups.len() >= 4 {
+            self.bind_groups.clear();
+        }
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("point10-postfx-blit-bind-group"),
             layout: &self.bind_group_layout,
             entries: &[
@@ -121,7 +141,9 @@ impl RenderPass {
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
             ],
-        }));
+        });
+        self.bind_groups.push((source.clone(), bind_group.clone()));
+        self.bind_group = Some(bind_group);
     }
 
     /// Record the copy into `target` (no clear: the pass overwrites every

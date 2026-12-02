@@ -78,9 +78,9 @@ use serde_json::{Map, Value, json};
 use modv_engine::engine_state::{GALLERY_GROUP_NAME, Group};
 use modv_engine::scene_prewarm::{PrewarmKind, PrewarmTarget, ScenePrewarmRequest};
 use modv_engine::scene_rows::{
-    PickNextRowScene, ResolveRowAdvanceScene, ShouldAdvanceRow, get_row_count, get_row_group,
-    is_row_cell_empty, is_scene_cell_disabled, is_scene_enabled, normalize_disabled_cells,
-    normalize_row_names, pick_next_row_scene_with_disabled,
+    PickNextRowScene, ResolveRowAdvanceScene, ShouldAdvanceRow, get_row_count_for_live_rows,
+    get_row_group, is_row_cell_empty, is_scene_cell_disabled, is_scene_enabled,
+    normalize_disabled_cells, normalize_row_names, pick_next_row_scene_with_disabled,
     resolve_row_advance_scene_with_disabled, should_advance_row,
 };
 use modv_engine::scene_timing::{
@@ -345,17 +345,9 @@ impl Store {
         self.performance.is_active()
     }
 
-    /// Live performance rows: every non-Gallery, non-ghost Group in draw
-    /// order (`getLiveRowGroups`, `scenes.js:1088-1094`).
-    ///
-    /// While a whole-scene crossfade runs, the outgoing (`transition.from`)
-    /// Groups are still in the layer stack — sorted *before* the incoming ones
-    /// so the incoming Scene draws on top — but they are no longer live rows.
-    /// Row lookups must resolve to the incoming Groups, so they are excluded
-    /// here (R-29).
-    fn live_row_groups(&self) -> Vec<Group> {
-        let outgoing: HashSet<&str> = self
-            .performance
+    /// Group ids of the outgoing Scene during a whole-scene crossfade.
+    fn outgoing_group_ids(&self) -> HashSet<&str> {
+        self.performance
             .transition
             .as_ref()
             .map(|transition| {
@@ -365,28 +357,38 @@ impl Store {
                     .map(|(group_id, _)| group_id.as_str())
                     .collect()
             })
-            .unwrap_or_default();
-        self.state
-            .groups
-            .iter()
-            .filter(|group| {
-                group.name != GALLERY_GROUP_NAME
-                    && group.transition_ghost != Some(true)
-                    && !outgoing.contains(group.id.as_str())
-            })
-            .cloned()
-            .collect()
+            .unwrap_or_default()
+    }
+
+    /// Live performance row Groups without cloning the whole stack.
+    fn live_row_group_refs<'a>(
+        &'a self,
+        outgoing: &'a HashSet<&'a str>,
+    ) -> impl Iterator<Item = &'a Group> + 'a {
+        self.state.groups.iter().filter(move |group| {
+            group.name != GALLERY_GROUP_NAME
+                && group.transition_ghost != Some(true)
+                && !outgoing.contains(group.id.as_str())
+        })
     }
 
     /// `findLiveRowGroup` (`scenes.js:1116-1128`): the Group stamped with the
     /// row, falling back to the row's position in the live stack.
+    ///
+    /// Walks the live Groups once and clones only the answer; the previous
+    /// implementation cloned the whole stack for every row.
     pub(crate) fn find_live_row_group(&self, row: usize) -> Option<Group> {
-        let groups = self.live_row_groups();
-        groups
-            .iter()
-            .find(|group| group.scene_row == Some(row))
-            .or_else(|| groups.get(row))
-            .cloned()
+        let outgoing = self.outgoing_group_ids();
+        let mut fallback = None;
+        for (position, group) in self.live_row_group_refs(&outgoing).enumerate() {
+            if group.scene_row == Some(row) {
+                return Some(group.clone());
+            }
+            if position == row && fallback.is_none() {
+                fallback = Some(group.clone());
+            }
+        }
+        fallback
     }
 
     /// The live row count (`getters["scenes/rowCount"]`).
@@ -398,12 +400,12 @@ impl Store {
     /// the per-frame tick does not re-normalise (and re-clone) them for every
     /// call.
     fn row_count_for(&self, row_names: &[String]) -> usize {
-        let live: Vec<Value> = self
-            .live_row_groups()
-            .iter()
-            .map(|group| serde_json::to_value(group).unwrap_or(Value::Null))
+        let outgoing = self.outgoing_group_ids();
+        let live_rows: Vec<usize> = self
+            .live_row_group_refs(&outgoing)
+            .map(|group| group.scene_row.map_or(0, |row| row.saturating_add(1)))
             .collect();
-        get_row_count(&self.scenes.scenes, &live, row_names)
+        get_row_count_for_live_rows(&self.scenes.scenes, &live_rows, row_names)
     }
 
     /// Row names from the performance config.

@@ -1130,6 +1130,57 @@ pub struct ModuleRegistry {
     /// Name -> renderer kind, built once. `kind()` used to linear-scan every
     /// definition bucket for each of the ~500 Gallery entries every frame.
     kind_index: OnceLock<HashMap<String, ModuleKind>>,
+    /// Name -> bucket index per renderer, built once. The per-frame UI
+    /// snapshot resolves a module's definition for every prop, and the ISF
+    /// bucket alone holds ~450 definitions.
+    definition_index: OnceLock<DefinitionIndex>,
+}
+
+/// First-registered index of each definition name, per renderer bucket.
+///
+/// A `HashMap` keeps the linear `find` semantics (first match wins) while
+/// turning the per-prop lookups into O(1) hash probes.
+#[derive(Default)]
+struct DefinitionIndex {
+    shader: HashMap<String, usize>,
+    two_d: HashMap<String, usize>,
+    point10: HashMap<String, usize>,
+    isf: HashMap<String, usize>,
+    milkdrop: HashMap<String, usize>,
+}
+
+impl DefinitionIndex {
+    fn new(registry: &ModuleRegistry) -> Self {
+        let mut index = Self::default();
+        for (position, module) in registry.shader.iter().enumerate() {
+            index
+                .shader
+                .entry(module.name.to_string())
+                .or_insert(position);
+        }
+        for (position, module) in registry.two_d.iter().enumerate() {
+            index
+                .two_d
+                .entry(module.meta.name.to_string())
+                .or_insert(position);
+        }
+        for (position, module) in registry.point10.iter().enumerate() {
+            index
+                .point10
+                .entry(module.meta.name.to_string())
+                .or_insert(position);
+        }
+        for (position, module) in registry.isf.iter().enumerate() {
+            index.isf.entry(module.name.clone()).or_insert(position);
+        }
+        for (position, module) in registry.milkdrop.iter().enumerate() {
+            index
+                .milkdrop
+                .entry(module.name.clone())
+                .or_insert(position);
+        }
+        index
+    }
 }
 
 impl ModuleRegistry {
@@ -1300,6 +1351,7 @@ impl ModuleRegistry {
             milkdrop,
             registered_cache: OnceLock::new(),
             kind_index: OnceLock::new(),
+            definition_index: OnceLock::new(),
         }
     }
 
@@ -1379,12 +1431,18 @@ impl ModuleRegistry {
     /// resolve to their canonical module.
     pub fn shader_module(&self, name: &str) -> Option<&ShaderModule> {
         let name = modv_renderers::point10::resolve_effect_name(name);
-        self.shader.iter().find(|module| module.name == name)
+        self.definition_index()
+            .shader
+            .get(name)
+            .and_then(|&index| self.shader.get(index))
     }
 
     /// Look up a 2D module definition by its registration name.
     pub fn two_d_definition(&self, name: &str) -> Option<&TwoDDefinition> {
-        self.two_d.iter().find(|module| module.meta.name == name)
+        self.definition_index()
+            .two_d
+            .get(name)
+            .and_then(|&index| self.two_d.get(index))
     }
 
     /// Look up a Point10 scene definition by its wrapper module name
@@ -1394,7 +1452,10 @@ impl ModuleRegistry {
     /// resolve to the canonical `Plane9 <Name>` definition.
     pub fn point10_definition(&self, name: &str) -> Option<&Point10Definition> {
         let name = modv_renderers::point10::resolve_scene_name(name);
-        self.point10.iter().find(|scene| scene.meta.name == name)
+        self.definition_index()
+            .point10
+            .get(name)
+            .and_then(|&index| self.point10.get(index))
     }
 
     /// Look up an ISF definition by the shader's file stem (`"Bloom"`).
@@ -1403,7 +1464,10 @@ impl ModuleRegistry {
     /// resolve to their canonical definition.
     pub fn isf_definition(&self, name: &str) -> Option<&IsfDefinition> {
         let name = modv_renderers::point10::resolve_effect_name(name);
-        self.isf.iter().find(|definition| definition.name == name)
+        self.definition_index()
+            .isf
+            .get(name)
+            .and_then(|&index| self.isf.get(index))
     }
 
     /// The MilkDrop preset definitions, in file-name order.
@@ -1413,9 +1477,15 @@ impl ModuleRegistry {
 
     /// Look up a MilkDrop definition by the preset's file stem.
     pub fn milkdrop_definition(&self, name: &str) -> Option<&MilkdropDefinition> {
-        self.milkdrop
-            .iter()
-            .find(|definition| definition.name == name)
+        self.definition_index()
+            .milkdrop
+            .get(name)
+            .and_then(|&index| self.milkdrop.get(index))
+    }
+
+    fn definition_index(&self) -> &DefinitionIndex {
+        self.definition_index
+            .get_or_init(|| DefinitionIndex::new(self))
     }
 
     /// Name -> renderer kind, built once and shared by every snapshot frame.
@@ -1460,6 +1530,23 @@ impl ModuleRegistry {
             modv_renderers::point10::canonical_scene_name(name)
                 .or_else(|| modv_renderers::point10::canonical_effect_name(name))
                 .and_then(|canonical| self.kind_index().get(canonical).copied())
+        })
+    }
+
+    /// The `meta.type` a registered module reports, without building the whole
+    /// [`Self::meta_fields`] map.
+    ///
+    /// The per-frame UI snapshot only needs this one field for each live
+    /// module; `meta_fields` allocates a `serde_json::Map` per module for it.
+    /// The values mirror that function exactly (Point10 scenes register as
+    /// `"2d"`, see [`ModuleKind::Point10`]).
+    pub fn module_type(&self, name: &str) -> Option<&'static str> {
+        Some(match self.kind(name)? {
+            ModuleKind::Shader => "shader",
+            ModuleKind::TwoD => "2d",
+            ModuleKind::Point10 => "2d",
+            ModuleKind::Isf => "isf",
+            ModuleKind::Milkdrop => "milkdrop",
         })
     }
 
@@ -2657,6 +2744,46 @@ fn collect_milkdrop_definitions(user_dirs: &[PathBuf]) -> Vec<MilkdropDefinition
 mod tests {
     use super::*;
     use modv_renderers::milkdrop::MILKDROP_LOOK_PROP_NAMES;
+
+    #[test]
+    fn definition_index_is_built_once() {
+        let registry = ModuleRegistry::builtin();
+        let first = registry.definition_index();
+        let second = registry.definition_index();
+        assert!(
+            std::ptr::eq(first, second),
+            "definition index must be built once, not per prop lookup"
+        );
+
+        // The indexed lookup must still resolve every registered built-in.
+        if let Value::Object(map) = registry.registered_modules_ref() {
+            for name in map.keys() {
+                assert!(
+                    registry.shader_module(name).is_some()
+                        || registry.two_d_definition(name).is_some()
+                        || registry.point10_definition(name).is_some()
+                        || registry.isf_definition(name).is_some()
+                        || registry.milkdrop_definition(name).is_some(),
+                    "definition index lost {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn module_type_matches_meta_fields_type_for_every_builtin() {
+        let registry = ModuleRegistry::builtin();
+        let Value::Object(map) = registry.registered_modules_ref() else {
+            panic!("registered modules must be an object");
+        };
+        for name in map.keys() {
+            let expected = registry
+                .meta_fields(name)
+                .and_then(|meta| meta.get("type").cloned());
+            let actual = registry.module_type(name).map(|kind| json!(kind));
+            assert_eq!(actual, expected, "module_type mismatch for {name}");
+        }
+    }
 
     #[test]
     fn kind_index_covers_every_registered_module_and_is_built_once() {

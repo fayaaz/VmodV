@@ -480,6 +480,25 @@ impl EngineState {
         }
     }
 
+    /// Clone the preset-relevant state for a deferred snapshot build.
+    ///
+    /// `tweens` is left empty so the caller can hand that large array to the
+    /// parallel clone helper separately, and `osc` is dropped because presets
+    /// do not persist it. Every field the preset document reads is cloned.
+    pub fn clone_for_snapshot(&self) -> Self {
+        Self {
+            groups: self.groups.clone(),
+            modules: self.modules.clone(),
+            inputs: self.inputs.clone(),
+            input_links: self.input_links.clone(),
+            expressions: self.expressions.clone(),
+            focused_input: self.focused_input.clone(),
+            tweens: Value::Null,
+            midi: self.midi.clone(),
+            osc: Value::Null,
+        }
+    }
+
     /// Index of the Gallery Group in `groups`, if present.
     /// Port of `groups.js:112-115` (`findIndex` on the name).
     pub fn find_gallery_index(&self) -> Option<usize> {

@@ -459,6 +459,15 @@ impl VarPool {
         &self.extras
     }
 
+    /// Whether two pools currently share the same copy-on-write `megabuf`.
+    ///
+    /// Cloning a pool shares the 4 MiB buffer until either side writes through
+    /// [`VarPool::set_megabuf`]; this lets callers assert that a hot path
+    /// forked an existing pool instead of allocating a fresh one.
+    pub fn shares_megabuf(&self, other: &VarPool) -> bool {
+        Arc::ptr_eq(&self.megabuf, &other.megabuf)
+    }
+
     /// Set a named variable.
     pub fn set(&mut self, name: &str, value: f32) {
         self.vars.insert(name.to_string(), value);

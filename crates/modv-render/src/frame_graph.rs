@@ -34,12 +34,14 @@
 //!
 //! ## Execution model
 //!
-//! One `execute()` call ticks the pool clock, runs every node in order
-//! (top-to-bottom) in the caller's ordering, and finally evicts the pool to
-//! a bounded number of entries. Every pass is submitted on its own (`queue`
-//! ordering preserves pass order across submissions); this keeps the blend
-//! uniform buffer single-use per pass and avoids wgpu feedback hazards. The
-//! WS-2 batching optimisation (one encoder for the whole frame) is deferred.
+//! One `execute()` call ticks the pool clock and records every node in order
+//! (top-to-bottom) into a **single** command encoder, then submits once. Each
+//! blend pass gets its own small uniform buffer, so a batched graph cannot
+//! overwrite an earlier pass's uniforms; wgpu inserts the usual intra-encoder
+//! barriers between passes, so there is no feedback hazard. Pool eviction is
+//! deferred to [`Executor::end_frame`] (called once by the compositor after a
+//! whole frame), because the compositor runs several graphs per frame and
+//! evicting after each would churn the scratch working set.
 //!
 //! Textures the passes sample are registered in [`TextureSurfaces`] by the
 //! caller, keyed by [`TextureId`]. The caller owns group texture ids; the
@@ -57,9 +59,10 @@ use crate::blend::{BLEND_WGSL, BlendMode};
 use crate::texture_pool::{PooledTexture, TexturePool, TexturePoolKey, UsageClass};
 
 /// Number of pooled scratch entries kept after each frame. The compositor
-/// needs at most a couple; 8 leaves slack for future pass types without
-/// pinning group targets (which are not pooled yet — WS-2 "Texture pool").
-const POOL_KEEP_AFTER_FRAME: usize = 8;
+/// needs at most a couple per graph, but a deep stack can use several distinct
+/// sizes/classes; 16 matches the row-fade class's documented bound so a deep
+/// stack does not churn pool entries every frame.
+const POOL_KEEP_AFTER_FRAME: usize = 16;
 
 /// Texture id for the main/output accumulation texture. Cleared per frame.
 pub const MAIN_TEXTURE_ID: &str = "main";
@@ -411,8 +414,11 @@ pub struct Executor {
     source_over_pipeline_format: Option<wgpu::TextureFormat>,
     /// Layout shared by every blend pipeline (DST/SRC textures + sampler + uniform).
     blend_bind_group_layout: wgpu::BindGroupLayout,
-    /// 8-byte uniform holding `{ mode, src_alpha_scale }` for the blend pass.
-    blend_uniform_buffer: wgpu::Buffer,
+    /// Uniform buffers holding `{ mode, src_alpha_scale }` for each blend pass
+    /// in a frame. One buffer per recorded pass lets a whole graph share a
+    /// single encoder/submit without later passes overwriting earlier uniforms;
+    /// the vector is reused across frames and only grows to the busiest graph.
+    blend_uniform_buffers: Vec<wgpu::Buffer>,
     /// 1×1 transparent black texture; bound as the DST sample for passes
     /// whose source must composite over *nothing* (the first RowFade half).
     transparent_texel: wgpu::Texture,
@@ -424,6 +430,7 @@ pub struct Executor {
     scratch_acquisitions: AtomicUsize,
 }
 
+#[allow(clippy::mutable_key_type)] // wgpu handles hash by identity; keys are never mutated.
 impl Executor {
     /// Create an executor. `device`/`queue` are cloned handles; the caller
     /// (the engine) keeps ownership of the originals.
@@ -492,6 +499,7 @@ impl Executor {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let blend_uniform_buffers = vec![blend_uniform_buffer];
         let transparent_texel = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("modv-transparent-texel"),
             size: wgpu::Extent3d {
@@ -535,7 +543,7 @@ impl Executor {
             source_over_pipeline: None,
             source_over_pipeline_format: None,
             blend_bind_group_layout,
-            blend_uniform_buffer,
+            blend_uniform_buffers,
             transparent_texel,
             module_warned: false,
             scene_transition_warned: false,
@@ -556,28 +564,64 @@ impl Executor {
         self.scratch_acquisitions.load(Ordering::Relaxed)
     }
 
-    /// Execute the graph. The `main` surface ([`MAIN_TEXTURE_ID`]), when
-    /// registered, is cleared to transparent black first — the M2 default,
-    /// mirroring `worker/loop.js:564` (`main.clearRect(0, 0, ...)`) which
-    /// runs before the group composite.
+    /// Execute the graph.
+    ///
+    /// The `main` surface ([`MAIN_TEXTURE_ID`]), when registered, is cleared to
+    /// transparent black first — the M2 default, mirroring `worker/loop.js:564`
+    /// (`main.clearRect(0, 0, ...)`) which runs before the group composite.
+    ///
+    /// Every pass in the graph is recorded into **one** command encoder and
+    /// submitted once. The compositor runs several graphs per frame, so pool
+    /// retention is deferred to [`Self::end_frame`] instead of evicting after
+    /// each graph (which churned scratch textures for a deep stack).
     pub fn execute(
         &mut self,
         graph: &FrameGraph,
         surfaces: &mut TextureSurfaces,
     ) -> Result<(), GraphError> {
         self.pool.tick();
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("modv-frame-graph"),
+            });
+        let mut uniform_slot = 0usize;
+        let mut recorded = false;
+        let mut views: HashMap<wgpu::Texture, wgpu::TextureView> = HashMap::new();
         if let Some(main) = surfaces.get(&TextureId::from(MAIN_TEXTURE_ID)) {
-            self.clear_texture(main, "main-clear");
+            self.record_clear(&mut encoder, main, "main-clear", &mut views);
+            recorded = true;
         }
         for node in &graph.nodes {
-            self.execute_node(node, surfaces)?;
+            self.execute_node(
+                &mut encoder,
+                &mut uniform_slot,
+                &mut recorded,
+                &mut views,
+                node,
+                surfaces,
+            )?;
         }
-        self.pool.evict_lru(POOL_KEEP_AFTER_FRAME);
+        if recorded {
+            self.queue.submit(Some(encoder.finish()));
+        }
         Ok(())
+    }
+
+    /// Retain the scratch pool's working set once the whole frame is encoded.
+    ///
+    /// Called by the compositor after all of a frame's graphs have executed;
+    /// [`Self::execute`] deliberately does not evict per graph.
+    pub fn end_frame(&mut self) {
+        self.pool.evict_lru(POOL_KEEP_AFTER_FRAME);
     }
 
     fn execute_node(
         &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        uniform_slot: &mut usize,
+        recorded: &mut bool,
+        views: &mut HashMap<wgpu::Texture, wgpu::TextureView>,
         node: &PassNode,
         surfaces: &mut TextureSurfaces,
     ) -> Result<(), GraphError> {
@@ -613,7 +657,17 @@ impl Executor {
                 target,
                 alpha,
                 blend,
-            } => self.run_composite(source, target, *alpha, *blend, surfaces),
+            } => self.run_composite(
+                encoder,
+                uniform_slot,
+                recorded,
+                views,
+                source,
+                target,
+                *alpha,
+                *blend,
+                surfaces,
+            ),
             PassNode::RowFade {
                 from,
                 to,
@@ -622,6 +676,10 @@ impl Executor {
                 from_alpha,
                 to_alpha,
             } => self.run_row_fade(
+                encoder,
+                uniform_slot,
+                recorded,
+                views,
                 from,
                 to,
                 target,
@@ -642,8 +700,13 @@ impl Executor {
     /// needed. Every other mode samples the destination (the non-separable
     /// HSL modes cannot be expressed as blend factors) and ping-pongs through
     /// a pooled scratch, then copies it back.
+    #[allow(clippy::too_many_arguments)]
     fn run_composite(
         &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        uniform_slot: &mut usize,
+        recorded: &mut bool,
+        views: &mut HashMap<wgpu::Texture, wgpu::TextureView>,
         source: &TextureId,
         target: &TextureId,
         alpha: f64,
@@ -696,6 +759,9 @@ impl Executor {
             // which the fixed-function source-over blends over `dst_texture`.
             let transparent = self.transparent_texel.clone();
             self.record_source_over_pass(
+                encoder,
+                uniform_slot,
+                views,
                 dst_texture,
                 &transparent,
                 src_texture,
@@ -703,6 +769,7 @@ impl Executor {
                 alpha,
                 "composite",
             );
+            *recorded = true;
             return Ok(());
         }
 
@@ -713,6 +780,9 @@ impl Executor {
             UsageClass::PipelineScratch,
         );
         self.record_blend_pass(
+            encoder,
+            uniform_slot,
+            views,
             scratch.texture(),
             dst_texture,
             src_texture,
@@ -720,7 +790,13 @@ impl Executor {
             alpha,
             "composite",
         );
-        self.copy_texture(scratch.texture(), dst_texture, "composite-copy-back");
+        self.copy_texture(
+            encoder,
+            scratch.texture(),
+            dst_texture,
+            "composite-copy-back",
+        );
+        *recorded = true;
         Ok(())
     }
 
@@ -737,6 +813,10 @@ impl Executor {
     #[allow(clippy::too_many_arguments)]
     fn run_row_fade(
         &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        uniform_slot: &mut usize,
+        recorded: &mut bool,
+        views: &mut HashMap<wgpu::Texture, wgpu::TextureView>,
         from: &TextureId,
         to: &TextureId,
         target: &TextureId,
@@ -779,6 +859,9 @@ impl Executor {
         // scratch, so no feedback or pre-clear is needed.
         let transparent = self.transparent_texel.clone();
         self.record_blend_pass(
+            encoder,
+            uniform_slot,
+            views,
             scratch.texture(),
             &transparent,
             from_texture,
@@ -787,6 +870,9 @@ impl Executor {
             "row-fade-from",
         );
         self.record_blend_pass(
+            encoder,
+            uniform_slot,
+            views,
             target_texture,
             scratch.texture(),
             to_texture,
@@ -794,6 +880,7 @@ impl Executor {
             to_eased,
             "row-fade-to",
         );
+        *recorded = true;
         Ok(())
     }
 
@@ -897,30 +984,30 @@ impl Executor {
         )
     }
 
-    fn clear_texture(&self, texture: &wgpu::Texture, label: &str) {
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
-        {
-            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(label),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-        }
-        self.queue.submit(Some(encoder.finish()));
+    fn record_clear(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+        label: &str,
+        views: &mut HashMap<wgpu::Texture, wgpu::TextureView>,
+    ) {
+        let view = cached_view(views, texture);
+        let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(label),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
     }
 
     /// Render the blend blit into `output`: `dst` is the accumulated
@@ -930,6 +1017,9 @@ impl Executor {
     #[allow(clippy::too_many_arguments)]
     fn record_blend_pass(
         &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        uniform_slot: &mut usize,
+        views: &mut HashMap<wgpu::Texture, wgpu::TextureView>,
         output: &wgpu::Texture,
         dst: &wgpu::Texture,
         src: &wgpu::Texture,
@@ -938,6 +1028,9 @@ impl Executor {
         label: &str,
     ) {
         self.record_blend_pass_ops(
+            encoder,
+            uniform_slot,
+            views,
             output,
             dst,
             src,
@@ -957,6 +1050,9 @@ impl Executor {
     #[allow(clippy::too_many_arguments)]
     fn record_source_over_pass(
         &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        uniform_slot: &mut usize,
+        views: &mut HashMap<wgpu::Texture, wgpu::TextureView>,
         output: &wgpu::Texture,
         dst: &wgpu::Texture,
         src: &wgpu::Texture,
@@ -965,6 +1061,9 @@ impl Executor {
         label: &str,
     ) {
         self.record_blend_pass_ops(
+            encoder,
+            uniform_slot,
+            views,
             output,
             dst,
             src,
@@ -976,9 +1075,26 @@ impl Executor {
         );
     }
 
+    /// A per-pass uniform buffer, grown on demand and reused across frames.
+    fn blend_uniform_for(&mut self, slot: usize) -> wgpu::Buffer {
+        while self.blend_uniform_buffers.len() <= slot {
+            self.blend_uniform_buffers
+                .push(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("modv-blend-uniform"),
+                    size: std::mem::size_of::<BlendUniform>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+        }
+        self.blend_uniform_buffers[slot].clone()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn record_blend_pass_ops(
         &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        uniform_slot: &mut usize,
+        views: &mut HashMap<wgpu::Texture, wgpu::TextureView>,
         output: &wgpu::Texture,
         dst: &wgpu::Texture,
         src: &wgpu::Texture,
@@ -998,25 +1114,29 @@ impl Executor {
                 ));
                 self.source_over_pipeline_format = Some(format);
             }
-            self.source_over_pipeline.as_ref()
+            self.source_over_pipeline.clone()
         } else {
             if self.blend_pipeline_format != Some(format) {
                 self.blend_pipeline = Some(self.create_blend_pipeline(format, label, None));
                 self.blend_pipeline_format = Some(format);
             }
-            self.blend_pipeline.as_ref()
+            self.blend_pipeline.clone()
         };
-        let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
-        let dst_view = dst.create_view(&wgpu::TextureViewDescriptor::default());
-        let src_view = src.create_view(&wgpu::TextureViewDescriptor::default());
+        let output_view = cached_view(views, output);
+        let dst_view = cached_view(views, dst);
+        let src_view = cached_view(views, src);
 
         let uniform = BlendUniform {
             mode: mode.mode_index(),
             src_alpha_scale,
             _pad: [0; 2],
         };
+        // Each pass gets its own uniform buffer so a whole graph can share one
+        // encoder/submit without a later pass overwriting an earlier uniform.
+        let uniform_buffer = self.blend_uniform_for(*uniform_slot);
+        *uniform_slot += 1;
         self.queue
-            .write_buffer(&self.blend_uniform_buffer, 0, bytemuck::bytes_of(&uniform));
+            .write_buffer(&uniform_buffer, 0, bytemuck::bytes_of(&uniform));
 
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(label),
@@ -1040,39 +1160,33 @@ impl Executor {
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
-                    resource: self.blend_uniform_buffer.as_entire_binding(),
+                    resource: uniform_buffer.as_entire_binding(),
                 },
             ],
         });
 
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(label),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &output_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            if let Some(pipeline) = pipeline {
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &bind_group, &[]);
-                // Full-screen triangle; no vertex buffer.
-                pass.draw(0..3, 0..1);
-            }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(label),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &output_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        if let Some(pipeline) = pipeline {
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            // Full-screen triangle; no vertex buffer.
+            pass.draw(0..3, 0..1);
         }
-        self.queue.submit(Some(encoder.finish()));
     }
 
     fn create_blend_pipeline(
@@ -1133,10 +1247,14 @@ impl Executor {
             })
     }
 
-    fn copy_texture(&self, from: &wgpu::Texture, to: &wgpu::Texture, label: &str) {
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
+    fn copy_texture(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        from: &wgpu::Texture,
+        to: &wgpu::Texture,
+        label: &str,
+    ) {
+        let _ = label;
         encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: from,
@@ -1156,8 +1274,24 @@ impl Executor {
                 depth_or_array_layers: 1,
             },
         );
-        self.queue.submit(Some(encoder.finish()));
     }
+}
+
+/// Return a default view for `texture`, reusing one already built for this
+/// graph. Several passes commonly bind the same texture (e.g. `main` is the
+/// destination of every Group composite), so this avoids repeating the
+/// allocation. `wgpu::Texture` compares by its underlying handle.
+#[allow(clippy::mutable_key_type)] // wgpu textures hash by identity; keys are never mutated.
+fn cached_view(
+    views: &mut HashMap<wgpu::Texture, wgpu::TextureView>,
+    texture: &wgpu::Texture,
+) -> wgpu::TextureView {
+    if let Some(view) = views.get(texture) {
+        return view.clone();
+    }
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    views.insert(texture.clone(), view.clone());
+    view
 }
 
 /// `getRowFadeAlphas` port (`worker/row-transition.js:39-62`):

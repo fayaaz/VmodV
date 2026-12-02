@@ -1024,6 +1024,9 @@ pub struct Compositor {
     /// Gallery tile animates on the same clock (and with the same audio) as
     /// the live composition.
     preview_frame: FrameInfo,
+    /// Wall-clock `DATE` uniform sampled once per frame and shared by every ISF
+    /// module, instead of reading `SystemTime::now()` per module.
+    frame_date: [f32; 4],
     /// Sampler for module input textures — Repeat/Linear, matching
     /// `renderers/shader/index.js:271-280`.
     group_sampler: wgpu::Sampler,
@@ -1031,6 +1034,10 @@ pub struct Compositor {
     present_sampler: wgpu::Sampler,
     present_layout: wgpu::BindGroupLayout,
     present_pipeline: Option<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    /// Cached present bind group. `main.view` and the sampler are stable until
+    /// the output textures are dropped (resize/reset), so recreating this every
+    /// frame was pure overhead.
+    present_bind_group: Option<wgpu::BindGroup>,
 }
 
 /// Instance ids a frame's prune must keep alive although they are not in the
@@ -1206,10 +1213,12 @@ impl Compositor {
             #[cfg(not(feature = "web"))]
             scene_previews: None,
             preview_frame: FrameInfo::default(),
+            frame_date: [0.0; 4],
             group_sampler,
             present_sampler,
             present_layout,
             present_pipeline: None,
+            present_bind_group: None,
         }
     }
 
@@ -1713,16 +1722,24 @@ impl Compositor {
     /// (`global` defers to the heavy/light split; `full`/`balanced`/
     /// `performance` pin the scale).
     fn module_target_size(&self, module: &ModuleInstance) -> (u32, u32) {
-        let meta = module.meta.as_object().cloned().unwrap_or_default();
         let point10_heavy =
             (self.registry.kind(&module.module_name) == Some(ModuleKind::Point10)).then_some(true);
-        module_render_size(
-            self.size,
-            self.render_size(),
-            &module.props,
-            &meta,
-            point10_heavy,
-        )
+        let full_size = self.size;
+        let render_size = self.render_size();
+        // Borrow the module's meta object instead of cloning the whole map just
+        // to read the `category` hint.
+        match module.meta.as_object() {
+            Some(meta) => {
+                module_render_size(full_size, render_size, &module.props, meta, point10_heavy)
+            }
+            None => module_render_size(
+                full_size,
+                render_size,
+                &module.props,
+                &serde_json::Map::new(),
+                point10_heavy,
+            ),
+        }
     }
 
     /// The size the internal targets render at: `size` scaled by
@@ -2035,6 +2052,7 @@ impl Compositor {
         self.main = None;
         self.module_input = None;
         self.module_output = None;
+        self.present_bind_group = None;
         self.surfaces.remove(&TextureId::from(MAIN_TEXTURE_ID));
         self.surfaces.remove(&module_output_id());
         self.row_monitors.clear();
@@ -2077,6 +2095,7 @@ impl Compositor {
         // Keep the last frame's clock/audio for `render_module_preview` (a
         // preview request is answered between frames, after this call).
         self.preview_frame = frame.clone();
+        self.frame_date = isf_wall_clock_date();
         self.ensure_output_textures();
         self.prune(state, retained);
 
@@ -2119,6 +2138,9 @@ impl Compositor {
         {
             self.transition_from = None;
         }
+        // Retain the frame graph's scratch working set once for the whole
+        // frame; the per-composite `execute` calls no longer evict.
+        self.executor.end_frame();
         Ok(())
     }
 
@@ -2387,7 +2409,10 @@ impl Compositor {
             return Ok(());
         };
         let input_texture = input.texture.clone();
-        let output_texture = output.texture.clone();
+        // The output textures already own a default view; reuse it instead of
+        // creating a fresh view each frame.
+        let input_view = input.view.clone();
+        let output_view = output.view.clone();
 
         // The shader renderer samples `group_view` and writes `target_view`;
         // they must differ (wgpu validation rejects sampling an attachment).
@@ -2396,8 +2421,6 @@ impl Compositor {
         };
         self.copy_texture(&source_texture, &input_texture);
 
-        let input_view = input_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let output_view = output_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let (width, height) = self.size;
 
         self.shader.render(
@@ -3282,7 +3305,7 @@ impl Compositor {
         // Values present in the module's prop bag; the runtime fills anything
         // missing from the document defaults.
         let values = isf_values(&definition.document, &module.props);
-        let date = isf_wall_clock_date();
+        let date = self.frame_date;
 
         let draw_error = {
             // Split the borrows: the instance lives in `isf`, the compiler and
@@ -4011,20 +4034,29 @@ impl Compositor {
             return;
         };
 
-        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("modv-present-bind-group"),
-            layout: &self.present_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&main.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.present_sampler),
-                },
-            ],
-        });
+        let bind_group = match &self.present_bind_group {
+            Some(bind_group) => bind_group,
+            None => {
+                let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("modv-present-bind-group"),
+                    layout: &self.present_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&main.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.present_sampler),
+                        },
+                    ],
+                });
+                self.present_bind_group = Some(bind_group);
+                self.present_bind_group
+                    .as_ref()
+                    .expect("present bind group was just created")
+            }
+        };
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("modv-present"),
@@ -4047,7 +4079,7 @@ impl Compositor {
             multiview_mask: None,
         });
         pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
+        pass.set_bind_group(0, bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
 

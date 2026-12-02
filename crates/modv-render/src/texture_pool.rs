@@ -27,8 +27,8 @@
 //! This is the pragmatic reading of pooling in wgpu (there is no linear
 //! resource transfer to enforce); the doc's promise — bounded scratch
 //! memory, reuse across frames — is kept via [`TexturePool::tick`] +
-//! [`TexturePool::evict_lru`], which the executor calls once per frame
-//! (see `frame_graph::Executor::execute`).
+//! [`TexturePool::evict_lru`], which the executor ticks per graph and evicts
+//! once per frame (`frame_graph::Executor::end_frame`).
 //!
 //! ## Zero-initialisation
 //!

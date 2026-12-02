@@ -50,6 +50,7 @@
 //! * [`Canvas::clip`] accepts both circles and rectangles (see
 //!   `path::ClipShape`).
 
+use std::collections::HashMap;
 use std::num::NonZeroU64;
 
 use bytemuck::{Pod, Zeroable};
@@ -1238,6 +1239,7 @@ impl Canvas {
     ///    snapshot bound. That keeps the "read what has been drawn so far"
     ///    semantics of `drawImage(canvas, …)` without sampling the resolve
     ///    target.
+    #[allow(clippy::mutable_key_type)] // wgpu views hash by identity; keys are never mutated.
     pub fn submit(&mut self) {
         if self.commands.is_empty() && !self.pending_clear_all {
             return;
@@ -1306,36 +1308,53 @@ impl Canvas {
         }
         self.queue.write_buffer(&self.uniform_buffer, 0, &uniforms);
 
-        // 2. Bind groups, one per command (they outlive the passes).
+        // 2. Bind groups, one per distinct (view, sampler) pair. Several
+        // commands commonly share the same source (Grid Stretch issues one per
+        // cell), so cache them for this draw instead of creating a bind group
+        // per command.
+        let mut bind_group_cache: HashMap<(u8, wgpu::TextureView, bool), wgpu::BindGroup> =
+            HashMap::new();
         let bind_groups: Vec<wgpu::BindGroup> = self
             .commands
             .iter()
             .map(|command| {
-                let (view, sampler) = match &command.source {
-                    CommandSource::White => (&self.white_view, &self.nearest_sampler),
-                    CommandSource::External(view) => {
+                let (view, sampler, kind) = match &command.source {
+                    CommandSource::White => (&self.white_view, &self.nearest_sampler, 0u8),
+                    CommandSource::External(view) => (
+                        view,
                         if command.smooth {
-                            (view, &self.linear_sampler)
+                            &self.linear_sampler
                         } else {
-                            (view, &self.nearest_sampler)
-                        }
-                    }
-                    CommandSource::SelfCanvas => {
+                            &self.nearest_sampler
+                        },
+                        1u8,
+                    ),
+                    CommandSource::SelfCanvas => (
+                        &self.snapshot_view,
                         if command.smooth {
-                            (&self.snapshot_view, &self.linear_sampler)
+                            &self.linear_sampler
                         } else {
-                            (&self.snapshot_view, &self.nearest_sampler)
-                        }
-                    }
-                    CommandSource::Mask(view) => {
+                            &self.nearest_sampler
+                        },
+                        2u8,
+                    ),
+                    CommandSource::Mask(view) => (
+                        view,
                         if command.smooth {
-                            (view, &self.linear_sampler)
+                            &self.linear_sampler
                         } else {
-                            (view, &self.nearest_sampler)
-                        }
-                    }
+                            &self.nearest_sampler
+                        },
+                        3u8,
+                    ),
                 };
-                self.create_bind_group(view, sampler)
+                let key = (kind, view.clone(), command.smooth);
+                if let Some(bind_group) = bind_group_cache.get(&key) {
+                    return bind_group.clone();
+                }
+                let bind_group = self.create_bind_group(view, sampler);
+                bind_group_cache.insert(key, bind_group.clone());
+                bind_group
             })
             .collect();
 

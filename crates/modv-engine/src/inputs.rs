@@ -29,6 +29,18 @@ pub enum InputLinkKind {
     Mutation,
 }
 
+impl InputLinkKind {
+    /// The lowercase source token the UI mirror shows (`getter`/`state`/
+    /// `mutation`), without allocating a debug string per frame.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Getter => "getter",
+            Self::State => "state",
+            Self::Mutation => "mutation",
+        }
+    }
+}
+
 /// The bind side of an [`Input`]: which store action/mutation it dispatches
 /// and where it lives.
 ///
@@ -423,6 +435,17 @@ mod tests {
             serde_json::to_value(InputLinkKind::Mutation).unwrap(),
             json!("mutation")
         );
+        for kind in [
+            InputLinkKind::Getter,
+            InputLinkKind::State,
+            InputLinkKind::Mutation,
+        ] {
+            assert_eq!(
+                serde_json::to_value(kind).unwrap(),
+                json!(kind.as_str()),
+                "as_str must match the serialised token"
+            );
+        }
     }
 
     #[test]

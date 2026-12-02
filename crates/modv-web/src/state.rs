@@ -2112,7 +2112,7 @@ impl WebState {
                     input_id.clone(),
                     InputLinkView {
                         input_id: input_id.clone(),
-                        kind: format!("{:?}", link.kind).to_ascii_lowercase(),
+                        kind: link.kind.as_str().to_string(),
                         location: link.location.clone(),
                         args: link
                             .args

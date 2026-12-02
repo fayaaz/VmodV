@@ -3127,6 +3127,11 @@ impl Store {
     /// without corrupting the tween clock: `3600 / 0` is `Inf`, which no
     /// descriptor can serialise (R-5).
     fn store_bpm(&mut self, bpm: f64) -> bool {
+        // Quantise to 0.05 BPM: an analyser wobbling at the third decimal used
+        // to rebuild every BPM-linked tween (and re-serialise `state.tweens`)
+        // on each frame. 0.05 is far below audible/visual resolution, so this
+        // changes nothing a user can see while collapsing the rebuild storm.
+        let bpm = (bpm * 20.0).round() / 20.0;
         if !bpm.is_finite() || bpm <= 0.0 || (self.beats.bpm - bpm).abs() <= f64::EPSILON {
             return false;
         }
@@ -4825,18 +4830,24 @@ impl Store {
         )
     }
 
-    /// Queue the snapshot for a background serialise + atomic write.
+    /// Queue the snapshot for a background document build, serialise and
+    /// atomic write.
     ///
     /// The output frame thread's periodic crash-resilience save must not spend
-    /// a large-state `serde_json` serialisation and the file write in its
-    /// frame, so only the snapshot clone and the channel send happen here.
+    /// a large-state `serde_json` document build, serialisation or the file
+    /// write in its frame. Only a typed state clone and the channel send happen
+    /// here; the writer turns that into the preset document and writes it.
     /// Returns an error only when the request cannot be queued (the writer
     /// thread could not start or has stopped); the worker logs the first
     /// write failure it hits. Use [`Self::save_snapshot_blocking`] when the
     /// caller needs the file on return (explicit Save, quit, headless/tests).
     pub fn save_snapshot(&self, path: &Path, frames_presented: u64) -> io::Result<()> {
-        let snapshot = self.snapshot_with_engine(frames_presented);
-        self.with_snapshot_writer(|writer| writer.submit(path.to_path_buf(), snapshot))
+        let payload = SnapshotPayload::Deferred {
+            state: Box::new(self.state.clone_for_snapshot()),
+            tweens: clone_snapshot_slot(&self.state.tweens),
+            frames_presented: Some(frames_presented),
+        };
+        self.with_snapshot_writer(|writer| writer.submit(path.to_path_buf(), payload))
     }
 
     /// Write the snapshot through the same background writer and wait for the
@@ -4844,7 +4855,9 @@ impl Store {
     /// (or been superseded) and the file is on disk on return.
     pub fn save_snapshot_blocking(&self, path: &Path, frames_presented: u64) -> io::Result<()> {
         let snapshot = self.snapshot_with_engine(frames_presented);
-        self.with_snapshot_writer(|writer| writer.submit_blocking(path.to_path_buf(), snapshot))
+        self.with_snapshot_writer(|writer| {
+            writer.submit_blocking(path.to_path_buf(), SnapshotPayload::Ready(snapshot))
+        })
     }
 
     /// Lazily start the writer, then run `submit` while its lock is held.
@@ -5063,12 +5076,56 @@ impl Store {
 enum SnapshotJob {
     Write {
         path: PathBuf,
-        snapshot: Value,
+        payload: SnapshotPayload,
         /// `Some` for an explicit save that waits for the worker to report the
         /// actual write result; `None` for a periodic save.
         ack: Option<std::sync::mpsc::Sender<io::Result<()>>>,
     },
     Shutdown,
+}
+
+/// Snapshot data handed to the writer.
+///
+/// Periodic saves hand over a cloned [`EngineState`] and let the worker build
+/// the preset document; explicit saves build it synchronously because the
+/// caller is already waiting for the file.
+enum SnapshotPayload {
+    Ready(Value),
+    Deferred {
+        state: Box<EngineState>,
+        tweens: Value,
+        frames_presented: Option<u64>,
+    },
+}
+
+impl SnapshotPayload {
+    /// Build the preset document (on the worker for [`Self::Deferred`]).
+    fn build(self) -> Value {
+        match self {
+            Self::Ready(snapshot) => snapshot,
+            Self::Deferred {
+                state,
+                tweens,
+                frames_presented,
+            } => {
+                let mut preset = create_preset_from_state_with_tweens(&state, tweens);
+                if let Value::Object(map) = &mut preset {
+                    map.insert("version".to_string(), json!(SNAPSHOT_VERSION));
+                    map.insert(
+                        "renderOrder".to_string(),
+                        json!(state.group_index_render_order()),
+                    );
+                    if let Some(frames) = frames_presented {
+                        map.insert(
+                            ENGINE_SIDECAR_KEY.to_string(),
+                            json!({ "framesPresented": frames }),
+                        );
+                    }
+                }
+                preset
+            }
+        }
+    }
 }
 
 /// Test-only per-writer hook type: pause or observe a periodic job immediately
@@ -5078,9 +5135,9 @@ type BeforeWrite = Arc<dyn Fn(&Path, &Value) + Send + Sync>;
 
 /// The output frame thread's handle to the snapshot writer thread.
 ///
-/// The periodic crash-resilience save must not pretty-serialise a large state
-/// and write it on the frame thread; the caller clones the snapshot document
-/// and queues it here instead.
+/// The periodic crash-resilience save must not build the preset document,
+/// pretty-serialise it or write it on the frame thread; the caller hands over a
+/// typed state clone (plus the large tween slot) and queues it here.
 struct SnapshotWriter {
     jobs: std::sync::mpsc::Sender<SnapshotJob>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -5128,11 +5185,11 @@ impl SnapshotWriter {
         }
     }
 
-    fn submit(&self, path: PathBuf, snapshot: Value) -> io::Result<()> {
+    fn submit(&self, path: PathBuf, payload: SnapshotPayload) -> io::Result<()> {
         self.jobs
             .send(SnapshotJob::Write {
                 path,
-                snapshot,
+                payload,
                 ack: None,
             })
             .map_err(io::Error::other)
@@ -5141,12 +5198,12 @@ impl SnapshotWriter {
     /// Queue an explicit save and block until the writer reports the actual
     /// result. The job goes through the same FIFO queue as the periodic saves,
     /// so no older queued write can land after it.
-    fn submit_blocking(&self, path: PathBuf, snapshot: Value) -> io::Result<()> {
+    fn submit_blocking(&self, path: PathBuf, payload: SnapshotPayload) -> io::Result<()> {
         let (ack, result) = std::sync::mpsc::channel();
         self.jobs
             .send(SnapshotJob::Write {
                 path,
-                snapshot,
+                payload,
                 ack: Some(ack),
             })
             .map_err(io::Error::other)?;
@@ -5178,7 +5235,7 @@ impl Drop for SnapshotWriter {
     }
 }
 
-/// Serialise and atomically write queued snapshots until told to stop.
+/// Build, serialise and atomically write queued snapshots until told to stop.
 ///
 /// Coalescing: each drained batch keeps only the newest periodic snapshot. A
 /// blocking save is never dropped, and any periodic snapshot older than it is
@@ -5238,14 +5295,13 @@ fn run_snapshot_writer(
         }
 
         for job in to_run {
-            let SnapshotJob::Write {
-                path,
-                snapshot,
-                ack,
-            } = job
-            else {
+            let SnapshotJob::Write { path, payload, ack } = job else {
                 continue;
             };
+            // The periodic path hands over typed state; this is where the
+            // (potentially large) preset document is built, off the frame
+            // thread.
+            let snapshot = payload.build();
             // The test seam pauses/observes the periodic writer; explicit
             // saves are logged by their own caller and must not be paused.
             #[cfg(test)]
@@ -8364,6 +8420,35 @@ mod tests {
     }
 
     #[test]
+    fn engine_audio_quantises_bpm_wobble_to_five_hundredths() {
+        let mut store = Store::new();
+        let mut snapshot = engine_snapshot();
+        snapshot.bpm = Some(120.0);
+        store.set_engine_audio(&snapshot, true, Duration::ZERO);
+        assert_eq!(store.bpm(), 120.0);
+        assert!(delta_types(&mut store).contains(&"beats/SET_BPM".to_string()));
+
+        // Third-decimal analyser wobble must not republish (or rebuild tweens).
+        for wobble in [120.004, 120.011, 120.024, 120.0249] {
+            snapshot.bpm = Some(wobble);
+            store.set_engine_audio(&snapshot, true, Duration::from_millis(50));
+            assert!(!delta_types(&mut store).contains(&"beats/SET_BPM".to_string()));
+            assert_eq!(store.bpm(), 120.0);
+        }
+
+        // Crossing a 0.05 step does publish, at the quantised value.
+        snapshot.bpm = Some(120.026);
+        store.set_engine_audio(&snapshot, true, Duration::from_millis(100));
+        assert!(delta_types(&mut store).contains(&"beats/SET_BPM".to_string()));
+        assert_eq!(store.bpm(), 120.05);
+
+        // A sub-step value that rounds to zero is rejected, not stored as 0.
+        snapshot.bpm = Some(0.01);
+        store.set_engine_audio(&snapshot, true, Duration::from_millis(150));
+        assert_eq!(store.bpm(), 120.05);
+    }
+
+    #[test]
     fn engine_audio_clears_a_stale_bpm_after_the_hold_window() {
         let mut store = Store::new();
         let mut detected = engine_snapshot();
@@ -9585,6 +9670,40 @@ mod tests {
         restored.restore(&snapshot).expect("snapshot loads");
         assert_eq!(restored.state().groups.len(), 1);
         assert!(restored.snapshot().get(ENGINE_SIDECAR_KEY).is_none());
+    }
+
+    #[test]
+    fn deferred_snapshot_payload_matches_the_synchronous_document() {
+        let mut store = Store::new();
+        store
+            .dispatch(
+                "groups/createGroup",
+                json!({"id": "a", "name": "Effects", "enabled": 1}),
+            )
+            .expect("createGroup dispatches");
+        store
+            .dispatch(
+                "groups/createGroup",
+                json!({"id": "gallery", "name": GALLERY_GROUP_NAME}),
+            )
+            .expect("createGroup dispatches");
+        store.state.tweens = json!([
+            {"id": "tween-1", "duration": 1000, "data": [[0], [1]]},
+            {"id": "tween-2", "duration": 2000, "data": [[1], [0]]},
+        ]);
+        store.state.midi = json!({"devices": {"kbd": {"name": "Keys"}}});
+
+        let expected = store.snapshot_with_engine(7);
+        let payload = SnapshotPayload::Deferred {
+            state: Box::new(store.state.clone_for_snapshot()),
+            tweens: clone_snapshot_slot(&store.state.tweens),
+            frames_presented: Some(7),
+        };
+        assert_eq!(
+            payload.build(),
+            expected,
+            "the worker-built document must be byte-identical to the synchronous one"
+        );
     }
 
     #[test]
@@ -11714,13 +11833,13 @@ mod tests {
         let (tx, rx) = mpsc::channel::<SnapshotJob>();
         tx.send(SnapshotJob::Write {
             path: unwritable_path,
-            snapshot: json!({ "marker": "old" }),
+            payload: SnapshotPayload::Ready(json!({ "marker": "old" })),
             ack: None,
         })
         .expect("queue the older periodic snapshot");
         tx.send(SnapshotJob::Write {
             path: path.clone(),
-            snapshot: json!({ "marker": "newest" }),
+            payload: SnapshotPayload::Ready(json!({ "marker": "newest" })),
             ack: None,
         })
         .expect("queue the newest periodic snapshot");
