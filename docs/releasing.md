@@ -122,15 +122,15 @@ untagged-repository error path.
 
 ## Pacstall repository
 
-The pacstall repository in `pacstall/` pins one release and the checksums of
-the artifacts it installs (`pacstall/packages/vmodv/vmodv.pacscript`): the
-amd64 `.deb` and the arm64 AppImage. After the release has attached both,
-regenerate it and commit the result:
+The pacstall repository is maintained separately in
+[`fayaaz/pacstall-repo`](https://github.com/fayaaz/pacstall-repo). After a
+release attaches the amd64 `.deb` and the arm64 AppImage, bump the pinned
+`vmodv` recipe there and commit it in that repository:
 
 ```bash
-tools/pacstall-bump.sh            # latest release
-tools/pacstall-bump.sh --check    # non-zero when the recipe is stale
+# in the fayaaz/pacstall-repo checkout
+tools/bump-vmodv.sh            # latest release
+tools/bump-vmodv.sh --check    # non-zero when the recipe is stale
 ```
 
-The bump is an ordinary `chore:` commit and does not cut another release. See
-[`pacstall/README.md`](../pacstall/README.md).
+No VmodV commit is needed for a pacstall update.
