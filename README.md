@@ -80,6 +80,21 @@ sudo apt install ./VmodV-*-amd64.deb
 modv
 ```
 
+**Pacstall** (Ubuntu 24.04+ / Debian 13+, amd64 or arm64) — add the repository
+once, then install:
+
+```bash
+sudo pacstall -A https://github.com/fayaaz/VmodV/tree/main/pacstall
+sudo pacstall -I vmodv
+```
+
+On amd64 the recipe installs the release `.deb`, so apt resolves the upstream
+runtime dependencies and desktop integration. The release has no arm64 `.deb`,
+so arm64 installs the AppImage under `/opt/vmodv` with the `modv`/`vmodv`
+launchers, desktop entry and icon. Upgrade with `sudo pacstall -Up`, remove
+with `sudo pacstall -R vmodv`. The repository itself is documented in
+[`pacstall/README.md`](pacstall/README.md).
+
 Either way you need a Vulkan driver (any modern GPU driver, or
 `mesa-vulkan-drivers` for the lavapipe software fallback), PipeWire or
 PulseAudio for audio capture, ALSA, and GStreamer with the base/good/bad

@@ -119,3 +119,18 @@ untagged-repository error path.
   `main`. A build failure never blocks the release: re-run the failed job to
   rebuild and attach just that asset (`gh release upload --clobber` is safe
   to re-run against an existing release).
+
+## Pacstall repository
+
+The pacstall repository in `pacstall/` pins one release and the checksums of
+the artifacts it installs (`pacstall/packages/vmodv/vmodv.pacscript`): the
+amd64 `.deb` and the arm64 AppImage. After the release has attached both,
+regenerate it and commit the result:
+
+```bash
+tools/pacstall-bump.sh            # latest release
+tools/pacstall-bump.sh --check    # non-zero when the recipe is stale
+```
+
+The bump is an ordinary `chore:` commit and does not cut another release. See
+[`pacstall/README.md`](../pacstall/README.md).

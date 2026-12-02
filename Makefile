@@ -470,6 +470,7 @@ test-static-guards: docker-cargo-volume
 		--test module_docs \
 		--test ndi_readback \
 		--test notices \
+		--test pacstall_repo \
 		--test pages_workflow \
 		--test release_cleanup \
 		--test release_resilience \
