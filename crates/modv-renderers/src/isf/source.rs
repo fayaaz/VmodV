@@ -48,7 +48,7 @@
 //! |------|-----------|---------|
 //! | `PASSINDEX` | `int` | index of the pass currently rendering |
 //! | `RENDERSIZE` | `vec2` | size of the pass target in pixels |
-//! | `TIME` | `float` | seconds since engine start (`setDateUniforms`) |
+//! | `TIME` | `float` | seconds since the renderer instance started (`setDateUniforms`; the port resets it per module) |
 //! | `TIMEDELTA` | `float` | seconds since the previous frame |
 //! | `FRAMEINDEX` | `int` | frames rendered (starts at 1 in the JS) |
 //! | `DATE` | `vec4` | `[year, month 1-based, day, secs since midnight]` |

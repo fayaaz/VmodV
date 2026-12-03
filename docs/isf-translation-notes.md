@@ -51,9 +51,9 @@ uniform int PASSINDEX;
 uniform vec2 RENDERSIZE;
 varying vec2 isf_FragNormCoord;   // 0..1
 varying vec2 isf_FragCoord;       // pixel space
-uniform float TIME;               // seconds since engine start
+uniform float TIME;               // seconds since this module's renderer started
 uniform float TIMEDELTA;
-uniform int FRAMEINDEX;
+uniform int FRAMEINDEX;           // per-module, 1 on its first draw
 uniform vec4 DATE;                // [year, month 1-based, day, secs since midnight]
 ```
 

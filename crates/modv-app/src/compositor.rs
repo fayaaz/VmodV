@@ -601,6 +601,15 @@ struct IsfInstance {
     target: Option<OutputTexture>,
     /// Size the target was allocated for.
     size: Option<(u32, u32)>,
+    /// `FrameInfo::time_seconds` when this instance first drew, for `TIME`.
+    ///
+    /// The legacy `ISFRenderer` sets `startTime` in its constructor
+    /// (`ISFRenderer.js`), so a module load/reload restarts `TIME` at 0. The
+    /// port tracks the same epoch per module instance instead of feeding the
+    /// engine-global clock to every shader.
+    started_at: Option<f32>,
+    /// Per-instance `FRAMEINDEX`; the first draw sees 1, as in the JS renderer.
+    frame_index: i32,
     /// `FrameInfo::time_seconds` of the previous frame, for `TIMEDELTA`.
     last_time: Option<f32>,
     /// The `audio`/`audioFFT` texture pair, allocated only when the compiled
@@ -1682,6 +1691,8 @@ impl Compositor {
                     compiled: Some(warm.compiled),
                     target: Some(warm.target),
                     size: Some(warm.size),
+                    started_at: None,
+                    frame_index: 0,
                     last_time: None,
                     audio: warm.audio,
                     masked: Some(warm.masked),
@@ -3110,9 +3121,10 @@ impl Compositor {
     ///
     /// The shader is compiled on the module's first draw and kept for the
     /// instance's lifetime (the runtime's bounded LRU only caches the
-    /// pipelines). Frame uniforms follow `ISFRenderer.setDateUniforms`:
-    /// `FRAMEINDEX` is 1-based, `DATE` is `[year, month 1-based, day, seconds
-    /// since midnight]`. Audio inputs sample the per-instance
+    /// pipelines). Frame uniforms follow `ISFRenderer.setDateUniforms`: `TIME`
+    /// starts at 0 per module instance, `FRAMEINDEX` is 1-based per instance,
+    /// `DATE` is `[year, month 1-based, day, seconds since midnight]`. Audio
+    /// inputs sample the per-instance
     /// [`IsfAudioTextures`] pair uploaded from the current [`FrameInfo`];
     /// image inputs resolve their texture prop
     /// ([`Compositor::resolve_image_input`]).
@@ -3175,6 +3187,8 @@ impl Compositor {
                 compiled: None,
                 target: None,
                 size: None,
+                started_at: None,
+                frame_index: 0,
                 last_time: None,
                 audio: None,
                 masked: None,
@@ -3331,11 +3345,25 @@ impl Compositor {
             };
             instance.last_time = Some(frame.time_seconds);
 
+            // The legacy `ISFRenderer` starts `TIME` at 0 in its constructor, so
+            // adding or reloading a module restarts its clock. Keep the engine
+            // clock as the epoch source but offset it per instance; a re-added
+            // Scene/module then starts at 0 instead of resuming the live one.
+            let time = match instance.started_at {
+                Some(started_at) => (frame.time_seconds - started_at).max(0.0),
+                None => {
+                    instance.started_at = Some(frame.time_seconds);
+                    0.0
+                }
+            };
+            // `frameIndex += 1` starts at 1 in the JS renderer and counts only
+            // frames this instance actually drew.
+            instance.frame_index = instance.frame_index.saturating_add(1);
+
             let uniforms = IsfFrameUniforms {
-                time: frame.time_seconds,
+                time,
                 time_delta,
-                // `frameIndex += 1` starts at 1 in the JS renderer.
-                frame_index: frame.frame_index as i32 + 1,
+                frame_index: instance.frame_index,
                 date,
             };
 
@@ -9004,6 +9032,93 @@ void main(void) {
             bottom_left[1] <= 4,
             "bottom-left y varying is {bottom_left:?}, expected the 0 clamp"
         );
+    }
+
+    /// `TIME` and `FRAMEINDEX` restart with each module instance.
+    ///
+    /// The legacy `ISFRenderer` sets `startTime`/`frameIndex` in its
+    /// constructor (`ISFRenderer.js`), and the wrapper creates a new renderer
+    /// whenever a module is added or reloaded. Feeding every module the
+    /// engine-global clock made a re-added Traced Tunnel resume in the same
+    /// (possibly dark) camera phase instead of starting over.
+    #[test]
+    fn isf_time_and_frame_index_restart_per_module_instance() {
+        let Some(engine) = try_engine() else {
+            return;
+        };
+
+        let dir = isf_temp_dir("isf-time-reset");
+        std::fs::create_dir_all(&dir).expect("temp ISF directory");
+        std::fs::write(
+            dir.join("Time Probe.fs"),
+            r#"/*{ "CATEGORIES": ["Test"], "INPUTS": [] }*/
+void main() {
+  gl_FragColor = vec4(TIME / 10.0, float(FRAMEINDEX) / 10.0, 0.0, 1.0);
+}"#,
+        )
+        .expect("write time probe");
+
+        let registry = Arc::new(ModuleRegistry::build(Some(&dir)));
+        let mut compositor = isf_compositor(engine, registry);
+        let frame_at = |seconds: f32| FrameInfo {
+            time_seconds: seconds,
+            ..frame_info()
+        };
+        let center = |compositor: &mut Compositor| {
+            let pixels = compositor.read_main_rgba8().expect("main reads back");
+            let index = ((SIZE as usize / 2) * SIZE as usize + SIZE as usize / 2) * 4;
+            [
+                pixels[index],
+                pixels[index + 1],
+                pixels[index + 2],
+                pixels[index + 3],
+            ]
+        };
+
+        let state_a = isf_state(&[("module-a", "Time Probe", json!({}))]);
+        compositor
+            .render_frame(&state_a, &frame_at(100.0))
+            .expect("first frame renders");
+        let first = center(&mut compositor);
+        assert!(
+            first[0] <= 2,
+            "the first draw's TIME should be 0, got {first:?}"
+        );
+        assert!(
+            (i32::from(first[1]) - 26).abs() <= 3,
+            "the first draw's FRAMEINDEX should be 1, got {first:?}"
+        );
+
+        compositor
+            .render_frame(&state_a, &frame_at(105.0))
+            .expect("second frame renders");
+        let second = center(&mut compositor);
+        assert!(
+            (i32::from(second[0]) - 128).abs() <= 3,
+            "the second draw's TIME should be 5s, got {second:?}"
+        );
+        assert!(
+            (i32::from(second[1]) - 51).abs() <= 3,
+            "the second draw's FRAMEINDEX should be 2, got {second:?}"
+        );
+
+        // A new module id is the re-add/Scene-reload path: a fresh renderer
+        // starts at TIME 0 and FRAMEINDEX 1 again.
+        let state_b = isf_state(&[("module-b", "Time Probe", json!({}))]);
+        compositor
+            .render_frame(&state_b, &frame_at(110.0))
+            .expect("re-added module frame renders");
+        let reset = center(&mut compositor);
+        assert!(
+            reset[0] <= 2,
+            "a re-added module's TIME should reset to 0, got {reset:?}"
+        );
+        assert!(
+            (i32::from(reset[1]) - 26).abs() <= 3,
+            "a re-added module's FRAMEINDEX should reset to 1, got {reset:?}"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

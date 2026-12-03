@@ -262,9 +262,10 @@ fn back_the_way_you_came_survives_long_engine_uptime() {
         eprintln!("skipping long-uptime regression: no GPU adapter in this environment");
         return;
     }
-    // ISF TIME is engine-global and does not reset when a module is reloaded.
-    // At this time the default camera is ~34.5 km from the origin: large enough
-    // that a fixed 0.0018 normal-sampling offset rounds to zero in f32.
+    // A long-lived module instance can still accumulate hours of TIME between
+    // reloads. At this time the default camera is ~34.5 km from the origin:
+    // large enough that a fixed 0.0018 normal-sampling offset rounds to zero in
+    // f32.
     let frame = IsfFrameUniforms {
         time: 10_000.0,
         time_delta: 1.0 / 60.0,

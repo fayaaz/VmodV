@@ -185,7 +185,11 @@ fn fs_main(input: BlitOut) -> @location(0) vec4<f32> {
 /// Per-frame clock values, from `ISFRenderer.setDateUniforms`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IsfFrameUniforms {
-    /// `TIME` — seconds since the engine started.
+    /// `TIME` — seconds since this module's renderer instance started.
+    ///
+    /// The legacy `ISFRenderer` sets `startTime` in its constructor, so a
+    /// load/reload restarts the clock; the compositor supplies the per-instance
+    /// elapsed time here.
     pub time: f32,
     /// `TIMEDELTA` — seconds since the previous frame.
     pub time_delta: f32,
