@@ -105,18 +105,17 @@ impl RangeControl {
     }
 
     fn format_number(&self, value: f64) -> String {
-        let decimals = if self.step >= 1.0 {
+        format_number_with(value, self.decimals())
+    }
+
+    /// Decimal places implied by the drag step.
+    fn decimals(&self) -> usize {
+        if self.step >= 1.0 {
             0
         } else if self.step >= 0.01 {
             2
         } else {
             3
-        };
-        let text = format!("{value:.decimals$}");
-        if text.contains('.') {
-            text.trim_end_matches('0').trim_end_matches('.').to_string()
-        } else {
-            text
         }
     }
 
@@ -181,9 +180,28 @@ impl RangeControl {
     ) -> bool {
         let mut changed = false;
         let has_trailing = trailing.is_some();
+        let value_width = 74.0;
+        let reset_width = if self.default.is_some() { 22.0 } else { 0.0 };
+        // Reserve room for the trailing widget (the `+ link` small button)
+        // before sizing the slider so adding it cannot starve the control.
+        let trailing_width = if has_trailing { 64.0 } else { 0.0 };
+        // The label usually gets its full 96pt slot. In a narrow dock the row
+        // would otherwise need more width than the panel has, and the trailing
+        // link control would be clipped; shave the label just enough to keep
+        // the slider at its minimum instead of letting the value push the
+        // panel wider.
+        let item_spacing = ui.spacing().item_spacing.x;
+        let label_width = (ui.available_width()
+            - item_spacing
+            - 60.0
+            - value_width
+            - reset_width
+            - trailing_width
+            - 8.0)
+            .clamp(64.0, 96.0);
         ui.horizontal(|ui| {
             ui.add_sized(
-                [96.0, 20.0],
+                [label_width, 20.0],
                 egui::Label::new(egui::RichText::new(&self.label).size(13.0))
                     .truncate()
                     .sense(Sense::click()),
@@ -197,11 +215,6 @@ impl RangeControl {
                 theme::badge(ui, "T", theme::TWEEN).on_hover_text("Tween assigned");
             }
 
-            let value_width = 74.0;
-            let reset_width = if self.default.is_some() { 22.0 } else { 0.0 };
-            // Reserve room for the trailing widget (the `+ link` small button)
-            // before sizing the slider so adding it cannot starve the control.
-            let trailing_width = if has_trailing { 64.0 } else { 0.0 };
             let slider_width =
                 (ui.available_width() - value_width - reset_width - trailing_width - 8.0).max(60.0);
             let slider = egui::Slider::new(&mut self.value, self.min..=self.max)
@@ -225,13 +238,7 @@ impl RangeControl {
                 changed = true;
             }
 
-            let decimals = if self.step >= 1.0 {
-                0
-            } else if self.step >= 0.01 {
-                2
-            } else {
-                3
-            };
+            let decimals = self.decimals();
             let speed = if self.step > 0.0 { self.step } else { 0.001 };
             let drag = egui::DragValue::new(&mut self.value)
                 .speed(speed)
@@ -241,9 +248,21 @@ impl RangeControl {
                     String::new()
                 } else {
                     format!(" {}", self.unit)
-                });
-            if ui
-                .add_sized([value_width, 20.0], drag)
+                })
+                .custom_formatter(move |value, _| format_number_compact(value, decimals));
+            // Draw the value in a clipped, fixed-width slot. `add_sized` would
+            // let a long number grow the row's minimum width, and because the
+            // slider is sized from the panel width that made the Inspector
+            // wider every frame. Reserving the slot and drawing the field in
+            // a child UI clips the text instead of growing the parent.
+            let (value_rect, _) =
+                ui.allocate_exact_size(egui::vec2(value_width, 20.0), Sense::hover());
+            let mut value_ui = ui.new_child(egui::UiBuilder::new().max_rect(value_rect).layout(
+                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+            ));
+            value_ui.shrink_clip_rect(value_rect);
+            if value_ui
+                .add(drag)
                 .on_hover_text("Drag to scrub; click to type")
                 .changed()
             {
@@ -268,6 +287,35 @@ impl RangeControl {
             ui.colored_label(theme::DANGER, error);
         }
         changed
+    }
+}
+
+/// Format `value` with `decimals` places, dropping trailing zeros so a value
+/// like 1080 reads `1080` instead of `1080.000` and stays inside its slot.
+fn format_number_with(value: f64, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        text
+    }
+}
+
+/// The widest value the drag field shows before dropping a decimal place.
+/// The slot itself clips as a last resort, but keeping the text short means a
+/// value such as `1038.272` reads `1038.27` rather than being cut off.
+const MAX_VALUE_CHARS: usize = 7;
+
+/// Like [`format_number_with`], but reduce the decimals until the text fits the
+/// drag field's character budget. The underlying value keeps full precision.
+fn format_number_compact(value: f64, decimals: usize) -> String {
+    let mut decimals = decimals;
+    loop {
+        let text = format_number_with(value, decimals);
+        if text.chars().count() <= MAX_VALUE_CHARS || decimals == 0 {
+            return text;
+        }
+        decimals -= 1;
     }
 }
 
@@ -448,5 +496,16 @@ mod tests {
 
         let unit = RangeControl::new("gain", 1.5, 0.0, 2.0, 0.01).with_unit("dB");
         assert_eq!(unit.display_value(), "1.5 dB");
+    }
+
+    #[test]
+    fn the_drag_field_formats_without_padding_the_value_to_its_decimals() {
+        // The numeric field shares a narrow row with the slider. Keeping the
+        // trimmed representation (`1080`, not `1080.000`) means a large value
+        // still fits its slot instead of widening the Inspector frame.
+        assert_eq!(format_number_with(1080.0, 3), "1080");
+        assert_eq!(format_number_with(1.25, 3), "1.25");
+        assert_eq!(format_number_with(0.065, 3), "0.065");
+        assert_eq!(format_number_with(2.0, 0), "2");
     }
 }

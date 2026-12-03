@@ -52,6 +52,13 @@ pub const DEFAULT_GROUPS_WIDTH: f32 = 270.0;
 pub const DEFAULT_INSPECTOR_WIDTH: f32 = 340.0;
 /// The dock column's default width.
 pub const DEFAULT_DOCK_WIDTH: f32 = 320.0;
+/// Panel-width document revision. Documents written before the inspector-width
+/// fix have no marker (revision 0); their dock/inspector widths may have grown
+/// with the panel's content and are reset once on load.
+pub const CURRENT_WIDTH_REVISION: u32 = 1;
+/// A legacy saved panel width above this is treated as content-driven growth,
+/// not a deliberate user size.
+const LEGACY_MAX_PANEL_WIDTH: f32 = 600.0;
 
 /// The Groups panel's minimum width (`min_size(210.0)`).
 pub const MIN_GROUPS_WIDTH: f32 = 210.0;
@@ -158,6 +165,10 @@ pub struct LayoutSettings {
     /// Per-floating-window geometry, keyed by a stable window id.
     #[serde(default)]
     pub windows: BTreeMap<String, WindowBounds>,
+    /// Panel-width migration marker. Missing/zero in documents written before
+    /// the inspector-width fix, whose dock could grow without bound.
+    #[serde(default)]
+    pub width_revision: u32,
 }
 
 fn default_groups_width() -> f32 {
@@ -182,6 +193,7 @@ impl Default for LayoutSettings {
             dock_width: DEFAULT_DOCK_WIDTH,
             tabs: BTreeMap::new(),
             windows: BTreeMap::new(),
+            width_revision: CURRENT_WIDTH_REVISION,
         }
     }
 }
@@ -208,7 +220,26 @@ impl LayoutSettings {
         };
         let settings: Self = serde_json::from_str(&text)
             .map_err(|error| format!("invalid JSON in {}: {error}", path.display()))?;
-        Ok(Some(settings))
+        Ok(Some(settings.migrated()))
+    }
+
+    /// Reset panel widths that grew without bound before the Inspector layout
+    /// fix, then mark the document as current.
+    ///
+    /// Only legacy documents (missing `width_revision`) are touched. Once
+    /// written with [`CURRENT_WIDTH_REVISION`] a user's later panel sizes are
+    /// preserved normally.
+    fn migrated(mut self) -> Self {
+        if self.width_revision == 0 {
+            if !self.dock_width.is_finite() || self.dock_width > LEGACY_MAX_PANEL_WIDTH {
+                self.dock_width = DEFAULT_DOCK_WIDTH;
+            }
+            if !self.inspector_width.is_finite() || self.inspector_width > LEGACY_MAX_PANEL_WIDTH {
+                self.inspector_width = DEFAULT_INSPECTOR_WIDTH;
+            }
+        }
+        self.width_revision = CURRENT_WIDTH_REVISION;
+        self
     }
 
     /// Load the document, falling back to the defaults on a missing or
@@ -262,6 +293,7 @@ impl LayoutSettings {
             live_height: height(self.live_height),
             gallery_height: height(self.gallery_height),
             dock_width: width(self.dock_width, DEFAULT_DOCK_WIDTH),
+            width_revision: self.width_revision,
             // Keep only known tab ids and placements, and only non-default
             // placements: the document is canonical and unknown values degrade
             // to the tab strip.
@@ -399,6 +431,7 @@ impl LayoutSettings {
             gallery_height,
             dock_width,
             tabs: sanitised.tabs,
+            width_revision: sanitised.width_revision,
             windows: sanitised
                 .windows
                 .iter()
@@ -437,6 +470,7 @@ impl LayoutSettings {
                     )
                 })
                 .collect(),
+            width_revision: CURRENT_WIDTH_REVISION,
         }
         .sanitised()
     }
@@ -596,6 +630,49 @@ mod tests {
             "the atomic write must not leave its temporary file behind"
         );
         assert_eq!(path, directory.join(LAYOUT_SETTINGS_FILENAME));
+
+        std::fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn a_legacy_layout_resets_runaway_panel_widths_once() {
+        let (directory, path) = temp_path();
+        std::fs::create_dir_all(&directory).expect("temp dir");
+        std::fs::write(
+            &path,
+            r#"{
+                "groups_width": 210.0,
+                "inspector_width": 250.0,
+                "dock_width": 1831.0,
+                "tabs": { "inspector": "docked" }
+            }"#,
+        )
+        .expect("write legacy document");
+
+        let loaded = LayoutSettings::read_from(&path)
+            .expect("read legacy document")
+            .expect("document exists");
+        assert_eq!(
+            loaded.dock_width, DEFAULT_DOCK_WIDTH,
+            "a width that grew with the docked Inspector's content is reset"
+        );
+        assert_eq!(
+            loaded.inspector_width, 250.0,
+            "a sensibly sized panel keeps its saved width"
+        );
+        assert_eq!(loaded.width_revision, CURRENT_WIDTH_REVISION);
+
+        // Later launches keep a deliberately widened panel.
+        let mut widened = loaded;
+        widened.dock_width = 700.0;
+        widened.write_to(&path).expect("write migrated layout");
+        let reloaded = LayoutSettings::read_from(&path)
+            .expect("read migrated document")
+            .expect("document exists");
+        assert_eq!(
+            reloaded.dock_width, 700.0,
+            "the migration runs only for legacy documents"
+        );
 
         std::fs::remove_dir_all(directory).ok();
     }
@@ -764,6 +841,7 @@ mod tests {
                 ("shortcuts".to_string(), bounds(0.0, 0.0, -1.0, 200.0)),
                 ("tempo".to_string(), bounds(-50.0, 5000.0, 300.0, 200.0)),
             ]),
+            ..LayoutSettings::default()
         };
         let layouts = [LayoutSettings::default(), greedy, greedy_docked, invalid];
         let widths = [
