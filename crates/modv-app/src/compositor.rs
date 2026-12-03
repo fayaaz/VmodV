@@ -365,20 +365,20 @@ const ALPHA_CULL: f64 = 0.001;
 /// [`FrameInfo`] carries no frame-rate field, so the engine's conventional
 /// 60 fps is used. Deriving fps from `frame_index / time_seconds` would be
 /// noisy at startup and divide by zero on the first frame.
-const MILKDROP_FPS: f32 = 60.0;
+pub(crate) const MILKDROP_FPS: f32 = 60.0;
 
 /// Default warp/comp mesh grid (`meshx`/`meshy` globals) for MilkDrop.
 ///
 /// The mesh UV grid is not uploaded in this cycle (waves/shapes are a separate
 /// pass), so the preset sees MilkDrop's usual 32×24 default.
-const MILKDROP_MESH_X: u32 = 32;
-const MILKDROP_MESH_Y: u32 = 24;
+pub(crate) const MILKDROP_MESH_X: u32 = 32;
+pub(crate) const MILKDROP_MESH_Y: u32 = 24;
 
 /// Fixed seed for a new MilkDrop instance's EEL variable pool.
 ///
 /// Kept deterministic so a preset's `rand`-style initial state is reproducible
 /// across runs; this is the analogue of the JS renderer's initial seed.
-const MILKDROP_INITIAL_SEED: u64 = 1;
+pub(crate) const MILKDROP_INITIAL_SEED: u64 = 1;
 
 /// One in-flight row crossfade, handed to the compositor for this frame
 /// (`rowTransitions[row]`, `scenes.js:2502-2512`).
@@ -3044,17 +3044,7 @@ impl Compositor {
         // preset's authored base value. Defaults are seeded into every module's
         // props map by the registry; treating them as overrides would freeze
         // presets that animate decay/gamma/warp in EEL.
-        let milk_overrides: Vec<(&'static str, f32)> = MILKDROP_LOOK_PROP_NAMES
-            .iter()
-            .filter_map(|name| {
-                let declared = definition.props.get(*name)?;
-                let raw = module.props.get(*name)?;
-                if Some(raw) == declared.default.as_ref() {
-                    return None;
-                }
-                scene_prop_number(raw).map(|value| (*name, value))
-            })
-            .collect();
+        let milk_overrides = milkdrop_prop_overrides(definition, &module.props);
 
         // Split the borrows: the instance lives in `milkdrop`, the runtime in
         // `milkdrop_runtime` (exactly like the ISF draw block). A `String`
@@ -4641,13 +4631,36 @@ pub(crate) fn scene_prop_number(value: &Value) -> Option<f32> {
     .filter(|value| value.is_finite())
 }
 
+/// Inspector look-control overrides for one MilkDrop module.
+///
+/// Defaults are seeded into every module's props map by the registry; treating
+/// them as overrides would freeze presets that animate decay/gamma/warp in EEL.
+/// Shared with the Gallery preview path so a thumbnail honours the same
+/// Inspector values as the live compositor.
+pub(crate) fn milkdrop_prop_overrides(
+    definition: &crate::module_registry::MilkdropDefinition,
+    props: &Value,
+) -> Vec<(&'static str, f32)> {
+    MILKDROP_LOOK_PROP_NAMES
+        .iter()
+        .filter_map(|name| {
+            let declared = definition.props.get(*name)?;
+            let raw = props.get(*name)?;
+            if Some(raw) == declared.default.as_ref() {
+                return None;
+            }
+            scene_prop_number(raw).map(|value| (*name, value))
+        })
+        .collect()
+}
+
 /// Build a device-backed [`MilkRuntime`] with the compositor's cache capacity.
 ///
 /// Used both on construction and on [`Compositor::reset`] (a restored state can
 /// reference different presets, so no cached pipelines or failures survive).
 /// The runtime owns `Arc` clones of the device/queue and uses the MilkDrop
 /// default capacity, which holds the full per-frame pipeline working set.
-fn create_milk_runtime(device: &wgpu::Device, queue: &wgpu::Queue) -> MilkRuntime {
+pub(crate) fn create_milk_runtime(device: &wgpu::Device, queue: &wgpu::Queue) -> MilkRuntime {
     MilkRuntime::new(
         Arc::new(device.clone()),
         Arc::new(queue.clone()),
@@ -7587,6 +7600,39 @@ void main() {
     }
 
     #[test]
+    fn module_preview_renders_a_milkdrop_preset() {
+        let Some(engine) = try_engine() else {
+            return;
+        };
+        let Some((registry, dir)) = milkdrop_preview_registry() else {
+            return;
+        };
+        let mut compositor = Compositor::new(&engine.device, &engine.queue);
+
+        // Gallery hover previews render at 128×72; use the real size so the
+        // test also covers the warp/blur/comp targets at thumbnail scale.
+        let pixels = render_preview_twice(&mut compositor, &registry, "Preview Red", 128, 72);
+        assert_eq!(pixels.len(), (128 * 72 * 4) as usize);
+        let chunks = pixels.as_chunks::<4>().0;
+        assert!(
+            chunks.iter().all(|pixel| pixel[3] == 255),
+            "MilkDrop's post pass must produce an opaque thumbnail"
+        );
+        assert!(
+            chunks.iter().any(|pixel| pixel[0] > 0),
+            "the red MilkDrop preset drew nothing into the thumbnail"
+        );
+
+        let previews = compositor.previews.as_ref().expect("previews exist");
+        assert_eq!(
+            previews.cached_slots(),
+            1,
+            "the second request reused the cached MilkDrop slot"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn module_preview_composites_over_the_live_output() {
         let Some(engine) = try_engine() else {
             return;
@@ -9754,6 +9800,43 @@ void main() {
         ));
         if registry.milkdrop_definition("Valid Preset").is_none() {
             eprintln!("skipping MilkDrop compositor test: preset was not registered");
+            let _ = std::fs::remove_dir_all(&dir);
+            return None;
+        }
+        Some((registry, dir))
+    }
+
+    /// A `.mlk` preset whose composite output is a flat red frame, so a Gallery
+    /// thumbnail can assert that the isolated preview rendered the preset.
+    const MILK_PREVIEW_PRESET: &str = "[preset00]\n\
+        title=Preview Red - Test Author\n\
+        warp_1=shader_body {\n\
+        warp_2=float3 ret = tex2D(sampler_main, uv_orig).rgb;\n\
+        warp_3=}\n\
+        comp_1=shader_body {\n\
+        comp_2=float3 ret = float3(1.0, 0.0, 0.0);\n\
+        comp_3=}\n";
+
+    /// A registry that discovers the flat-red preview preset.
+    fn milkdrop_preview_registry() -> Option<(Arc<ModuleRegistry>, std::path::PathBuf)> {
+        let dir = std::env::temp_dir().join(format!(
+            "modv-app-milk-preview-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("MilkDrop preview temp dir");
+        std::fs::write(dir.join("Preview Red.mlk"), MILK_PREVIEW_PRESET)
+            .expect("write preview .mlk preset");
+        let registry = Arc::new(ModuleRegistry::build_with_milkdrop(
+            None,
+            &[],
+            std::slice::from_ref(&dir),
+        ));
+        if registry.milkdrop_definition("Preview Red").is_none() {
+            eprintln!("skipping MilkDrop preview test: preset was not registered");
             let _ = std::fs::remove_dir_all(&dir);
             return None;
         }

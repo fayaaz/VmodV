@@ -34,6 +34,10 @@
 //!   texture at the requested size.
 //! * **ISF** — compiled once per slot through [`IsfRuntime`], drawn straight
 //!   into the target.
+//! * **MilkDrop** — a standalone EEL instance plus its warp/blur/comp ping-pong
+//!   targets, rendered through the preview runtime's own [`MilkRuntime`]. The
+//!   first request compiles the preset; later requests reuse the slot, so a
+//!   hover never re-runs the EEL compiler.
 //!
 //! The 2D canvas and the Point10 scene target are then composited onto the
 //! cached transparent target with the fresh module's defaults (alpha 1,
@@ -55,6 +59,7 @@
 //! | 2D | canvas + instance `init` | module `update`/`draw` + copy |
 //! | Point10 | scene `init` (pipelines, buffers) | scene update/draw + copy |
 //! | ISF | GLSL → WGSL translate + pipeline | pass(es) + read-back |
+//! | MilkDrop | preset compile + warp/blur/comp pipelines | warp → blur ×3 → comp → post + read-back |
 //!
 //! The read-back dominates a warm request: it is a `copy_texture_to_buffer`
 //! plus `Device::poll` for `width × height × 4` bytes. The shell hands the
@@ -71,15 +76,20 @@ use serde_json::{Map, Value, json};
 use modv_engine::engine_state::ModuleInstance;
 use modv_render::wgpu;
 use modv_renderers::isf::{CompiledIsf, IsfFrameUniforms, IsfRuntime};
+use modv_renderers::milkdrop::{
+    MilkAudio, MilkFrameInfo, MilkGpuTargets, MilkInstance, MilkRuntime, begin_frame,
+    compile_preset, evaluate_mesh, new_instance,
+};
 use modv_renderers::point10::audio_bridge::{AudioBridge, ResponsivenessLevers};
 use modv_renderers::point10::{Point10Scene, SceneContext};
 use modv_renderers::shader::pipeline::ShaderRenderer;
 use modv_renderers::two_d::{Canvas, DrawContext, ModuleContext, TwoDModule};
 
 use crate::compositor::{
-    FrameInfo, MAX_POINT10_FRAME_SECONDS, OutputTexture, PendingReadback, begin_read_back_texture,
-    clear_texture, create_output_texture, encode_props, interim_band_payload, isf_values,
-    isf_wall_clock_date, read_back_texture,
+    FrameInfo, MAX_POINT10_FRAME_SECONDS, MILKDROP_FPS, MILKDROP_INITIAL_SEED, MILKDROP_MESH_X,
+    MILKDROP_MESH_Y, OutputTexture, PendingReadback, begin_read_back_texture, clear_texture,
+    create_milk_runtime, create_output_texture, encode_props, interim_band_payload, isf_values,
+    isf_wall_clock_date, milkdrop_prop_overrides, read_back_texture,
 };
 use crate::module_registry::{ModuleKind, ModuleRegistry, Point10SceneKind};
 use crate::texture_sources::{ImageTextures, TextureRequest};
@@ -402,6 +412,21 @@ enum PreviewState {
         /// Clock of the previous request, for `TIMEDELTA`.
         last_time: Option<f32>,
     },
+    /// A standalone MilkDrop preset with the two output targets it ping-pongs
+    /// between (warp samples the previous frame, so one target is not enough).
+    Milkdrop {
+        /// Compiled equations plus the persistent EEL variable pool.
+        instance: MilkInstance,
+        /// Warp/comp/blur intermediates, allocated once per slot.
+        gpu: MilkGpuTargets,
+        /// The most recently rendered frame; the next warp pass samples it.
+        front: OutputTexture,
+        /// The target the next frame renders into.
+        back: OutputTexture,
+        /// Whether the first frame has seeded the feedback from the hovered
+        /// live output (a fresh preview otherwise starts from black).
+        seeded: bool,
+    },
 }
 
 impl PreviewSlot {
@@ -423,6 +448,10 @@ impl PreviewSlot {
             PreviewState::TwoD { module, .. } => module.dispose(),
             PreviewState::Point10 { scene, .. } => scene.dispose(),
             PreviewState::Isf { .. } => {}
+            // MilkDrop owns no pipeline slot: the shared runtime caches
+            // pipelines by WGSL source, and dropping the instance/targets frees
+            // its textures and EEL state.
+            PreviewState::Milkdrop { .. } => {}
         }
     }
 }
@@ -508,6 +537,11 @@ pub struct ModulePreviews {
     shader: ShaderRenderer,
     /// Translated ISF pipeline cache for preview shaders.
     isf_runtime: IsfRuntime,
+    /// MilkDrop pipeline cache + failure cache for preview presets. Separate
+    /// from the compositor's live runtime so a preview can never advance a live
+    /// preset's EEL state; the GPU pipeline cache is still shared by every
+    /// preview slot.
+    milkdrop_runtime: MilkRuntime,
     /// Repeat/Linear sampler, matching the live group sampler
     /// (`renderers/shader/index.js:271-280`).
     sampler: wgpu::Sampler,
@@ -534,6 +568,7 @@ impl ModulePreviews {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let shader = ShaderRenderer::new(device.clone(), queue.clone(), TARGET_FORMAT);
         let isf_runtime = IsfRuntime::new(device.clone(), queue.clone(), ISF_PIPELINE_CACHE);
+        let milkdrop_runtime = create_milk_runtime(device, queue);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("modv-preview-sampler"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -556,6 +591,7 @@ impl ModulePreviews {
             queue: queue.clone(),
             shader,
             isf_runtime,
+            milkdrop_runtime,
             sampler,
             scale_pipeline,
             scale_layout,
@@ -584,6 +620,9 @@ impl ModulePreviews {
         // runtime exactly like the compositor's live one.
         self.isf_runtime =
             IsfRuntime::new(self.device.clone(), self.queue.clone(), ISF_PIPELINE_CACHE);
+        // A registry swap can replace a preset under the same name; rebuild the
+        // runtime so cached pipelines and compile failures never outlive it.
+        self.milkdrop_runtime = create_milk_runtime(&self.device, &self.queue);
         self.volumetric_frames.clear();
     }
 
@@ -918,12 +957,65 @@ impl ModulePreviews {
                     last_time: None,
                 }
             }
-            // RED stub: adding `ModuleKind::Milkdrop` makes this match
-            // exhaustive again. GREEN wires a real MilkDrop preview state.
             ModuleKind::Milkdrop => {
-                return Err(PreviewError::Render(format!(
-                    "MilkDrop preview is not implemented yet (\"{module_name}\")"
-                )));
+                let definition = registry.milkdrop_definition(module_name).ok_or_else(|| {
+                    PreviewError::Render(format!(
+                        "MilkDrop preset \"{module_name}\" is not registered"
+                    ))
+                })?;
+                // A preset that failed to compile once would fail every time;
+                // reuse the runtime's failure cache instead of recompiling it
+                // on every hover.
+                if self.milkdrop_runtime.failures.is_failed(&definition.name) {
+                    return Err(PreviewError::Render(format!(
+                        "MilkDrop preset \"{}\" previously failed to compile",
+                        definition.name
+                    )));
+                }
+                let compiled = compile_preset(
+                    &definition.name,
+                    &definition.document,
+                    &self.milkdrop_runtime.failures,
+                )
+                .map_err(|error| {
+                    PreviewError::Render(format!(
+                        "MilkDrop preset \"{}\" failed to compile: {error:?}",
+                        definition.name
+                    ))
+                })?;
+                let instance = new_instance(compiled, MILKDROP_INITIAL_SEED);
+                let gpu = MilkGpuTargets::new(&self.device, width, height);
+                let front = create_output_texture(
+                    &self.device,
+                    &format!("modv-preview-milkdrop-{module_name}-front"),
+                    width,
+                    height,
+                );
+                let back = create_output_texture(
+                    &self.device,
+                    &format!("modv-preview-milkdrop-{module_name}-back"),
+                    width,
+                    height,
+                );
+                clear_texture(
+                    &self.device,
+                    &self.queue,
+                    &front.texture,
+                    "preview-milkdrop-clear",
+                );
+                clear_texture(
+                    &self.device,
+                    &self.queue,
+                    &back.texture,
+                    "preview-milkdrop-clear",
+                );
+                PreviewState::Milkdrop {
+                    instance,
+                    gpu,
+                    front,
+                    back,
+                    seeded: false,
+                }
             }
         };
 
@@ -957,6 +1049,7 @@ impl ModulePreviews {
             queue,
             shader,
             isf_runtime,
+            milkdrop_runtime,
             sampler,
             scale_pipeline,
             scale_layout,
@@ -1250,6 +1343,81 @@ impl ModulePreviews {
                     )
                     .map_err(|error| PreviewError::Render(error.to_string()))?;
                 slot_scratch.texture.clone()
+            }
+            PreviewState::Milkdrop {
+                instance,
+                gpu,
+                front,
+                back,
+                seeded,
+            } => {
+                let definition = registry.milkdrop_definition(module_name).ok_or_else(|| {
+                    PreviewError::Render(format!(
+                        "MilkDrop preset \"{module_name}\" is not registered"
+                    ))
+                })?;
+
+                let milk_frame = MilkFrameInfo {
+                    time_seconds: frame.time_seconds as f64,
+                    frame_index: frame_index as u32,
+                    fps: MILKDROP_FPS,
+                    width,
+                    height,
+                    meshx: MILKDROP_MESH_X,
+                    meshy: MILKDROP_MESH_Y,
+                    audio: MilkAudio {
+                        bass: audio.bass,
+                        mid: audio.mid,
+                        treble: audio.treble,
+                        sample_rate: audio.sample_rate,
+                        wave: audio.wave.to_vec(),
+                        byte_frequency_data: audio.byte_frequency_data.to_vec(),
+                    },
+                };
+
+                // Seed the first frame from the hovered live output so an
+                // effect-style preset starts over what is already playing.
+                // Afterwards the preset feeds its own previous output, exactly
+                // like the live compositor.
+                let previous = if *seeded {
+                    front.view.clone()
+                } else {
+                    *seeded = true;
+                    if base.is_some() {
+                        slot_base.view.clone()
+                    } else {
+                        front.view.clone()
+                    }
+                };
+
+                instance.overrides.clear();
+                instance
+                    .overrides
+                    .extend(milkdrop_prop_overrides(definition, props));
+
+                let render_result = (|| {
+                    begin_frame(instance, &milk_frame)?;
+                    let mesh = evaluate_mesh(instance, &milk_frame)?;
+                    milkdrop_runtime.render(
+                        instance,
+                        &milk_frame,
+                        &mesh,
+                        &previous,
+                        gpu,
+                        &back.view,
+                    )
+                })();
+                if let Err(error) = render_result {
+                    // A draw failure is persistent; the failure cache keeps the
+                    // next hover from recompiling/re-rendering a broken preset.
+                    milkdrop_runtime.failures.mark_failed(&definition.name);
+                    return Err(PreviewError::Render(format!(
+                        "MilkDrop preset \"{}\" failed to render: {error:?}",
+                        definition.name
+                    )));
+                }
+                std::mem::swap(front, back);
+                front.texture.clone()
             }
         };
 

@@ -72,8 +72,8 @@ catalogue's `isf` count is 355 rather than the 450 registered ISF shaders.
 Multi-pass and persistent-buffer ISF shaders are marked `simplified`: the
 catalogue draws pass 0 rather than replaying the full pass graph, which would
 need the compositor's ping-pong targets. The browser shell at the root
-embeds and registers the full bundled ISF corpus; MilkDrop presets and user
-ISF folders are not loaded there yet.
+embeds and registers the full bundled ISF corpus and the bundled MilkDrop
+presets; user ISF/MilkDrop folders are not loaded there yet.
 
 ## Publishing
 
