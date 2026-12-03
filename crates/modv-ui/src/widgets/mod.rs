@@ -7,6 +7,7 @@ pub mod color_control;
 pub mod color_picker;
 pub mod draw_control;
 pub mod draw_curve;
+pub(crate) mod inherit_from;
 pub mod input_link;
 pub mod palette_editor;
 pub mod palette_prop;

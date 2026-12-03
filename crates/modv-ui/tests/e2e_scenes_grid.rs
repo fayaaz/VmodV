@@ -36,6 +36,7 @@ use accesskit::Role;
 use egui::{Modifiers, PointerButton};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use modv_ui::model::InheritTarget;
 use modv_ui::panels::CellRef;
 use modv_ui::{
     EngineSnapshot, GroupView, PerformanceView, PreviewRequest, PreviewTexture, SceneCellView,
@@ -103,7 +104,13 @@ fn snapshot() -> EngineSnapshot {
 }
 
 fn build() -> (Harness<'static, UiState>, Arc<Mutex<EngineSnapshot>>) {
-    let snapshot = Arc::new(Mutex::new(snapshot()));
+    build_with(snapshot())
+}
+
+fn build_with(
+    snapshot_value: EngineSnapshot,
+) -> (Harness<'static, UiState>, Arc<Mutex<EngineSnapshot>>) {
+    let snapshot = Arc::new(Mutex::new(snapshot_value));
     let draw_snapshot = Arc::clone(&snapshot);
     let mut harness = Harness::builder()
         .with_size([700.0, 480.0])
@@ -851,6 +858,108 @@ fn applying_a_gutter_key_to_all_scenes_requires_confirmation() {
             "value": 0.5,
         }),
         "the action targets Foreground's horizontal row and current Alpha value"
+    );
+}
+
+/// A fixture whose Background row inherits, so the gutter panel shows the
+/// `Inherit from` selector (it is hidden while inheritance is off, matching
+/// the Groups pane).
+fn inheriting_snapshot() -> EngineSnapshot {
+    let mut snapshot = snapshot();
+    let background = snapshot
+        .groups
+        .iter_mut()
+        .find(|group| group.id == "group-background")
+        .expect("Background Group");
+    background.inherit = true;
+    background.inherit_from = InheritTarget::Previous;
+    snapshot
+}
+
+/// The gutter panel's `Inherit from` combo, found by the label on its row.
+fn gutter_inherit_combo<'a>(harness: &'a Harness<'static, UiState>) -> egui_kittest::Node<'a> {
+    let label = harness.get_by_label("Inherit from").rect();
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .filter(|node| (node.rect().center().y - label.center().y).abs() < 14.0)
+        .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+        .expect("the gutter options expose the Inherit from selector")
+}
+
+#[test]
+fn gutter_inherit_from_selector_edits_the_rows_live_group() {
+    let (mut harness, _snapshot) = build_with(inheriting_snapshot());
+    harness.get_by_label("Group 1: Background").click();
+    harness.run();
+
+    assert_eq!(
+        harness.get_all_by_value("Previous Group").count(),
+        1,
+        "the gutter selector shows the Group's current target"
+    );
+    let combo = gutter_inherit_combo(&harness);
+    let button = combo.rect();
+    combo.click();
+    harness.run();
+    let choice = harness
+        .get_all_by_label("Foreground")
+        .filter(|node| {
+            let rect = node.rect();
+            rect.top() >= button.bottom() - 1.0
+                && rect.left() >= button.left()
+                && rect.right() <= button.right()
+        })
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("no Foreground option under the gutter Inherit from selector");
+    choice.click();
+    harness.run();
+
+    let actions = harness.state_mut().take_actions();
+    let updates = find(&actions, "groups/UPDATE_GROUP_BY_KEY");
+    assert_eq!(updates.len(), 1, "one inheritFrom update: {actions:?}");
+    assert_eq!(
+        updates[0].payload,
+        serde_json::json!({
+            "groupId": "group-background",
+            "key": "inheritFrom",
+            "value": "group-foreground",
+        }),
+        "choosing a target edits the name-matched live Group for row 1"
+    );
+}
+
+#[test]
+fn gutter_inherit_from_can_be_applied_to_all_scenes_in_the_row() {
+    let mut initial = inheriting_snapshot();
+    initial.groups[1].inherit_from = InheritTarget::Group("group-foreground".to_string());
+    let (mut harness, snapshot) = build_with(initial);
+    harness.get_by_label("Group 1: Background").click();
+    harness.run();
+
+    let combo_center = gutter_inherit_combo(&harness).rect().center();
+    secondary_click(&mut harness, combo_center);
+    harness.run();
+    assert_eq!(
+        harness.query_all_by_label("Apply to All").count(),
+        1,
+        "right-clicking Inherit from opens the Apply to All context-menu item"
+    );
+    harness.get_by_label("Apply to All").click();
+    harness.run();
+    harness.run();
+    harness.get_by_label("Apply to All Scenes").click();
+    let actions = run_and_apply(&mut harness, &snapshot);
+
+    assert_eq!(actions.len(), 1, "confirming queues one edit: {actions:?}");
+    assert_eq!(actions[0].action, "scenes/applyGroupKeyToRow");
+    assert_eq!(
+        actions[0].payload,
+        serde_json::json!({
+            "rowIndex": 0,
+            "key": "inheritFrom",
+            "value": "group-foreground",
+        }),
+        "the action copies the current target to Background in every Scene"
     );
 }
 

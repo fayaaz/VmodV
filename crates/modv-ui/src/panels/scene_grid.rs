@@ -16,12 +16,14 @@ use crate::gallery_drag::GalleryDrag;
 use crate::group_drag::GroupDrag;
 use crate::layout::{LayoutState, WINDOW_PERFORMANCE_ROW_NAMES, WINDOW_SCENE_TIMING};
 use crate::model::{
-    COMPOSITE_OPERATIONS, EngineSnapshot, GroupView, PERFORMANCE_ORDERS, PreviewRequest,
-    SceneCellView, SceneView, TimingUnit, performance_order_label, scene_preview_key, timing_hint,
+    COMPOSITE_OPERATIONS, EngineSnapshot, GroupView, InheritTarget, PERFORMANCE_ORDERS,
+    PreviewRequest, SceneCellView, SceneView, TimingUnit, performance_order_label,
+    scene_preview_key, timing_hint,
 };
 use crate::panels::row_monitor::{RowMonitorDisplay, row_monitor_display};
 use crate::state::{UiAction, UiState};
 use crate::theme;
+use crate::widgets::inherit_from::inherit_from_selector;
 
 /// A cell address inside the Scenes grid.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -968,7 +970,7 @@ fn draw_group_options(
         .stroke(Stroke::new(1.0, theme::BORDER))
         .inner_margin(egui::Margin::same(6))
         .show(&mut panel, |ui| {
-            draw_group_options_body(ui, grid, row, group, actions);
+            draw_group_options_body(ui, grid, row, group, &snapshot.groups, actions);
         });
 }
 
@@ -979,6 +981,7 @@ fn draw_group_options_body(
     grid: &mut SceneGridState,
     row: usize,
     group: &GroupView,
+    groups: &[GroupView],
     actions: &mut Vec<UiAction>,
 ) {
     ui.spacing_mut().item_spacing.y = 4.0;
@@ -1078,6 +1081,19 @@ fn draw_group_options_body(
             actions,
         );
     });
+
+    if group.inherit {
+        let (response, chosen) =
+            inherit_from_selector(ui, "gutter-group-inherit-from", groups, group, 110.0);
+        let value = chosen
+            .as_ref()
+            .map(InheritTarget::value)
+            .unwrap_or_else(|| group.inherit_from.value());
+        if let Some(target) = chosen {
+            actions.push(group_key_action(&group.id, "inheritFrom", target.value()));
+        }
+        apply_all_menu(response, grid, row, "inheritFrom", value, "Inherit from");
+    }
 
     let blend = egui::ComboBox::from_id_salt(("gutter-group-blend", &group.id))
         .selected_text(&group.composite_operation)

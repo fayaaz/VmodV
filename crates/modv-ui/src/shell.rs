@@ -19,9 +19,9 @@ use crate::layout::{
 };
 use crate::library_drag::MediaLibraryDrag;
 use crate::model::{
-    BPM_RANGE_MAX, BPM_RANGE_MIN, COMPOSITE_OPERATIONS, EngineSnapshot, InheritTarget, LibraryKind,
-    MediaAction, MediaAssetView, MediaSourceView, ModuleMetaView, ModuleView, PropView,
-    ScreenCaptureView, VideoTransportAction, VideoTransportView, asset_meta_label, format_duration,
+    BPM_RANGE_MAX, BPM_RANGE_MIN, COMPOSITE_OPERATIONS, EngineSnapshot, LibraryKind, MediaAction,
+    MediaAssetView, MediaSourceView, ModuleMetaView, ModuleView, PropView, ScreenCaptureView,
+    VideoTransportAction, VideoTransportView, asset_meta_label, format_duration,
     gallery_preview_key, group_enabled_indicator, letterbox_rect, module_license,
     next_group_enabled, sample_rate_label, valid_bpm_range,
 };
@@ -33,6 +33,7 @@ use crate::state::{
 };
 use crate::tab_drag::{TabDrag, TabDropTarget, floating_bounds_for_drop};
 use crate::theme;
+use crate::widgets::inherit_from::inherit_from_selector;
 use crate::widgets::input_link::{link_control_inline, link_editor_window, link_row};
 use crate::widgets::palette_prop;
 use crate::widgets::range_control::chip;
@@ -702,73 +703,6 @@ fn group_enabled_control(ui: &mut egui::Ui, enabled: i64) -> egui::Response {
     })
 }
 
-/// The `inheritFrom` selector, shown while the Group inherits. It lists the
-/// previous Group (`-1`) plus every other user Group by name; the engine
-/// accepts both the numeric and the UUID-string form in
-/// `groups/UPDATE_GROUP_BY_KEY` (`groups.js`'s `inheritFrom` typedef).
-fn group_inherit_from_selector(
-    ui: &mut egui::Ui,
-    snapshot: &EngineSnapshot,
-    state: &mut UiState,
-    group: &crate::GroupView,
-) {
-    ui.horizontal(|ui| {
-        ui.label("Inherit from");
-        let mut chosen: Option<InheritTarget> = None;
-        egui::ComboBox::from_id_salt(("group-inherit-from", &group.id))
-            .selected_text(group.inherit_from.label(&snapshot.groups))
-            .width(150.0)
-            // The "Composed Output" option is wider than the button; tighten
-            // the popup's margins so the menu does not grow past the Group
-            // pane's width.
-            .popup_style(egui::style::StyleModifier::new(|style| {
-                style.spacing.menu_margin = egui::Margin::same(0);
-                style.spacing.button_padding.x = 2.0;
-            }))
-            .show_ui(ui, |ui| {
-                if ui
-                    .selectable_label(group.inherit_from.is_previous(), "Previous Group")
-                    .clicked()
-                {
-                    chosen = Some(InheritTarget::Previous);
-                }
-                if ui
-                    .selectable_label(group.inherit_from.is_composition(), "Composed Output")
-                    .on_hover_text(
-                        "Inherit everything composited above this Group this frame, regardless \
-                         of each Group's own Inherit setting",
-                    )
-                    .clicked()
-                {
-                    chosen = Some(InheritTarget::Composition);
-                }
-                for other in snapshot
-                    .groups
-                    .iter()
-                    .filter(|other| other.id != group.id && !other.is_gallery())
-                {
-                    let selected = matches!(
-                        &group.inherit_from,
-                        InheritTarget::Group(id) if id == &other.id
-                    );
-                    if ui.selectable_label(selected, &other.name).clicked() {
-                        chosen = Some(InheritTarget::Group(other.id.clone()));
-                    }
-                }
-            });
-        if let Some(target) = chosen {
-            state.push_action(
-                "groups/UPDATE_GROUP_BY_KEY",
-                serde_json::json!({
-                    "groupId": group.id,
-                    "key": "inheritFrom",
-                    "value": target.value(),
-                }),
-            );
-        }
-    });
-}
-
 fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiState) {
     let reserved = reserved_side_width(state, state.tab_drag.is_some());
     let max_width = (ui.available_width() - reserved - MIN_CENTRE_WIDTH).max(MIN_GROUPS_WIDTH);
@@ -1008,7 +942,23 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                                     }
                                 });
                                 if group.inherit {
-                                    group_inherit_from_selector(ui, snapshot, state, group);
+                                    let (_, chosen) = inherit_from_selector(
+                                        ui,
+                                        "group-inherit-from",
+                                        &snapshot.groups,
+                                        group,
+                                        150.0,
+                                    );
+                                    if let Some(target) = chosen {
+                                        state.push_action(
+                                            "groups/UPDATE_GROUP_BY_KEY",
+                                            serde_json::json!({
+                                                "groupId": group.id,
+                                                "key": "inheritFrom",
+                                                "value": target.value(),
+                                            }),
+                                        );
+                                    }
                                 }
 
                                 egui::ComboBox::from_id_salt(("group-blend", &group.id))
