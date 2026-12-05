@@ -272,6 +272,90 @@ fn appimage_script_selects_the_tool_and_output_for_the_host_architecture() {
     );
 }
 
+/// `make appimage` must go through the multistage Dockerfile instead of a
+/// `docker run`: the vmodv-appimage stage compiles into the cache-mounted
+/// target and the scratch stage exports just the AppImage.
+#[test]
+fn make_appimage_uses_the_multistage_dockerfile() {
+    let makefile = read_repo_file("Makefile");
+    let recipe = make_recipe(&makefile, "appimage");
+    assert!(
+        recipe.contains("buildx build"),
+        "make appimage must build through `docker buildx build`, not `docker run`:\n{recipe}"
+    );
+    for token in [
+        "--target appimage",
+        "--output type=local",
+        "--build-arg \"VMODV_VERSION=$(VMODV_VERSION)\"",
+        "--build-arg \"BASE_IMAGE=$(BASE_IMAGE)\"",
+        "$(DOCKER_BUILD_ARGS)",
+    ] {
+        assert!(
+            recipe.contains(token),
+            "make appimage is missing `{token}`; the multistage build must export the \
+             AppImage and forward the cache flags:\n{recipe}"
+        );
+    }
+    assert!(
+        !recipe.contains("docker run"),
+        "make appimage still runs a container instead of building the Dockerfile:\n{recipe}"
+    );
+
+    let dockerfile = read_repo_file("Dockerfile");
+    for token in [
+        "FROM rust AS vmodv-build",
+        "FROM vmodv-build AS vmodv-appimage",
+        "COPY --from=vmodv-appimage /app/dist/*.AppImage /",
+    ] {
+        assert!(
+            dockerfile.contains(token),
+            "Dockerfile is missing `{token}`; the AppImage must come from a dedicated \
+             stage that shares the workspace copy"
+        );
+    }
+}
+
+#[test]
+fn make_vmodv_deb_uses_the_multistage_dockerfile() {
+    let makefile = read_repo_file("Makefile");
+    let recipe = make_recipe(&makefile, "vmodv-deb");
+    assert!(
+        recipe.contains("buildx build"),
+        "make vmodv-deb must build through `docker buildx build`, not `docker run`:\n{recipe}"
+    );
+    for token in [
+        "--target deb",
+        "--output type=local",
+        "--build-arg \"VMODV_VERSION=$(VMODV_VERSION)\"",
+        "--build-arg \"BASE_IMAGE=$(BASE_IMAGE)\"",
+        "--build-arg \"DEB_ARCH=$(DEB_ARCH)\"",
+        "--build-arg \"DEB_SUFFIX=$(DEB_SUFFIX)\"",
+        "$(DOCKER_BUILD_ARGS)",
+    ] {
+        assert!(
+            recipe.contains(token),
+            "make vmodv-deb is missing `{token}`; the multistage build must export the \
+             package and forward the architecture and cache flags:\n{recipe}"
+        );
+    }
+    assert!(
+        !recipe.contains("docker run"),
+        "make vmodv-deb still runs a container instead of building the Dockerfile:\n{recipe}"
+    );
+
+    let dockerfile = read_repo_file("Dockerfile");
+    for token in [
+        "FROM vmodv-build AS vmodv-deb",
+        "COPY --from=vmodv-deb /app/dist/*.deb /",
+    ] {
+        assert!(
+            dockerfile.contains(token),
+            "Dockerfile is missing `{token}`; the .deb must come from a dedicated stage \
+             that shares the workspace copy and cargo target cache"
+        );
+    }
+}
+
 #[test]
 fn makefile_checks_the_arch_specific_appimage() {
     let makefile = read_repo_file("Makefile");

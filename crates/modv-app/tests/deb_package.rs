@@ -829,17 +829,20 @@ fn makefile_parameterizes_base_image_and_suffix() {
         "the docker-rust recipe",
     );
 
-    for target in ["vmodv-deb", "vmodv-deb-check"] {
-        let body = recipe(&text, target);
+    let deb = recipe(&text, "vmodv-deb");
+    for flag in ["DEB_SUFFIX", "DEB_ARCH"] {
         assert_contains(
-            &body,
-            "-e DEB_SUFFIX=$(DEB_SUFFIX)",
-            &format!("the {target} recipe"),
+            &deb,
+            &format!("--build-arg \"{flag}=$({flag})\""),
+            "the vmodv-deb recipe",
         );
+    }
+    let check = recipe(&text, "vmodv-deb-check");
+    for flag in ["DEB_SUFFIX", "DEB_ARCH"] {
         assert_contains(
-            &body,
-            "-e DEB_ARCH=$(DEB_ARCH)",
-            &format!("the {target} recipe"),
+            &check,
+            &format!("-e {flag}=$({flag})"),
+            "the vmodv-deb-check recipe",
         );
     }
 }
@@ -1232,12 +1235,12 @@ fn build_target_includes_the_deb_on_arm64_and_skips_unsupported_hosts() {
     let arm_plan = String::from_utf8_lossy(&arm_output.stdout);
     assert_contains(
         &arm_plan,
-        "tools/vmodv-appimage.sh",
+        "--target appimage",
         "the aarch64 make -n build plan (native AppImage)",
     );
     assert_contains(
         &arm_plan,
-        "tools/vmodv-deb.sh",
+        "--target deb",
         "the aarch64 make -n build plan must include the native arm64 .deb target",
     );
 
@@ -1252,11 +1255,11 @@ fn build_target_includes_the_deb_on_arm64_and_skips_unsupported_hosts() {
     let unsupported_plan = String::from_utf8_lossy(&unsupported_output.stdout);
     assert_contains(
         &unsupported_plan,
-        "tools/vmodv-appimage.sh",
+        "--target appimage",
         "the riscv64 make -n build plan (native AppImage)",
     );
     assert!(
-        !unsupported_plan.contains("vmodv-deb"),
+        !unsupported_plan.contains("--target deb"),
         "make -n build on an unsupported host still includes the .deb target:\n{unsupported_plan}"
     );
 
@@ -1277,12 +1280,12 @@ fn build_target_includes_the_deb_on_arm64_and_skips_unsupported_hosts() {
     let native_plan = String::from_utf8_lossy(&native_output.stdout);
     assert_contains(
         &native_plan,
-        "tools/vmodv-appimage.sh",
+        "--target appimage",
         "the native make -n build plan (AppImage)",
     );
     assert_contains(
         &native_plan,
-        "tools/vmodv-deb.sh",
+        "--target deb",
         "the native x86_64 make -n build plan must retain the .deb target",
     );
 }

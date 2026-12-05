@@ -9,9 +9,10 @@
 # Targets:
 #   rust             clang/fmt, GStreamer/PipeWire/Vulkan/Xvfb toolchain used by
 #                    `make engine*`, `make dev` and `make test-e2e-vmodv`.
-#   vmodv-package   builds both installers inside the build, reusing BuildKit
-#                    cache mounts for apt and cargo (`make docker-package`);
-#                    `make build` uses the cached `docker run` path instead.
+#   vmodv-build      shared workspace copy for the two installer stages.
+#   vmodv-appimage   builds the AppImage into its cache-mounted target; this is
+#                    the stage `make appimage` exports with `--output type=local`.
+#   vmodv-deb        builds the .deb (used by `make docker-package`).
 #   appimage / deb   metadata-only stages holding the respective artifact.
 #   artifacts        both installers, for `docker buildx --output type=local`.
 
@@ -115,34 +116,51 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cargo install wasm-bindgen-cli --version 0.2.130 --locked
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
-# Build both VmodV installers in one stage. The scripts are the same ones the
-# Makefile runs with a cargo volume cache; this stage exists for reproducible
-# `docker buildx` release artifacts and does not use Node.
-FROM rust AS vmodv-package
-# The only stage where the workspace compiles inside a Docker build. The cache
-# mounts make repeat builds incremental even though `COPY . .` invalidates the
-# layer above: the registry survives, and only changed crates recompile. Scope
-# the target cache by base image so an Ubuntu leg never reuses trixie objects.
+# Shared workspace copy for the two installer stages. Keeping the `COPY` here
+# means `make appimage` and `make docker-package` reuse one context layer; both
+# installer stages compile into the same cache-mounted target directory.
+FROM rust AS vmodv-build
 ARG BASE_IMAGE
 # No version literal lives in the tree; the host passes the git-tag-derived
 # version via `docker buildx build --build-arg VMODV_VERSION=...` (make
-# docker-package does this via tools/version.sh). The fallback only marks a
-# build made without the argument. .git is not in the context.
+# appimage does this via tools/version.sh). The fallback only marks a build
+# made without the argument. .git is not in the context.
 ARG VMODV_VERSION=0.0.0-dev
 ENV APP_VERSION=${VMODV_VERSION} \
     CARGO_TARGET_DIR=/app/crates/target
 COPY . .
+
+# The AppImage stage. The cache mounts make repeat builds incremental even
+# though `COPY . .` invalidates the layer above: the registry survives, and only
+# changed crates recompile. Scope the target cache by base image so an Ubuntu
+# leg never reuses trixie objects.
+FROM vmodv-build AS vmodv-appimage
+ARG BASE_IMAGE
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,id=cargo-target-${BASE_IMAGE},target=/app/crates/target \
-    bash tools/vmodv-appimage.sh \
-    && bash tools/vmodv-deb.sh
+    bash tools/vmodv-appimage.sh
+
+# The .deb stage, used by `make docker-package`. DEB_ARCH is the Debian
+# architecture token (amd64/arm64); DEB_SUFFIX names the per-Ubuntu release
+# artifacts. Both default empty: the script detects the native architecture and
+# writes the unsuffixed package.
+FROM vmodv-build AS vmodv-deb
+ARG BASE_IMAGE
+ARG DEB_ARCH=
+ARG DEB_SUFFIX=
+ENV DEB_ARCH=${DEB_ARCH} \
+    DEB_SUFFIX=${DEB_SUFFIX}
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,id=cargo-target-${BASE_IMAGE},target=/app/crates/target \
+    bash tools/vmodv-deb.sh
 
 FROM scratch AS appimage
-COPY --from=vmodv-package /app/dist/*.AppImage /
+COPY --from=vmodv-appimage /app/dist/*.AppImage /
 
 FROM scratch AS deb
-COPY --from=vmodv-package /app/dist/*.deb /
+COPY --from=vmodv-deb /app/dist/*.deb /
 
 FROM scratch AS artifacts
 COPY --from=appimage / /

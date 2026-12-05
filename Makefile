@@ -186,24 +186,19 @@ endif
 
 build: clean $(BUILD_TARGETS)
 
-# VmodV AppImage: reusable Rust toolchain image + cargo cache, no Electron.
-# tools/vmodv-appimage.sh verifies the fat bundle with
+# VmodV AppImage: built by the multistage Dockerfile. The `vmodv-appimage`
+# stage compiles into its BuildKit-cached target and the scratch stage exports
+# just the AppImage. tools/vmodv-appimage.sh verifies the fat bundle with
 # tools/vmodv-appimage-check.sh on the image it just produced, so `make build`
 # (and this target) fails on a thin bundle just like `vmodv-deb` does.
-appimage: disk-guard docker-cargo-volume
+appimage: disk-guard
 	mkdir -p "$(DIST_DIR)"
-	$(DOCKER) run --rm \
-		--ulimit core=0 \
-		--user "$(HOST_UID):$(HOST_GID)" \
-		-e HOME=/tmp \
-		-e CARGO_HOME=/cargo \
-		$(CARGO_TARGET_ENV) \
-		-e APP_VERSION=$(VMODV_VERSION) \
-		-v "$(CURDIR)":/app \
-		-v "$(CARGO_VOLUME)":/cargo \
-		-w /app \
-		$(RUST_IMAGE) \
-		bash /app/tools/vmodv-appimage.sh
+	$(DOCKER) buildx build \
+		--build-arg "VMODV_VERSION=$(VMODV_VERSION)" \
+		--build-arg "BASE_IMAGE=$(BASE_IMAGE)" \
+		--target appimage \
+		--output type=local,dest="$(DIST_DIR)" \
+		$(DOCKER_BUILD_ARGS) .
 
 # Re-run the fat-bundle content checks on an already-built AppImage. Mirrors
 # vmodv-deb-check: the checker runs in the toolchain container because it uses
@@ -221,26 +216,20 @@ vmodv-appimage-check: docker-rust
 		"$(RUST_IMAGE)" \
 		bash /app/tools/vmodv-appimage-check.sh /app/$(DIST_DIR)/VmodV-$(VMODV_VERSION)-$(APPIMAGE_ARCH).AppImage
 
-# VmodV Debian package. Reuses the cargo cache; the script builds the release
-# `modv` binary, assembles the package tree and verifies the result with
-# tools/vmodv-deb-check.sh.
-vmodv-deb: disk-guard docker-cargo-volume
+# VmodV Debian package: built by the multistage Dockerfile's `vmodv-deb` stage,
+# which shares the AppImage build's cache-mounted cargo target. The script
+# builds the release `modv` binary, assembles the package tree and verifies the
+# result with tools/vmodv-deb-check.sh.
+vmodv-deb: disk-guard
 	mkdir -p "$(DIST_DIR)"
-	$(DOCKER) run --rm \
-		--ulimit core=0 \
-		--user "$(HOST_UID):$(HOST_GID)" \
-		-e HOME=/tmp \
-		-e CARGO_HOME=/cargo \
-		$(CARGO_TARGET_ENV) \
-		-e APP_VERSION=$(VMODV_VERSION) \
-		-e DIST_DIR=$(DIST_DIR) \
-		-e DEB_ARCH=$(DEB_ARCH) \
-		-e DEB_SUFFIX=$(DEB_SUFFIX) \
-		-v "$(CURDIR)":/app \
-		-v "$(CARGO_VOLUME)":/cargo \
-		-w /app \
-		$(RUST_IMAGE) \
-		bash /app/tools/vmodv-deb.sh
+	$(DOCKER) buildx build \
+		--build-arg "VMODV_VERSION=$(VMODV_VERSION)" \
+		--build-arg "BASE_IMAGE=$(BASE_IMAGE)" \
+		--build-arg "DEB_ARCH=$(DEB_ARCH)" \
+		--build-arg "DEB_SUFFIX=$(DEB_SUFFIX)" \
+		--target deb \
+		--output type=local,dest="$(DIST_DIR)" \
+		$(DOCKER_BUILD_ARGS) .
 
 # Re-run the metadata/file-list/binary checks on an already-built package.
 vmodv-deb-check: docker-rust
@@ -259,8 +248,11 @@ vmodv-deb-check: docker-rust
 
 docker-package: disk-guard
 	mkdir -p "$(DIST_DIR)"
-	docker buildx build \
+	$(DOCKER) buildx build \
 		--build-arg "VMODV_VERSION=$(VMODV_VERSION)" \
+		--build-arg "BASE_IMAGE=$(BASE_IMAGE)" \
+		--build-arg "DEB_ARCH=$(DEB_ARCH)" \
+		--build-arg "DEB_SUFFIX=$(DEB_SUFFIX)" \
 		--target artifacts \
 		--output type=local,dest="$(DIST_DIR)" \
 		$(DOCKER_BUILD_ARGS) .

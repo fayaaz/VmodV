@@ -325,19 +325,21 @@ fn dockerfile_builds_use_buildkit_cache_mounts() {
         }
     }
 
-    let package = dockerfile_stage(&dockerfile, "vmodv-package");
-    for target in [
-        "/usr/local/cargo/registry",
-        "/usr/local/cargo/git",
-        "/app/crates/target",
-    ] {
-        assert_mount("vmodv-package", package, target);
+    for stage in ["vmodv-appimage", "vmodv-deb"] {
+        let body = dockerfile_stage(&dockerfile, stage);
+        for target in [
+            "/usr/local/cargo/registry",
+            "/usr/local/cargo/git",
+            "/app/crates/target",
+        ] {
+            assert_mount(stage, body, target);
+        }
+        assert!(
+            body.contains("id=cargo-target-${BASE_IMAGE}"),
+            "the `{stage}` target cache must be scoped by BASE_IMAGE so an Ubuntu leg \
+             never reuses trixie objects; stage was:\n{body}"
+        );
     }
-    assert!(
-        package.contains("id=cargo-target-${BASE_IMAGE}"),
-        "the package stage's target cache must be scoped by BASE_IMAGE so an Ubuntu \
-         leg never reuses trixie objects; stage was:\n{package}"
-    );
 }
 
 #[test]
