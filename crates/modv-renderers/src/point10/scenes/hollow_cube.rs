@@ -2436,6 +2436,7 @@ mod tests {
         ];
         // VmodV-only additions are registered alongside the ported roster.
         expected_names.push("Point10 Glyph Rain");
+        expected_names.push("Point10 Caustic Observatory");
         expected_names.extend_from_slice(&NEW_NAMES);
         expected_names.sort_unstable();
         let mut actual_names = names.clone();
