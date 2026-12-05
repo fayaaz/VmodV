@@ -1201,7 +1201,11 @@ impl VmodvApp {
     /// Set the output window to the requested logical size (clamped to the
     /// compositor's supported range). A fullscreen window is taken out of
     /// fullscreen first, since a fullscreen window ignores requested
-    /// sizes. The `Resized` event resizes the surface and the compositor.
+    /// sizes. The window resize is requested best-effort (Wayland compositors
+    /// may ignore it); the compositor is resized directly so the render/output
+    /// resolution takes effect even when no `Resized` event follows. The
+    /// surface keeps tracking the actual window size and `present` scales the
+    /// compositor output to it.
     fn set_output_size(&mut self, width: u32, height: u32) {
         let width = width.clamp(64, 7680);
         let height = height.clamp(64, 7680);
@@ -1215,6 +1219,16 @@ impl VmodvApp {
         let _ = output
             .window
             .request_inner_size(LogicalSize::new(f64::from(width), f64::from(height)));
+        let changed = self
+            .compositor
+            .as_ref()
+            .map(|compositor| compositor.size() != (width, height))
+            .unwrap_or(false);
+        if changed && let Some(compositor) = &mut self.compositor {
+            compositor.resize(width, height);
+            self.render_engine(None);
+            self.update_preview_texture();
+        }
         self.remember_output_window();
         eprintln!("ui: INFO output size set to {width}x{height}");
     }

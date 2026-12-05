@@ -365,6 +365,14 @@ pub struct UiState {
     /// shell persists and applied to the compositor. `1.0` is full output
     /// resolution.
     pub render_scale: f32,
+    /// The output-resolution draft. `None`/stale values are re-seeded from the
+    /// snapshot when the actual output resolution changes, so manual window
+    /// resizes are reflected but in-progress typing/dragging is not fought by a
+    /// frame where the window has not resized yet (which on Wayland can lock the
+    /// selector).
+    pub output_width_draft: Option<u32>,
+    pub output_height_draft: Option<u32>,
+    pub output_resolution_seen: Option<[u32; 2]>,
 }
 
 /// Which panel the right side shows.
@@ -1342,6 +1350,9 @@ impl UiState {
             profile_error: None,
             show_plugin_consent: false,
             render_scale: 1.0,
+            output_width_draft: None,
+            output_height_draft: None,
+            output_resolution_seen: None,
         }
     }
 

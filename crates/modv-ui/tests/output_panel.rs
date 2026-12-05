@@ -120,3 +120,64 @@ fn a_closed_output_window_offers_an_open_button() {
     let commands = harness.state_mut().take_commands();
     assert_eq!(commands, vec![UiCommand::OpenOutputWindow]);
 }
+
+/// Regression: the custom resolution fields must not be reset from the
+/// snapshot every frame. On Wayland a requested window resize may be ignored
+/// (so the snapshot resolution never changes), and during text entry the draft
+/// must survive frames — otherwise typing "adds numbers back" and the selector
+/// appears stuck.
+#[test]
+fn custom_resolution_draft_survives_frames_while_window_has_not_resized() {
+    let mut harness = harness();
+    harness.run();
+
+    // First frame seeds the draft from the snapshot (1024x768).
+    assert_eq!(harness.state().output_width_draft, Some(1024));
+    assert_eq!(harness.state().output_height_draft, Some(768));
+
+    // Simulate the user editing the custom fields to a new resolution that has
+    // not (yet) been applied to the actual window.
+    harness.state_mut().output_width_draft = Some(1920);
+    harness.state_mut().output_height_draft = Some(1080);
+    harness.run();
+
+    // The draft must NOT be snapped back to the snapshot resolution.
+    assert_eq!(harness.state().output_width_draft, Some(1920));
+    assert_eq!(harness.state().output_height_draft, Some(1080));
+
+    // A further frame (still no resize) must also preserve it.
+    harness.run();
+    assert_eq!(harness.state().output_width_draft, Some(1920));
+    assert_eq!(harness.state().output_height_draft, Some(1080));
+}
+
+/// When the actual output resolution changes (window resized / request took
+/// effect), the draft re-seeds to the real size so it stays in sync.
+#[test]
+fn custom_resolution_draft_resyncs_when_resolution_changes() {
+    let mut state = UiState::new();
+    state.side_panel_tab = SidePanelTab::Output;
+    // Simulate an in-progress edit that differs from the snapshot, while the
+    // snapshot still reports the old resolution.
+    state.output_width_draft = Some(999);
+    state.output_height_draft = Some(768);
+    state.output_resolution_seen = Some([1024, 768]);
+
+    // The actual resolution changes (the resize took effect).
+    let resized = EngineSnapshot {
+        resolution: [1920, 1080],
+        ..snapshot()
+    };
+    let mut harness = Harness::builder()
+        .with_size([1440.0, 900.0])
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, state| {
+                modv_ui::shell::draw(ui, &resized, state);
+            },
+            state,
+        );
+    harness.run();
+    assert_eq!(harness.state().output_width_draft, Some(1920));
+    assert_eq!(harness.state().output_height_draft, Some(1080));
+}
