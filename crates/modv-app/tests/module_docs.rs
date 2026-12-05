@@ -125,7 +125,7 @@ fn shader_and_isf_modules_ship_compilable_wgsl_previews() {
             other => panic!("unexpected module kind: {other}"),
         }
     }
-    assert_eq!(shader_previews, 33);
+    assert_eq!(shader_previews, 34);
     assert_eq!(isf_previews, 450);
 }
 
@@ -352,12 +352,12 @@ fn published_catalogue_excludes_transition_modules() {
             .all(|module| module["category"] != "transition"),
         "the published catalogue must not list transition modules"
     );
-    assert_eq!(metadata["counts"]["total"], 458);
+    assert_eq!(metadata["counts"]["total"], 459);
     assert_eq!(metadata["counts"]["2d"], 16);
     assert_eq!(metadata["counts"]["point10"], 54);
-    assert_eq!(metadata["counts"]["shader"], 33);
+    assert_eq!(metadata["counts"]["shader"], 34);
     assert_eq!(metadata["counts"]["isf"], 355);
-    assert_eq!(previews.as_object().unwrap().len(), 388);
+    assert_eq!(previews.as_object().unwrap().len(), 389);
 
     for id in ["fade", "crosszoom", "plane9-crossfade", "rotate-scale-fade"] {
         assert!(

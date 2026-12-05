@@ -280,10 +280,17 @@ mod tests {
         let modules = crate::shader::all_modules();
         assert_eq!(
             modules.len(),
-            33,
+            34,
             "the registry size this test sweeps changed"
         );
-        let direct = ["Bands", "Fisheye", "MattiasCRT", "Plasma", "Wobble"];
+        let direct = [
+            "Bands",
+            "Cyberpunk Highway",
+            "Fisheye",
+            "MattiasCRT",
+            "Plasma",
+            "Wobble",
+        ];
         for module in modules {
             let frame = render_module(&module, RenderInputs::default())
                 .expect("the shared test adapter is available");
@@ -436,4 +443,217 @@ fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> {
             "default gradient was not opaque at pixel (0,0)"
         );
     }
+}
+
+/// Render Cyberpunk Highway offscreen on the shared test adapter and read the
+/// frame back as RGBA8 pixels. Deterministic: fixed group texture, fixed
+/// audio uniforms and fixed clock, so the presence regression below and the
+/// reference-frame dump see byte-identical frames.
+fn render_highway_frame(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    width: u32,
+    height: u32,
+    time_seconds: f32,
+) -> Vec<u8> {
+    let modules = crate::shader::all_modules();
+    let module = modules
+        .iter()
+        .find(|module| module.name.as_ref() == "Cyberpunk Highway")
+        .expect("registry is missing Cyberpunk Highway");
+
+    let size = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+
+    // The same deterministic gradient group texture as `render_module`.
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            pixels.extend_from_slice(&[
+                ((x * 255) / width) as u8,
+                ((y * 255) / height) as u8,
+                128,
+                255,
+            ]);
+        }
+    }
+    let group = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("modV highway test group"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &group,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &pixels,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width * 4),
+            rows_per_image: Some(height),
+        },
+        size,
+    );
+    let group_view = group.create_view(&wgpu::TextureViewDescriptor::default());
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("modV highway test sampler"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        address_mode_w: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+        lod_min_clamp: 0.0,
+        lod_max_clamp: 0.0,
+        compare: None,
+        anisotropy_clamp: 1,
+        border_color: None,
+    });
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("modV highway test target"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut renderer = ShaderRenderer::new(device.clone(), queue.clone(), format);
+    let slot = renderer
+        .setup_module(module, format, false)
+        .expect("Cyberpunk Highway must build a pipeline");
+    let params = PropSlots {
+        floats: module
+            .props
+            .iter()
+            .map(|prop| prop.default as f32)
+            .collect(),
+    };
+    renderer
+        .render(
+            slot,
+            &group_view,
+            &sampler,
+            None,
+            None,
+            ShaderAudioUniforms {
+                kick: false,
+                bass: 0.4,
+                mid: 0.3,
+                treble: 0.2,
+            },
+            time_seconds,
+            750,
+            [2026.0, 11.0, 19.0, 43_200.0],
+            [width as f32, height as f32, 1.0],
+            1.0,
+            &params,
+            &target_view,
+        )
+        .expect("Cyberpunk Highway must render");
+
+    let bytes = crate::isf::runtime::read_texture(device, queue, &target)
+        .expect("the highway frame reads back");
+    assert_eq!(bytes.len(), (width * height * 4) as usize);
+    bytes
+}
+
+/// Render Cyberpunk Highway at a configurable size and write a PNG for manual
+/// inspection — the wireframe/terrain fidelity is the shape check the unit
+/// tests cannot make.
+///
+/// `MODV_HIGHWAY_SIZE` is `WxH` (default `1920x1080`), `MODV_HIGHWAY_TIME`
+/// the clock seconds (default `12.5`) and `MODV_HIGHWAY_DIR` the output
+/// directory (default `/app/crates/target`, created when missing).
+///
+/// Ignored by default: it is the offline fidelity check, not a CI test.
+#[test]
+#[ignore = "renders reference frames for manual inspection"]
+fn dump_cyberpunk_highway_reference_frames() {
+    let size_spec = std::env::var("MODV_HIGHWAY_SIZE").unwrap_or_else(|_| "1920x1080".to_string());
+    let (width, height) = size_spec
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?)))
+        .unwrap_or_else(|| panic!("MODV_HIGHWAY_SIZE must be WxH, got {size_spec:?}"));
+    let time_seconds: f32 = std::env::var("MODV_HIGHWAY_TIME")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(12.5);
+    let directory =
+        std::env::var("MODV_HIGHWAY_DIR").unwrap_or_else(|_| "/app/crates/target".to_string());
+
+    let Some((device, queue)) = crate::test_gpu::gpu() else {
+        eprintln!("skipping Cyberpunk Highway reference frames: no GPU adapter");
+        return;
+    };
+    let bytes = render_highway_frame(&device, &queue, width, height, time_seconds);
+
+    std::fs::create_dir_all(&directory).expect("the output directory is created");
+    let path = format!("{directory}/cyberpunk-highway-{time_seconds}s.png");
+    let image = image::RgbaImage::from_raw(width, height, bytes)
+        .expect("the pixel count matches the frame size");
+    image
+        .save(&path)
+        .unwrap_or_else(|error| panic!("{path}: {error}"));
+    eprintln!("wrote {path}");
+}
+
+/// The terrain wireframe has to survive up close, not just at mid distance.
+/// Near the camera the ray footprint per pixel is tiny, so a line core
+/// narrower than one pixel samples to nothing between pixel centres and the
+/// closest terrain — where the grid matters most — renders black. Measured on
+/// the read-back frame: the left near-field terrain box must carry a visible
+/// share of lit (line) pixels.
+#[test]
+fn cyberpunk_highway_near_field_wireframe_is_visible() {
+    let Some((device, queue)) = crate::test_gpu::gpu() else {
+        eprintln!("skipping near-field wireframe check: no GPU adapter");
+        return;
+    };
+    let (width, height) = (480u32, 270u32);
+    let bytes = render_highway_frame(&device, &queue, width, height, 12.5);
+
+    let x0 = (width as f64 * 0.08) as usize;
+    let x1 = (width as f64 * 0.42) as usize;
+    let y0 = (height as f64 * 0.72) as usize;
+    let y1 = (height as f64 * 0.95) as usize;
+    let mut lit = 0usize;
+    let mut total = 0usize;
+    let mut sum = 0f64;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let offset = (y * width as usize + x) * 4;
+            let luma = 0.299 * bytes[offset] as f64
+                + 0.587 * bytes[offset + 1] as f64
+                + 0.114 * bytes[offset + 2] as f64;
+            sum += luma;
+            if luma > 45.0 {
+                lit += 1;
+            }
+            total += 1;
+        }
+    }
+    let lit_frac = lit as f64 / total as f64;
+    assert!(
+        lit_frac > 0.012,
+        "near-field terrain renders as a black void (only {:.2}% lit pixels, mean luma {:.1}): \
+         the wireframe must reach the closest terrain",
+        lit_frac * 100.0,
+        sum / total as f64
+    );
 }

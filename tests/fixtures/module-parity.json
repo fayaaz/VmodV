@@ -3,10 +3,10 @@
   "counts": {
     "twoD": 16,
     "point10": 54,
-    "shader": 33,
+    "shader": 34,
     "isf": 450,
     "milkdrop": 0,
-    "total": 553
+    "total": 554
   },
   "milkdrop": [],
   "twoD": [
@@ -86,6 +86,7 @@
   "shader": [
     "Bands",
     "Chromatic Abberation",
+    "Cyberpunk Highway",
     "Fisheye",
     "MattiasCRT",
     "Plasma",

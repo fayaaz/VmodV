@@ -307,7 +307,7 @@ fn plane9_cell_culture_fidelity_red_contract() {
         );
     }
 
-    // A — the parity fixture pins 54/553 and the published catalogue 54/458
+    // A — the parity fixture pins 54/554 and the published catalogue 54/459
     // (ISF transitions are registered but not catalogued). XML line 6 is the
     // 3.0 licence arm, not the 4.0 arm.
     let manifest: serde_json::Value = serde_json::from_str(
@@ -321,8 +321,8 @@ fn plane9_cell_culture_fidelity_red_contract() {
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(553),
-        "A: manifest total is {:?}, expected 553",
+        manifest["counts"]["total"].as_u64() == Some(554),
+        "A: manifest total is {:?}, expected 554",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -365,13 +365,13 @@ fn plane9_cell_culture_fidelity_red_contract() {
         catalogue["counts"]["point10"]
     );
     check!(
-        catalogue["counts"]["total"].as_u64() == Some(458),
-        "A: catalogue total is {:?}, expected 458",
+        catalogue["counts"]["total"].as_u64() == Some(459),
+        "A: catalogue total is {:?}, expected 459",
         catalogue["counts"]["total"]
     );
     check!(
-        catalogue["modules"].as_array().map(Vec::len) == Some(458),
-        "A: catalogue modules array must contain 458 entries"
+        catalogue["modules"].as_array().map(Vec::len) == Some(459),
+        "A: catalogue modules array must contain 459 entries"
     );
     let catalogue_matches: Vec<_> = catalogue["modules"]
         .as_array()
