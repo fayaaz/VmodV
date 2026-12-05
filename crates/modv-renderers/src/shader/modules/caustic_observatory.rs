@@ -10,9 +10,16 @@
 //! caustics, and deliberately:
 //!
 //! * **removes the fish** (all four schools and the reef fish);
-//! * **fixes the camera on the glass bowl** instead of orbiting or following
-//!   fish;
+//! * **keeps the camera on the glass bowl**, with an adjustable orbit speed
+//!   instead of following fish;
 //! * makes the **light and water react to music** out of the box.
+//!
+//! The single pass keeps the upstream showpieces that fit: a four-interface
+//! glass shell with per-channel dispersion, water-to-air Fresnel and total
+//! internal reflection, traced water reflections, spectral caustics, polished
+//! stone sheen, noise-modulated light shafts, suspended motes and a bloom-like
+//! canopy halo. The true multi-pass UnrealBloom/SSR/SVGF chain belongs to a
+//! Point10 scene; this module is the portable single-pass version.
 //!
 //! # Music reactivity
 //!
@@ -28,8 +35,11 @@
 //! * **kick** (`u.u_kick`) — a soft light/water breath, never a camera shake.
 //!
 //! `Audio Response` scales every contribution. `Speed` sets the animation
-//! clock, `Wave Height` and `Caustic Light` shape the water, `Bowl Glow` the
-//! orb and its focused ring, and `Quality` trades raymarch steps for speed.
+//! clock, `Orbit Speed` turns the camera around the orb, `Wave Height` and
+//! `Caustic Light` shape the water, `Bowl Glow` the orb and its focused ring,
+//! `Dispersion` the glass fringes, `Glass Thickness` the shell, `Stone Sheen`
+//! the polished treads, `Light Shafts` the volume, and `Quality` trades
+//! raymarch steps and dispersion traces for speed.
 
 #![forbid(unsafe_code)]
 
@@ -91,6 +101,10 @@ struct SceneParams {
   waves: f32,
   caustics: f32,
   glow: f32,
+  dispersion: f32,
+  thickness: f32,
+  reflections: f32,
+  shafts: f32,
   quality: f32,
 }
 
@@ -150,7 +164,11 @@ fn calcStoneNormal(p: vec3<f32>) -> vec3<f32> {
   let d = stoneMap(p - vec3<f32>(0.0, e, 0.0)).x;
   let f = stoneMap(p + vec3<f32>(0.0, 0.0, e)).x;
   let g = stoneMap(p - vec3<f32>(0.0, 0.0, e)).x;
-  return normalize(vec3<f32>(a - b, c - d, f - g));
+  let grad = vec3<f32>(a - b, c - d, f - g);
+  if (!(dot(grad, grad) > 1e-12)) {
+    return vec3<f32>(0.0, 1.0, 0.0);
+  }
+  return normalize(grad);
 }
 
 // ---------------------------------------------------------------------------
@@ -314,11 +332,9 @@ fn shadeStone(
   let causticFade = 1.0 - smoothstep(10.0, 26.0, dist);
   let causticAmt = max(cz - 0.50, 0.0) * 1.70 * sp.caustics * causticFade
     * (0.35 + 0.85 * sp.bass + 0.45 * sp.kick);
-  let causticCol = mix(
-    vec3<f32>(0.45, 0.88, 1.0),
-    vec3<f32>(1.0, 0.82, 0.55),
-    0.25 + 0.25 * sin(p.x * 0.3 + p.z * 0.2),
-  );
+  let spectral = 0.5 + 0.5 * cos(6.2831853 * (vec3<f32>(0.0, 0.33, 0.67)
+    + cz * 0.10 + 0.04 * sin(p.x * 0.7 + sp.time)));
+  let causticCol = mix(vec3<f32>(0.55, 0.92, 1.0), spectral, 0.18 + 0.22 * sp.dispersion);
   col = col + causticCol * causticAmt * up * smoothstep(0.0, 0.5, shadow);
 
   let br = length(p.xz);
@@ -327,12 +343,26 @@ fn shadeStone(
     * focus * (0.30 + 0.75 * sp.bass + 0.4 * sp.kick) * sp.glow * 1.5 * up;
 
   let V = -rd;
-  let H = normalize(L + V);
+  let hv = L + V;
+  var H = V;
+  if (dot(hv, hv) > 0.000001) {
+    H = normalize(hv);
+  }
   let spec = pow(max(dot(n, H), 0.0), 64.0) * (0.4 + 0.6 * sp.mid) * shadow;
   col = col + vec3<f32>(1.0, 0.9, 0.75) * spec * 0.5;
 
   let sheen = smoothstep(4.4, 5.2, p.y) * pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 3.0);
   col = col + vec3<f32>(0.25, 0.55, 0.60) * sheen * 0.35;
+  // Polished-stone sheen. A cheap Fresnel environment reflection (no second
+  // trace, so it cannot recurse) gives the treads the wet, mirror-like finish.
+  let fresStone = 0.04 + 0.96 * pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 5.0);
+  let reflDir = reflect(rd, n);
+  let envRefl = mix(
+    vec3<f32>(0.02, 0.10, 0.12),
+    skyAbove(vec3<f32>(reflDir.x, abs(reflDir.y) + 0.20, reflDir.z), sp),
+    0.55,
+  );
+  col = col + envRefl * fresStone * sp.reflections * 0.45 * smoothstep(0.25, 0.9, up);
   col = col + shaftGlow(p, sp) * 0.55 * (0.35 + 0.65 * up);
   return col;
 }
@@ -342,9 +372,11 @@ fn shadeStone(
 fn shaftGlow(p: vec3<f32>, sp: SceneParams) -> vec3<f32> {
   let h = clamp((WATER_Y - p.y) / 4.5, 0.0, 1.0);
   let radius = 0.85 + h * 3.0;
-  let beam = exp(-pow(length(p.xz) / radius, 2.0)) * exp(-h * 1.1);
+  let flicker = 0.82 + 0.18 * sin(p.x * 2.3 + sp.time * 0.7)
+    * sin(p.z * 1.9 - sp.time * 0.5);
+  let beam = exp(-pow(length(p.xz) / radius, 2.0)) * exp(-h * 1.1) * flicker;
   return vec3<f32>(0.20, 0.62, 0.72) * beam
-    * (0.35 + 0.55 * sp.bass + 0.25 * sp.kick) * sp.glow;
+    * (0.35 + 0.55 * sp.bass + 0.25 * sp.kick) * sp.glow * sp.shafts;
 }
 
 // The water's mirror ray. Marching the stone again (without the orb, so the
@@ -386,7 +418,10 @@ fn shadeWater(p: vec3<f32>, rd: vec3<f32>, dist: f32, sp: SceneParams) -> vec3<f
   let reflected = mix(vec3<f32>(0.030, 0.16, 0.19), reflectedUnder(p, refl, sp), 0.24);
   var outDir = refl;
   if (!tir) {
-    outDir = normalize(refract(rd, -nUp, eta));
+    let refr = refract(rd, -nUp, eta);
+    if (dot(refr, refr) > 0.000001) {
+      outDir = normalize(refr);
+    }
   }
   let sky = skyAbove(outDir, sp);
   var col = mix(sky, reflected, fres);
@@ -406,7 +441,106 @@ fn shadeWater(p: vec3<f32>, rd: vec3<f32>, dist: f32, sp: SceneParams) -> vec3<f
   // A shallow canopy is never fully black between the reflected room and the
   // opening: scattering lifts the whole underside toward cyan.
   col = col + vec3<f32>(0.020, 0.10, 0.12) * (0.45 + 0.55 * sp.mid) * sp.glow;
+  // Moving specular glints from the overhead lamp, sharpened by the treble.
+  let Lw = normalize(vec3<f32>(0.0, 8.5, 0.0) - p);
+  let Hw = normalize(Lw + (-rd));
+  let sparkle = pow(max(dot(nUp, Hw), 0.0), 180.0)
+    * (0.35 + 1.40 * sp.treble + 0.70 * sp.kick);
+  col = col + vec3<f32>(1.0, 0.96, 0.86) * sparkle * 2.2;
   return col;
+}
+
+// ---------------------------------------------------------------------------
+// glass shell: four interfaces (water -> glass -> water core -> glass ->
+// water). The upstream crystal-optics tracer does the same thing in TSL.
+// ---------------------------------------------------------------------------
+struct GlassRay {
+  origin: vec3<f32>,
+  dir: vec3<f32>,
+  path: f32,
+}
+
+fn glassExit(entry: vec3<f32>, incident: vec3<f32>, ior: f32, thickness: f32) -> GlassRay {
+  let center = vec3<f32>(0.0, BOWL_Y, 0.0);
+  let nIn = normalize(entry - center);
+  var dir = refract(incident, nIn, 1.333 / ior);
+  if (!(dot(dir, dir) > 0.000001)) {
+    dir = incident;
+  }
+  dir = normalize(dir);
+  let innerR = max(BOWL_R - thickness, 0.25);
+  let q = entry - center;
+
+  // Enter the water core through the inner shell wall.
+  let b = dot(q, dir);
+  let c = dot(q, q) - innerR * innerR;
+  let disc = b * b - c;
+  if (disc > 0.0) {
+    let tCore = -b - sqrt(disc);
+    if (tCore > 0.0001) {
+      let coreEntry = entry + dir * tCore;
+      let nCore = normalize(coreEntry - center);
+      var coreDir = refract(dir, nCore, ior / 1.333);
+      if (dot(coreDir, coreDir) > 0.000001) {
+        coreDir = normalize(coreDir);
+        let coreChord = max(-2.0 * dot(coreEntry - center, coreDir), 0.0);
+        let coreExit = coreEntry + coreDir * coreChord;
+        let nCoreExit = normalize(coreExit - center);
+        var shellDir = refract(coreDir, -nCoreExit, 1.333 / ior);
+        if (dot(shellDir, shellDir) > 0.000001) {
+          shellDir = normalize(shellDir);
+          let q2 = coreExit - center;
+          let b2 = dot(q2, shellDir);
+          let c2 = dot(q2, q2) - BOWL_R * BOWL_R;
+          let disc2 = b2 * b2 - c2;
+          if (disc2 > 0.0) {
+            let tShell = -b2 + sqrt(disc2);
+            let exit = coreExit + shellDir * tShell;
+            let nExit = normalize(exit - center);
+            var outDir = refract(shellDir, -nExit, ior / 1.333);
+            if (!(dot(outDir, outDir) > 0.000001)) {
+              outDir = shellDir;
+            }
+            return GlassRay(exit, normalize(outDir), tCore + coreChord + tShell);
+          }
+        }
+      }
+    }
+  }
+
+  // Grazing or total internal reflection: leave through the outer wall.
+  let b3 = dot(q, dir);
+  let c3 = dot(q, q) - BOWL_R * BOWL_R;
+  let tOuter = max(-b3 + sqrt(max(b3 * b3 - c3, 0.0)), 0.0);
+  let exit = entry + dir * tOuter;
+  let nExit = normalize(exit - center);
+  var outDir = refract(dir, -nExit, ior / 1.333);
+  if (!(dot(outDir, outDir) > 0.000001)) {
+    outDir = dir;
+  }
+  return GlassRay(exit, normalize(outDir), tOuter);
+}
+
+fn glassTransmission(
+  entry: vec3<f32>,
+  incident: vec3<f32>,
+  ior: f32,
+  sp: SceneParams,
+) -> vec3<f32> {
+  let g = glassExit(entry, incident, ior, sp.thickness);
+  let m = traceScene(
+    g.origin + g.dir * 0.04,
+    g.dir,
+    28.0,
+    clamp(sp.quality * 0.55, 0.4, 1.5),
+    false,
+  );
+  var inner = vec3<f32>(0.02, 0.08, 0.09);
+  if (m.hit) {
+    let hp = g.origin + g.dir * m.t;
+    inner = shadeStone(hp, calcStoneNormal(hp), g.dir, m.t, m.mat, sp);
+  }
+  return inner * exp(-vec3<f32>(0.06, 0.020, 0.012) * g.path);
 }
 
 // ---------------------------------------------------------------------------
@@ -424,25 +558,18 @@ fn shadeBowl(p: vec3<f32>, n: vec3<f32>, rd: vec3<f32>, dist: f32, sp: ScenePara
     smoothstep(-0.4, 0.4, reflDir.y),
   );
 
-  // Water -> glass at entry, glass -> water at exit.
-  let refr = refract(rd, n, 1.333 / 1.50);
-  let q = p - vec3<f32>(0.0, BOWL_Y, 0.0);
-  let chord = max(-2.0 * dot(q, refr), 0.0);
-  let ex = p + refr * chord;
-  let n2 = normalize(ex - vec3<f32>(0.0, BOWL_Y, 0.0));
-  let outRefr = refract(refr, -n2, 1.50 / 1.333);
-  var outDir = reflDir;
-  if (dot(outRefr, outRefr) > 0.0001) {
-    outDir = normalize(outRefr);
+  // Chromatic shell: trace red/green/blue through slightly different IORs.
+  var inner: vec3<f32>;
+  let ior = 1.50;
+  if (sp.dispersion > 0.02) {
+    let spread = 0.012 * sp.dispersion;
+    let red = glassTransmission(p, rd, ior - spread, sp);
+    let green = glassTransmission(p, rd, ior, sp);
+    let blue = glassTransmission(p, rd, ior + spread, sp);
+    inner = vec3<f32>(red.r, green.g, blue.b);
+  } else {
+    inner = glassTransmission(p, rd, ior, sp);
   }
-
-  let m = traceScene(ex + outDir * 0.04, outDir, 28.0, clamp(sp.quality * 0.65, 0.4, 2.0), false);
-  var inner = vec3<f32>(0.02, 0.08, 0.09);
-  if (m.hit) {
-    let hp = ex + outDir * m.t;
-    inner = shadeStone(hp, calcStoneNormal(hp), outDir, m.t, m.mat, sp);
-  }
-  inner = inner * exp(-vec3<f32>(0.06, 0.020, 0.012) * chord);
 
   // A water-filled glass globe is a lens: light crossing it is never a flat
   // dark void. Fold a slow, local caustic into the transmitted image so the
@@ -472,11 +599,16 @@ fn shadeBowl(p: vec3<f32>, n: vec3<f32>, rd: vec3<f32>, dist: f32, sp: ScenePara
 
   // A hard lamp glint and the spectral rim make it read as glass.
   let toLight = normalize(vec3<f32>(0.0, 8.5, 0.0) - p);
-  let halfV = normalize(toLight + (-rd));
+  let hv = toLight + (-rd);
+  var halfV = toLight;
+  if (dot(hv, hv) > 0.000001) {
+    halfV = normalize(hv);
+  }
   let glint = pow(max(dot(n, halfV), 0.0), 220.0) * (1.0 + 0.8 * sp.mid);
   let rim = pow(1.0 - cosI, 3.0);
   let spectrum = 0.5 + 0.5 * cos(6.2831853 * (vec3<f32>(0.0, 0.33, 0.67) + 0.12 * sin(p.y * 2.7 + sp.time)));
-  var col = mix(inner, refl, fres) + spectrum * rim * (0.25 + 0.5 * sp.mid) * sp.glow;
+  var col = mix(inner, refl, fres)
+    + spectrum * rim * (0.25 + 0.5 * sp.mid + 0.25 * sp.dispersion) * sp.glow;
   col = col + vec3<f32>(1.0, 0.93, 0.80) * glint * 2.2;
   // A cool Fresnel edge keeps the silhouette readable against the water.
   col = col + vec3<f32>(0.25, 0.70, 0.78) * pow(1.0 - cosI, 6.0) * 0.7;
@@ -523,11 +655,16 @@ fn motes(pix: vec2<f32>, sp: SceneParams) -> vec3<f32> {
   sp.waves = props.u_waves.x;
   sp.caustics = props.u_caustics.x;
   sp.glow = props.u_glow.x;
+  sp.dispersion = props.u_dispersion.x;
+  sp.thickness = props.u_glassThickness.x;
+  sp.reflections = props.u_reflections.x;
+  sp.shafts = props.u_shafts.x;
   sp.quality = clamp(props.u_quality.x, 0.4, 2.0);
 
-  // The camera is planted on the glass bowl. Audio never moves the eye: it
-  // only reshapes the water, the caustics and the light.
-  let ro = vec3<f32>(0.0, 3.15, 9.2);
+  // The camera orbits the glass bowl at the Orbit Speed prop. Audio never
+  // moves the eye: it only reshapes the water, the caustics and the light.
+  let orbit = u.iTime * props.u_orbitSpeed.x;
+  let ro = vec3<f32>(sin(orbit) * 6.6, 3.15, cos(orbit) * 6.6);
   let look = vec3<f32>(0.0, BOWL_Y - 0.03, 0.0);
   let fw = normalize(look - ro);
   let rt = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), fw));
@@ -567,7 +704,19 @@ fn motes(pix: vec2<f32>, sp: SceneParams) -> vec3<f32> {
   }
 
   col = applyFog(col, dist);
+
+  // A soft atmospheric halo around the projected canopy opening (a bloom
+  // stand-in for the single-pass path; the Point10 scene adds real bloom).
+  let toOpening = vec3<f32>(0.0, WATER_Y, 0.0) - ro;
+  let openDepth = max(dot(toOpening, fw), 0.1);
+  let openUv = vec2<f32>(dot(toOpening, rt), dot(toOpening, up)) * 1.8 / openDepth;
+  let halo = exp(-dot(uv - openUv, uv - openUv) * 3.0);
+  col = col + vec3<f32>(0.12, 0.34, 0.38) * halo
+    * (0.10 + 0.20 * sp.mid + 0.20 * sp.kick) * sp.glow;
+
   col = col + motes(pix, sp);
+  let grain = (hash21(pix + floor(sp.time * 60.0)) - 0.5) * 0.012;
+  col = col + vec3<f32>(grain);
 
   // Vignette and exposure tonemap. Keep the frame opaque for the compositor.
   let c2 = pix / u.iResolution.xy - vec2<f32>(0.5);
@@ -588,6 +737,15 @@ pub(crate) fn module() -> ShaderModule {
             max: 3.0,
             step: 0.01,
             default: 1.0,
+        },
+        ShaderProp {
+            name: "u_orbitSpeed".into(),
+            kind: PropKind::Float,
+            label: "Orbit Speed".into(),
+            min: 0.0,
+            max: 1.0,
+            step: 0.01,
+            default: 0.15,
         },
         ShaderProp {
             name: "u_waves".into(),
@@ -613,6 +771,42 @@ pub(crate) fn module() -> ShaderModule {
             label: "Bowl Glow".into(),
             min: 0.0,
             max: 3.0,
+            step: 0.01,
+            default: 1.0,
+        },
+        ShaderProp {
+            name: "u_dispersion".into(),
+            kind: PropKind::Float,
+            label: "Dispersion".into(),
+            min: 0.0,
+            max: 2.0,
+            step: 0.01,
+            default: 0.8,
+        },
+        ShaderProp {
+            name: "u_glassThickness".into(),
+            kind: PropKind::Float,
+            label: "Glass Thickness".into(),
+            min: 0.02,
+            max: 0.5,
+            step: 0.01,
+            default: 0.16,
+        },
+        ShaderProp {
+            name: "u_reflections".into(),
+            kind: PropKind::Float,
+            label: "Stone Sheen".into(),
+            min: 0.0,
+            max: 1.0,
+            step: 0.01,
+            default: 0.5,
+        },
+        ShaderProp {
+            name: "u_shafts".into(),
+            kind: PropKind::Float,
+            label: "Light Shafts".into(),
+            min: 0.0,
+            max: 2.0,
             step: 0.01,
             default: 1.0,
         },

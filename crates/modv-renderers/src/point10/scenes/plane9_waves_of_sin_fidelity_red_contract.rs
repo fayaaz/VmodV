@@ -157,8 +157,8 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
     // A — XML 2-6: the ninth XML batch appends one canonical Plane9/Dahl scene
     // after Cell Culture. The XML Desc is one space, so no description is invented.
     check!(
-        scenes.len() == 55,
-        "A: expected 55 Point10 scenes, got {}",
+        scenes.len() == 56,
+        "A: expected 56 Point10 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -257,7 +257,7 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
         );
     }
 
-    // A — the fixture pins 55/555 while the published catalogue pins 55/460
+    // A — the fixture pins 56/556 while the published catalogue pins 56/461
     // (ISF transitions are registered but not catalogued). XML line 6 is the
     // exact 4.0 licence arm, not the 3.0 arm.
     let manifest: serde_json::Value = serde_json::from_str(
@@ -266,13 +266,13 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
     )
     .expect("parse module-parity.json");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(55),
-        "A: manifest point10 count is {:?}, expected 55",
+        manifest["counts"]["point10"].as_u64() == Some(56),
+        "A: manifest point10 count is {:?}, expected 56",
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(555),
-        "A: manifest total is {:?}, expected 555",
+        manifest["counts"]["total"].as_u64() == Some(556),
+        "A: manifest total is {:?}, expected 556",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -287,8 +287,8 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
         .filter(|name| name.starts_with("Plane9 "))
         .collect();
     check!(
-        manifest_names.len() == 55,
-        "A: manifest point10 array has {} names, expected 55",
+        manifest_names.len() == 56,
+        "A: manifest point10 array has {} names, expected 56",
         manifest_names.len()
     );
     check!(
@@ -314,18 +314,18 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
     )
     .expect("parse docs/modules/modules.json");
     check!(
-        catalogue["counts"]["point10"].as_u64() == Some(55),
-        "A: catalogue point10 count is {:?}, expected 55",
+        catalogue["counts"]["point10"].as_u64() == Some(56),
+        "A: catalogue point10 count is {:?}, expected 56",
         catalogue["counts"]["point10"]
     );
     check!(
-        catalogue["counts"]["total"].as_u64() == Some(460),
-        "A: catalogue total is {:?}, expected 460",
+        catalogue["counts"]["total"].as_u64() == Some(461),
+        "A: catalogue total is {:?}, expected 461",
         catalogue["counts"]["total"]
     );
     check!(
-        catalogue["modules"].as_array().map(Vec::len) == Some(460),
-        "A: catalogue modules array must contain 460 entries"
+        catalogue["modules"].as_array().map(Vec::len) == Some(461),
+        "A: catalogue modules array must contain 461 entries"
     );
     let catalogue_matches: Vec<_> = catalogue["modules"]
         .as_array()
@@ -415,7 +415,7 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
         "A: UI provenance test is missing Point10 Waves of Sin"
     );
     check!(
-        compact_contains(&ui_model, "checked.len(),55,"),
+        compact_contains(&ui_model, "checked.len(),56,"),
         "A: UI licence provenance count must move from 53 to 54"
     );
 

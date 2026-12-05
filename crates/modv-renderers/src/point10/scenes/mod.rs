@@ -68,6 +68,7 @@ pub mod around_plus;
 pub mod attractor_particles;
 pub mod blob_fade;
 pub mod boxy;
+pub mod caustic_observatory;
 pub mod cell_culture;
 pub mod chromatic_wave;
 pub mod circle_crossover;

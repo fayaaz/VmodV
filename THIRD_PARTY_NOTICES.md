@@ -24,12 +24,14 @@ are loaded from and what that means when redistributing a build.
 | File | Source | Author | Licence |
 | --- | --- | --- | --- |
 | `crates/modv-renderers/src/shader/modules/caustic_observatory.rs` | [Codevember 2026 / 10 "Caustic"](https://mrdoob.github.io/codevember-2026/10/) ([source](https://github.com/mrdoob/codevember-2026)) | mrdoob | MIT |
+| `crates/modv-renderers/src/point10/scenes/caustic_observatory.rs` + `caustic_observatory.wgsl` | [Codevember 2026 / 10 "Caustic"](https://mrdoob.github.io/codevember-2026/10/) ([source](https://github.com/mrdoob/codevember-2026)) | mrdoob | MIT |
 | `crates/modv-renderers/src/point10/scenes/glyph_rain.rs` | [PlayCanvas engine — Gaussian Splatting FX / Glyph Rain](https://github.com/playcanvas/engine/tree/main/examples/src/examples/gaussian-splatting-fx/glyph-rain) ([shader effect](https://github.com/playcanvas/engine/blob/main/scripts/esm/gsplat/shader-effect-glyph-rain.mjs)) | PlayCanvas Ltd. | MIT |
 
 The Caustic Observatory port keeps the source's sunken rotunda, floating
 water-filled glass vessel, water and caustics, removes the fish, fixes the
-camera on the vessel and drives the light and water from the audio bands. It is
-an independent WGSL raymarch, not a copy of the upstream Three.js/TSL modules.
+camera on an adjustable orbit around the vessel and drives the light and water
+from the audio bands. It is an independent WGSL raymarch, not a copy of the
+upstream Three.js/TSL modules.
 
 The Glyph Rain port keeps the PlayCanvas example's glyph-rain shader maths but
 replaces the captured apartment scan with splats generated from the Group canvas
@@ -319,9 +321,10 @@ renders a finite frame.
 
 ## Point10 scenes
 
-The 55 scenes registered in the Point10 bucket do **not** share one
+The 56 scenes registered in the Point10 bucket do **not** share one
 provenance: 54 are Point10/Plane9/three.js derivatives or first-party Point10
-visuals, and one (the VmodV-only Glyph Rain effect above) is a PlayCanvas port.
+visuals, one (the VmodV-only Glyph Rain effect above) is a PlayCanvas port and
+one (the VmodV-only Caustic Observatory above) is an MIT mrdoob port.
 Only the thirty-five Plane9 (Joakim Dahl) presets are share-alike; they register as
 `Plane9 <Name>` (the historical `Point10 <Name>` names remain load aliases for
 the twelve renamed ports).
@@ -339,6 +342,7 @@ its upstream CodePen states no licence.
 | Scene | Module file | Source | License |
 | --- | --- | --- | --- |
 | Glyph Rain | `crates/modv-renderers/src/point10/scenes/glyph_rain.rs` | PlayCanvas engine "Glyph Rain" example (MIT, PlayCanvas Ltd.); splats come from the inherited Group canvas, not the demo's CC BY 4.0 `SA3D_R&D_XP47` scan, which is not bundled | MIT (see the MIT-licensed visual ports table above) |
+| Caustic Observatory | `crates/modv-renderers/src/point10/scenes/caustic_observatory.rs` + `caustic_observatory.wgsl` | Codevember 2026 / 10 "Caustic" (MIT, mrdoob); removes the fish, fixes an adjustable orbit on the glass bowl, and drives the light/water from audio | MIT (see the MIT-licensed visual ports table above) |
 
 ### Plane9 ports (Joakim Dahl — CC BY-NC-SA)
 

@@ -899,8 +899,8 @@ impl UnitQuad {
 /// scenes `RollingFire, SmokeRoom, LatentBackrooms`, plus
 /// `BallOfFire` (the frozen RollingFire variant), `Sun`, `Earth` and `TheCave`
 /// (the Plane9 scene batch) plus Music Waves, Hypno Toad, Cell Culture, Waves
-/// of Sin and Gravity Spectrum, plus the VmodV-only Glyph Rain effect — the
-/// complete 55-scene set.
+/// of Sin and Gravity Spectrum, plus the VmodV-only Glyph Rain and Caustic
+/// Observatory effects — the complete 56-scene set.
 /// Glass Lens is not registered: its upstream CodePen does not state a licence.
 pub fn all_scenes() -> Vec<Box<dyn Point10Scene>> {
     vec![
@@ -965,6 +965,8 @@ pub fn all_scenes() -> Vec<Box<dyn Point10Scene>> {
         Box::new(scenes::spiky::Spiky::new()),
         // The fifth Plane9 XML batch (feedback cube preset).
         Box::new(scenes::evil_box::EvilBox::new()),
+        // VmodV-only multi-pass port of Codevember 2026 / 10 "Caustic".
+        Box::new(scenes::caustic_observatory::CausticObservatory::new()),
         // The sixth Plane9 XML batch (instanced wave preset).
         Box::new(scenes::music_waves::MusicWaves::new()),
         // The seventh Plane9 XML batch (single-pass instanced spirograph).
@@ -993,7 +995,7 @@ mod tests {
     #[test]
     fn registry_has_the_port_order_scenes() {
         let scenes = all_scenes();
-        assert_eq!(scenes.len(), 55);
+        assert_eq!(scenes.len(), 56);
 
         assert_eq!(scenes[0].name(), "Point10 Chromatic Line");
         assert_eq!(scenes[1].name(), "Point10 Chromatic Wave");
@@ -1054,12 +1056,13 @@ mod tests {
         assert_eq!(scenes[46].name(), "Plane9 Cloud Flight");
         assert_eq!(scenes[47].name(), "Plane9 Spiky");
         assert_eq!(scenes[48].name(), "Plane9 Evil Box");
-        assert_eq!(scenes[49].name(), "Plane9 Music Waves");
-        assert_eq!(scenes[50].name(), "Plane9 Hypno Toad");
-        assert_eq!(scenes[51].name(), "Plane9 Cell Culture");
-        assert_eq!(scenes[52].name(), "Point10 Glyph Rain");
-        assert_eq!(scenes[53].name(), "Plane9 Waves of Sin");
-        assert_eq!(scenes[54].name(), "Plane9 Gravity Spectrum");
+        assert_eq!(scenes[49].name(), "Point10 Caustic Observatory");
+        assert_eq!(scenes[50].name(), "Plane9 Music Waves");
+        assert_eq!(scenes[51].name(), "Plane9 Hypno Toad");
+        assert_eq!(scenes[52].name(), "Plane9 Cell Culture");
+        assert_eq!(scenes[53].name(), "Point10 Glyph Rain");
+        assert_eq!(scenes[54].name(), "Plane9 Waves of Sin");
+        assert_eq!(scenes[55].name(), "Plane9 Gravity Spectrum");
         assert!(
             scenes
                 .iter()
@@ -1279,8 +1282,8 @@ mod tests {
         let names: Vec<&str> = scenes.iter().map(|scene| scene.name()).collect();
         let unique_names: BTreeSet<&str> = names.iter().copied().collect();
         check!(
-            scenes.len() == 55,
-            "roster: expected 55 scenes, got {}",
+            scenes.len() == 56,
+            "roster: expected 56 scenes, got {}",
             scenes.len()
         );
         check!(
@@ -1345,22 +1348,22 @@ mod tests {
         let repo_root = manifest_dir.join("../..");
         let point10_root = manifest_dir.join("src/point10");
 
-        // D — the parity manifest keeps its historical total of 555; the
-        // published catalogue drops the 95 ISF transitions, leaving 460. Both
-        // retain 55 Point10 scenes and are checked as data.
+        // D — the parity manifest keeps its historical total of 556; the
+        // published catalogue drops the 95 ISF transitions, leaving 461. Both
+        // retain 56 Point10 scenes and are checked as data.
         let manifest: serde_json::Value = serde_json::from_str(
             &fs::read_to_string(repo_root.join("tests/fixtures/module-parity.json"))
                 .expect("read module-parity.json"),
         )
         .expect("parse module-parity.json");
         check!(
-            manifest["counts"]["point10"].as_u64() == Some(55),
-            "manifest: point10 count is {:?}, expected 55",
+            manifest["counts"]["point10"].as_u64() == Some(56),
+            "manifest: point10 count is {:?}, expected 56",
             manifest["counts"]["point10"]
         );
         check!(
-            manifest["counts"]["total"].as_u64() == Some(555),
-            "manifest: total is {:?}, expected 555",
+            manifest["counts"]["total"].as_u64() == Some(556),
+            "manifest: total is {:?}, expected 556",
             manifest["counts"]["total"]
         );
         let manifest_names: Vec<&str> = manifest["point10"]
@@ -1370,8 +1373,8 @@ mod tests {
             .map(|name| name.as_str().expect("manifest module name"))
             .collect();
         check!(
-            manifest_names.len() == 55,
-            "manifest: expected 55 Point10 names, got {}",
+            manifest_names.len() == 56,
+            "manifest: expected 56 Point10 names, got {}",
             manifest_names.len()
         );
         check!(
@@ -1389,13 +1392,13 @@ mod tests {
         )
         .expect("parse docs/modules/modules.json");
         check!(
-            catalogue["counts"]["point10"].as_u64() == Some(55),
-            "catalogue: point10 count is {:?}, expected 55",
+            catalogue["counts"]["point10"].as_u64() == Some(56),
+            "catalogue: point10 count is {:?}, expected 56",
             catalogue["counts"]["point10"]
         );
         check!(
-            catalogue["counts"]["total"].as_u64() == Some(460),
-            "catalogue: total is {:?}, expected 460",
+            catalogue["counts"]["total"].as_u64() == Some(461),
+            "catalogue: total is {:?}, expected 461",
             catalogue["counts"]["total"]
         );
         let catalogue_modules = catalogue["modules"].as_array().expect("catalogue modules");
@@ -1449,7 +1452,7 @@ mod tests {
             "UI licence map: Spiky is missing from the exact CC BY-NC-SA 4.0 arm"
         );
         check!(
-            compact(&ui_model).contains("checked.len(), 55,"),
+            compact(&ui_model).contains("checked.len(), 56,"),
             "UI licence provenance test: expected count must move from 53 to 54"
         );
 

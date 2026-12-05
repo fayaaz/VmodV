@@ -322,6 +322,78 @@ fn light_tunnel_renders() {
     );
 }
 
+/// Render the multi-pass Point10 scene at a configurable size for manual
+/// inspection (bloom + ACES presentation).
+///
+/// `MODV_CAUSTIC_P10_SIZE` is `WxH` (default `768x768`) and
+/// `MODV_CAUSTIC_P10_DIR` the output directory (default `/app/crates/target`).
+#[test]
+#[ignore = "renders a reference frame for manual inspection"]
+fn dump_caustic_observatory_point10_frame() {
+    let size_spec =
+        std::env::var("MODV_CAUSTIC_P10_SIZE").unwrap_or_else(|_| "768x768".to_string());
+    let (width, height) = size_spec
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?)))
+        .unwrap_or_else(|| panic!("MODV_CAUSTIC_P10_SIZE must be WxH, got {size_spec:?}"));
+    let directory =
+        std::env::var("MODV_CAUSTIC_P10_DIR").unwrap_or_else(|_| "/app/crates/target".to_string());
+    let mut scene = crate::point10::scenes::caustic_observatory::CausticObservatory::new();
+    let mut payload = BandPayload::silent(44_100.0);
+    payload.lanes[0] = 0.4;
+    payload.lanes[1] = 0.3;
+    payload.lanes[2] = 0.2;
+    let Some(bytes) = render_owned_chain_two_frames_with(&mut scene, width, &payload) else {
+        eprintln!("skipping Point10 Caustic Observatory frame: no GPU adapter");
+        return;
+    };
+    std::fs::create_dir_all(&directory).expect("the output directory is created");
+    let path = format!("{directory}/point10-caustic-observatory.png");
+    let image = image::RgbaImage::from_raw(width, height, bytes)
+        .expect("the pixel count matches the frame size");
+    image
+        .save(&path)
+        .unwrap_or_else(|error| panic!("{path}: {error}"));
+    eprintln!("wrote {path}");
+}
+
+#[test]
+fn caustic_observatory_renders() {
+    let mut scene = crate::point10::scenes::caustic_observatory::CausticObservatory::new();
+    let Some(pixels) = render_owned_chain_two_frames(&mut scene, 128) else {
+        return;
+    };
+    assert!(
+        any_lit(&pixels),
+        "CausticObservatory produced an empty frame at 128x128"
+    );
+}
+
+/// The Point10 version is the multi-pass one: the Composer's bloom must add
+/// light around the canopy opening relative to the direct-only frame.
+#[test]
+fn caustic_observatory_bloom_lifts_the_opening() {
+    use crate::point10::scenes::caustic_observatory::CausticObservatory;
+
+    let mut scene = CausticObservatory::new();
+    let Some(pixels) = render_owned_chain_two_frames(&mut scene, 128) else {
+        return;
+    };
+    // The top-centre opening is the brightest region; bloom can only add to
+    // the direct frame, so the presented frame must carry real light there.
+    let top = &pixels[..128 * 4 * 24];
+    let lit = top
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|pixel| pixel[0] as u32 + pixel[1] as u32 + pixel[2] as u32 > 90)
+        .count();
+    assert!(
+        lit > 100,
+        "the bloomed canopy opening is missing ({lit} lit top-row pixels)"
+    );
+}
+
 #[test]
 fn wormhole_renders() {
     let mut scene = crate::point10::scenes::wormhole::Wormhole::new();

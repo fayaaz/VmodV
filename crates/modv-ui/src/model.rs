@@ -2594,6 +2594,9 @@ pub fn module_license(meta: &ModuleMetaView) -> &'static str {
                 "MIT (CodePen Water Ripple Effect with Audio / Filip Zrnzevic; see THIRD_PARTY_NOTICES.md)"
             }
             "Glyph Rain" => "MIT (PlayCanvas glyph-rain example; see THIRD_PARTY_NOTICES.md)",
+            "Caustic Observatory" => {
+                "MIT (mrdoob Codevember 2026 / 10 Caustic; see THIRD_PARTY_NOTICES.md)"
+            }
             // Visuals written for Point10; VmodV's own code is MIT.
             "Latent Backrooms" | "Particle Field" | "Spiral Particles" | "Waveform" => {
                 "MIT (first-party Point10 visual; see THIRD_PARTY_NOTICES.md)"
@@ -4377,6 +4380,7 @@ mod tests {
             check(name, "MIT", &[ncsa]);
         }
         check("Point10 Glyph Rain", "MIT", &[ncsa]);
+        check("Point10 Caustic Observatory", "MIT", &[ncsa]);
 
         // Original visuals made for Point10 (VmodV's MIT licence).
         for name in [
@@ -4390,7 +4394,7 @@ mod tests {
 
         assert_eq!(
             checked.len(),
-            55,
+            56,
             "every registered Point10 scene must have a provenance label"
         );
     }

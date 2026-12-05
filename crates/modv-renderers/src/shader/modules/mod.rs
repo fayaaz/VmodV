@@ -206,21 +206,75 @@ mod tests {
             !module.fragment_wgsl.to_ascii_lowercase().contains("fish"),
             "the port removes the fish from the source scene"
         );
-        // Camera stays planted on the glass bowl: no audio terms in the ray origin.
+        // The camera orbits the bowl at the Orbit Speed prop, never from audio.
+        let prop = |name: &str| module.props.iter().find(|prop| prop.name == name);
+        let orbit = prop("u_orbitSpeed").expect("u_orbitSpeed prop");
         assert!(
-            module.fragment_wgsl.contains("let ro = vec3<f32>(0.0,"),
-            "the camera must stay fixed on the bowl"
+            orbit.min <= 0.0 && orbit.max >= 0.5 && orbit.default > 0.0,
+            "u_orbitSpeed must offer a usable orbit range (got {}..{} default {})",
+            orbit.min,
+            orbit.max,
+            orbit.default
+        );
+        assert!(
+            module.fragment_wgsl.contains("props.u_orbitSpeed.x"),
+            "the Orbit Speed prop must feed the camera"
+        );
+        assert!(
+            module
+                .fragment_wgsl
+                .contains("let orbit = u.iTime * props.u_orbitSpeed.x;")
+                && module
+                    .fragment_wgsl
+                    .contains("let ro = vec3<f32>(sin(orbit)"),
+            "the camera must orbit the glass bowl"
         );
         assert!(
             !module.fragment_wgsl.contains("ro = ro +"),
             "audio must never move the camera"
         );
+        for name in [
+            "u_dispersion",
+            "u_glassThickness",
+            "u_reflections",
+            "u_shafts",
+        ] {
+            assert!(prop(name).is_some(), "missing {name} prop");
+        }
         assert!(
             module.fragment_wgsl.contains("props.u_quality.x"),
             "the quality prop must feed the raymarch"
         );
         validate_wgsl(&module.fragment_wgsl)
             .expect("Caustic Observatory WGSL must parse and validate");
+    }
+
+    /// The port keeps the upstream glass/dispersion/reflection/shaft
+    /// showpieces, not just the basic raymarch.
+    #[test]
+    fn caustic_observatory_keeps_the_upstream_gpu_showpieces() {
+        let modules = all_modules();
+        let wgsl = &modules
+            .iter()
+            .find(|module| module.name.as_ref() == "Caustic Observatory")
+            .expect("Caustic Observatory must be registered")
+            .fragment_wgsl;
+        for marker in [
+            "glassExit",
+            "glassTransmission",
+            "sp.dispersion",
+            "sp.thickness",
+            "shaftGlow",
+            "sparkle",
+            "motes",
+            "sp.reflections",
+        ] {
+            assert!(
+                wgsl.contains(marker),
+                "the port must keep its {marker} GPU feature"
+            );
+        }
+        validate_wgsl(wgsl).expect("the expanded showpieces must still validate");
     }
 
     #[test]

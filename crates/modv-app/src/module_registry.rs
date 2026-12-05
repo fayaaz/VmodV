@@ -62,9 +62,9 @@
 //! ## Registry parity
 //!
 //! The built-in registry covers the legacy Gallery set: 15 ported 2D modules,
-//! 55 Point10 scenes and 34 shader modules, plus the VmodV-only `Video` 2D
+//! 56 Point10 scenes and 34 shader modules, plus the VmodV-only `Video` 2D
 //! module, the VmodV-only `Caustic Observatory` shader and the 450 `.fs` shaders
-//! of the ISF corpus (555 total). Names match
+//! of the ISF corpus (556 total). Names match
 //! the JS registrations
 //! (`X Drips`, `Texture 2D`, `Grid Stretch`, …) so presets cross over
 //! unchanged. `module_registry_matches_the_legacy_manifest` compares this
@@ -139,6 +139,7 @@ use modv_renderers::point10::scenes::around_plus::AroundPlus;
 use modv_renderers::point10::scenes::attractor_particles::AttractorParticles;
 use modv_renderers::point10::scenes::blob_fade::BlobFade;
 use modv_renderers::point10::scenes::boxy::Boxy;
+use modv_renderers::point10::scenes::caustic_observatory::CausticObservatory;
 use modv_renderers::point10::scenes::cell_culture::CellCulture;
 use modv_renderers::point10::scenes::circle_crossover::CircleCrossover;
 use modv_renderers::point10::scenes::cloud_flight::CloudFlight;
@@ -443,6 +444,8 @@ pub enum Point10SceneKind {
     GravitySpectrum(GravitySpectrum),
     /// `Point10 Glyph Rain` (`scenes/glyph_rain.rs`) — VmodV-only effect.
     GlyphRain(GlyphRain),
+    /// `Point10 Caustic Observatory` (`scenes/caustic_observatory.rs`).
+    CausticObservatory(CausticObservatory),
 }
 
 impl Point10SceneKind {
@@ -533,6 +536,7 @@ impl Point10SceneKind {
             "Plane9 Waves of Sin" => Self::WavesOfSin(WavesOfSin::new()),
             "Plane9 Gravity Spectrum" => Self::GravitySpectrum(GravitySpectrum::new()),
             "Point10 Glyph Rain" => Self::GlyphRain(GlyphRain::new()),
+            "Point10 Caustic Observatory" => Self::CausticObservatory(CausticObservatory::new()),
             _ => return None,
         })
     }
@@ -600,6 +604,7 @@ impl Point10SceneKind {
             Self::WavesOfSin(scene) => scene.apply_props(|key| get(key)),
             Self::GravitySpectrum(scene) => scene.apply_props(|key| get(key)),
             Self::GlyphRain(scene) => scene.apply_props(|key| get(key)),
+            Self::CausticObservatory(scene) => scene.apply_props(|key| get(key)),
         }
     }
 }
@@ -687,6 +692,7 @@ impl Point10Scene for Point10SceneKind {
             Self::WavesOfSin(scene) => scene.name(),
             Self::GravitySpectrum(scene) => scene.name(),
             Self::GlyphRain(scene) => scene.name(),
+            Self::CausticObservatory(scene) => scene.name(),
         }
     }
 
@@ -747,6 +753,7 @@ impl Point10Scene for Point10SceneKind {
             Self::WavesOfSin(scene) => scene.init(ctx),
             Self::GravitySpectrum(scene) => scene.init(ctx),
             Self::GlyphRain(scene) => scene.init(ctx),
+            Self::CausticObservatory(scene) => scene.init(ctx),
         }
     }
 
@@ -807,6 +814,7 @@ impl Point10Scene for Point10SceneKind {
             Self::WavesOfSin(scene) => scene.resize(width, height),
             Self::GravitySpectrum(scene) => scene.resize(width, height),
             Self::GlyphRain(scene) => scene.resize(width, height),
+            Self::CausticObservatory(scene) => scene.resize(width, height),
         }
     }
 
@@ -867,6 +875,7 @@ impl Point10Scene for Point10SceneKind {
             Self::WavesOfSin(scene) => scene.update(dt, audio),
             Self::GravitySpectrum(scene) => scene.update(dt, audio),
             Self::GlyphRain(scene) => scene.update(dt, audio),
+            Self::CausticObservatory(scene) => scene.update(dt, audio),
         }
     }
 
@@ -931,6 +940,7 @@ impl Point10Scene for Point10SceneKind {
             Self::WavesOfSin(scene) => scene.render(encoder, target),
             Self::GravitySpectrum(scene) => scene.render(encoder, target),
             Self::GlyphRain(scene) => scene.render(encoder, target),
+            Self::CausticObservatory(scene) => scene.render(encoder, target),
         }
     }
 
@@ -991,6 +1001,7 @@ impl Point10Scene for Point10SceneKind {
             Self::WavesOfSin(scene) => scene.dispose(),
             Self::GravitySpectrum(scene) => scene.dispose(),
             Self::GlyphRain(scene) => scene.dispose(),
+            Self::CausticObservatory(scene) => scene.dispose(),
         }
     }
 
@@ -1051,6 +1062,7 @@ impl Point10Scene for Point10SceneKind {
             Self::WavesOfSin(scene) => scene.props(),
             Self::GravitySpectrum(scene) => scene.props(),
             Self::GlyphRain(scene) => scene.props(),
+            Self::CausticObservatory(scene) => scene.props(),
         }
     }
 
@@ -1111,6 +1123,7 @@ impl Point10Scene for Point10SceneKind {
             Self::WavesOfSin(scene) => scene.meta(),
             Self::GravitySpectrum(scene) => scene.meta(),
             Self::GlyphRain(scene) => scene.meta(),
+            Self::CausticObservatory(scene) => scene.meta(),
         }
     }
 }
@@ -3027,7 +3040,7 @@ mod tests {
         }
 
         // Built-in shader + 2D + Point10 definitions, all unique.
-        assert_eq!(map.len(), 34 + 16 + 55, "built-in shader + 2D + Point10");
+        assert_eq!(map.len(), 34 + 16 + 56, "built-in shader + 2D + Point10");
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["type"], json!("float"));
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["min"], json!(0.01));
     }
@@ -3049,7 +3062,7 @@ mod tests {
         assert_eq!(registry.kind("Point10 Not A Scene"), None);
         assert_eq!(
             registry.point10_definitions().len(),
-            55,
+            56,
             "Point10 scene definitions"
         );
     }
@@ -3114,6 +3127,7 @@ mod tests {
                 "Plane9 Cloud Flight",
                 "Plane9 Spiky",
                 "Plane9 Evil Box",
+                "Point10 Caustic Observatory",
                 "Plane9 Music Waves",
                 "Plane9 Hypno Toad",
                 "Plane9 Cell Culture",
@@ -4407,7 +4421,7 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            34 + 16 + 55 + 450 + milkdrop_count,
+            34 + 16 + 56 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
     }
@@ -4483,12 +4497,12 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            34 + 16 + 55 + 450 + milkdrop_count,
+            34 + 16 + 56 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
         assert_eq!(
             manifest["counts"]["total"].as_u64(),
-            Some(555),
+            Some(556),
             "manifest total"
         );
     }

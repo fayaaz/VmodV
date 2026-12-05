@@ -1171,6 +1171,7 @@ fn plane9_rename_preserves_aliases_loading_parity_and_licences() {
         "Hollow Cube Layers",
         "Hollow Cube Blur",
         "Glyph Rain",
+        "Caustic Observatory",
     ];
 
     let mut failures = Vec::new();
@@ -1201,8 +1202,8 @@ fn plane9_rename_preserves_aliases_loading_parity_and_licences() {
 
     // A — the thirty-six Plane9 ports use the prefix; the other nineteen stay.
     check!(
-        scene_names.len() == 55,
-        "A: expected 55 scenes, got {}",
+        scene_names.len() == 56,
+        "A: expected 56 scenes, got {}",
         scene_names.len()
     );
     check!(
@@ -1432,8 +1433,8 @@ fn plane9_rename_preserves_aliases_loading_parity_and_licences() {
         .map(|name| name.as_str().expect("module name").to_string())
         .collect();
     let mut manifest_mismatches = Vec::new();
-    if manifest_names.len() != 55 {
-        manifest_mismatches.push(format!("expected 55 names, got {}", manifest_names.len()));
+    if manifest_names.len() != 56 {
+        manifest_mismatches.push(format!("expected 56 names, got {}", manifest_names.len()));
     }
     for (suffix, _) in RENAMED {
         let old_name = format!("Point10 {suffix}");
@@ -1689,8 +1690,8 @@ fn plane9_batch_ten_registry_provenance_catalogue_and_gpu_contract() {
     let names: Vec<&str> = scenes.iter().map(|scene| scene.name()).collect();
     let unique_names: BTreeSet<&str> = names.iter().copied().collect();
     check!(
-        scenes.len() == 55,
-        "roster: expected 55 scenes, got {}",
+        scenes.len() == 56,
+        "roster: expected 56 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -1772,8 +1773,8 @@ fn plane9_batch_ten_registry_provenance_catalogue_and_gpu_contract() {
 
     let registry = ModuleRegistry::builtin();
     check!(
-        registry.point10_definitions().len() == 55,
-        "ModuleRegistry: expected 55 Point10 definitions, got {}",
+        registry.point10_definitions().len() == 56,
+        "ModuleRegistry: expected 56 Point10 definitions, got {}",
         registry.point10_definitions().len()
     );
     for (suffix, _) in PRESETS {
@@ -1800,13 +1801,13 @@ fn plane9_batch_ten_registry_provenance_catalogue_and_gpu_contract() {
         serde_json::from_str(include_str!("../../../tests/fixtures/module-parity.json"))
             .expect("the parity manifest is valid JSON");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(55),
-        "manifest: point10 count is {:?}, expected 55",
+        manifest["counts"]["point10"].as_u64() == Some(56),
+        "manifest: point10 count is {:?}, expected 56",
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(555),
-        "manifest: total is {:?}, expected 555",
+        manifest["counts"]["total"].as_u64() == Some(556),
+        "manifest: total is {:?}, expected 556",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -1816,8 +1817,8 @@ fn plane9_batch_ten_registry_provenance_catalogue_and_gpu_contract() {
         .map(|name| name.as_str().expect("manifest module name"))
         .collect();
     check!(
-        manifest_names.len() == 55,
-        "manifest: expected 55 Point10 names, got {}",
+        manifest_names.len() == 56,
+        "manifest: expected 56 Point10 names, got {}",
         manifest_names.len()
     );
     for (suffix, _) in PRESETS {
@@ -1849,13 +1850,13 @@ fn plane9_batch_ten_registry_provenance_catalogue_and_gpu_contract() {
         "docs/modules/previews.json does not match the preview projection of build_document()"
     );
     check!(
-        generated["counts"]["point10"].as_u64() == Some(55),
-        "catalogue: point10 count is {:?}, expected 55",
+        generated["counts"]["point10"].as_u64() == Some(56),
+        "catalogue: point10 count is {:?}, expected 56",
         generated["counts"]["point10"]
     );
     check!(
-        generated["counts"]["total"].as_u64() == Some(555),
-        "catalogue: total is {:?}, expected 555",
+        generated["counts"]["total"].as_u64() == Some(556),
+        "catalogue: total is {:?}, expected 556",
         generated["counts"]["total"]
     );
     let modules = generated["modules"]
@@ -1957,8 +1958,8 @@ fn plane9_batch_two_seven_registry_provenance_catalogue_and_gpu_contract() {
     let names: Vec<&str> = scenes.iter().map(|scene| scene.name()).collect();
     let unique_names: BTreeSet<&str> = names.iter().copied().collect();
     check!(
-        scenes.len() == 55,
-        "roster: expected 55 scenes, got {}",
+        scenes.len() == 56,
+        "roster: expected 56 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -2058,8 +2059,8 @@ fn plane9_batch_two_seven_registry_provenance_catalogue_and_gpu_contract() {
 
     let registry = ModuleRegistry::builtin();
     check!(
-        registry.point10_definitions().len() == 55,
-        "ModuleRegistry: expected 55 Point10 definitions, got {}",
+        registry.point10_definitions().len() == 56,
+        "ModuleRegistry: expected 56 Point10 definitions, got {}",
         registry.point10_definitions().len()
     );
     for (suffix, _) in PRESETS {
@@ -2102,13 +2103,13 @@ fn plane9_batch_two_seven_registry_provenance_catalogue_and_gpu_contract() {
         serde_json::from_str(include_str!("../../../tests/fixtures/module-parity.json"))
             .expect("the parity manifest is valid JSON");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(55),
-        "manifest: point10 count is {:?}, expected 55",
+        manifest["counts"]["point10"].as_u64() == Some(56),
+        "manifest: point10 count is {:?}, expected 56",
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(555),
-        "manifest: total is {:?}, expected 555",
+        manifest["counts"]["total"].as_u64() == Some(556),
+        "manifest: total is {:?}, expected 556",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -2118,8 +2119,8 @@ fn plane9_batch_two_seven_registry_provenance_catalogue_and_gpu_contract() {
         .map(|name| name.as_str().expect("manifest module name"))
         .collect();
     check!(
-        manifest_names.len() == 55,
-        "manifest: expected 55 Point10 names, got {}",
+        manifest_names.len() == 56,
+        "manifest: expected 56 Point10 names, got {}",
         manifest_names.len()
     );
     let unique_manifest_names: BTreeSet<&str> = manifest_names.iter().copied().collect();
@@ -2156,13 +2157,13 @@ fn plane9_batch_two_seven_registry_provenance_catalogue_and_gpu_contract() {
         "docs/modules/previews.json does not match the preview projection of build_document()"
     );
     check!(
-        generated["counts"]["point10"].as_u64() == Some(55),
-        "catalogue: point10 count is {:?}, expected 55",
+        generated["counts"]["point10"].as_u64() == Some(56),
+        "catalogue: point10 count is {:?}, expected 56",
         generated["counts"]["point10"]
     );
     check!(
-        generated["counts"]["total"].as_u64() == Some(555),
-        "catalogue: total is {:?}, expected 555",
+        generated["counts"]["total"].as_u64() == Some(556),
+        "catalogue: total is {:?}, expected 556",
         generated["counts"]["total"]
     );
     let modules = generated["modules"]
@@ -2832,7 +2833,7 @@ fn plane9_effect_rename_preserves_registry_aliases_metadata_licences_and_catalog
     check!(
         generated["counts"]["shader"].as_u64() == Some(34)
             && generated["counts"]["isf"].as_u64() == Some(450)
-            && generated["counts"]["total"].as_u64() == Some(555),
+            && generated["counts"]["total"].as_u64() == Some(556),
         "G: generated catalogue shader/ISF/total counts changed"
     );
 
