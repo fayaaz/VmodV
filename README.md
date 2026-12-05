@@ -76,7 +76,10 @@ or run `./VmodV-*.AppImage --appimage-extract-and-run`.
 **Debian/Ubuntu** (`.deb`, declares its runtime dependencies):
 
 ```bash
-sudo apt install ./VmodV-*-amd64.deb
+# Intel / AMD
+sudo apt install ./VmodV-*-amd64*.deb
+# ARM64
+sudo apt install ./VmodV-*-arm64*.deb
 modv
 ```
 
@@ -127,7 +130,7 @@ The host only needs Docker (with Buildx) and make — Rust, cargo and all build
 dependencies live in the Docker toolchain image.
 
 ```bash
-make build            # VmodV AppImage (native arch) + amd64 .deb in dist/
+make build            # VmodV AppImage + .deb, both native arch, in dist/
 make appimage        # AppImage only (native x86_64 or aarch64)
 make vmodv-deb       # .deb only (runs vmodv-deb-check.sh)
 make vmodv-deb-check # re-check an existing .deb
@@ -147,10 +150,14 @@ Artifacts:
 - `dist/VmodV-<version>-x86_64.AppImage`
 - `dist/VmodV-<version>-aarch64.AppImage`
 - `dist/VmodV-<version>-amd64.deb`
+- `dist/VmodV-<version>-arm64.deb`
 
-The AppImage is built natively for the build host's architecture (`x86_64` or
-`aarch64`); CI and releases build both, with the arm64 AppImage produced on
-GitHub's `ubuntu-24.04-arm` runner. The `.deb` remains amd64-only.
+Both installers are built natively for the build host's architecture
+(`x86_64`/`amd64` or `aarch64`/`arm64`); CI and releases build both, with the
+arm64 artifacts produced on GitHub's `ubuntu-24.04-arm` runner. Release `.deb`s
+carry a per-Ubuntu suffix on both architectures, e.g.
+`VmodV-<version>-amd64-ubuntu24.04.deb` and
+`VmodV-<version>-arm64-ubuntu24.04.deb`.
 
 ## Development
 

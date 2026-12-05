@@ -1,6 +1,6 @@
 Package: vmodv
 Version: @VERSION@
-Architecture: amd64
+Architecture: @ARCH@
 Installed-Size: @INSTALLED_SIZE@
 Maintainer: VmodV <vmodv@users.noreply.github.com>
 Section: sound

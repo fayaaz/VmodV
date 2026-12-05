@@ -12,6 +12,9 @@
 # usr/share/doc/vmodv/THIRD_PARTY_NOTICES.md: the package's own licence and
 # Point10 / CC BY-NC-SA attribution travel with it.
 #
+# The package architecture follows the build host: x86_64/amd64 -> amd64 and
+# aarch64/arm64 -> arm64. DEB_ARCH may be set to assert the expected token.
+#
 # Modes
 #   real (default)  cargo build + stage + dpkg-deb + tools/vmodv-deb-check.sh.
 #                   DEB_SUFFIX from the environment is appended to the artifact
@@ -73,18 +76,31 @@ done
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ELF_MACHINE="$SCRIPT_DIR/elf-machine.sh"
 
-# `.deb` packaging is amd64-only (the release matrix and dpkg architecture are
-# fixed), so reject a non-amd64 host before staging or building. Non-amd64
-# hosts get the native AppImage from `make build`.
+# `.deb` packaging is native per architecture: x86_64 hosts produce amd64
+# packages and aarch64 hosts produce arm64 packages. Reject any other host
+# before staging or building; unsupported hosts get the native AppImage from
+# `make build`.
 HOST_ARCH=$(uname -m)
+REQUESTED_DEB_ARCH="${DEB_ARCH:-}"
 case "$HOST_ARCH" in
-    x86_64 | amd64) ;;
+    x86_64 | amd64)
+        DEB_ARCH=amd64
+        TARGET_MACHINE=x86_64
+        ;;
+    aarch64 | arm64)
+        DEB_ARCH=arm64
+        TARGET_MACHINE=aarch64
+        ;;
     *)
-        echo "error: .deb packages are amd64-only, but this host is $HOST_ARCH." >&2
-        echo "       Use the native AppImage (make appimage) or run this in an x86_64 container." >&2
+        echo "error: .deb packages support amd64 (x86_64) and arm64 (aarch64) hosts, but this host is $HOST_ARCH." >&2
+        echo "       Use the native AppImage (make appimage) or run this in a supported container." >&2
         exit 1
         ;;
 esac
+if [ -n "$REQUESTED_DEB_ARCH" ] && [ "$REQUESTED_DEB_ARCH" != "$DEB_ARCH" ]; then
+    echo "error: DEB_ARCH=$REQUESTED_DEB_ARCH does not match this $HOST_ARCH host (expected $DEB_ARCH)." >&2
+    exit 1
+fi
 
 BINARY="${BINARY:-${CARGO_TARGET_DIR:-$ROOT/crates/target}/release/modv}"
 DIST="${DIST_ARG:-${DIST_DIR:-$ROOT/dist}}"
@@ -95,7 +111,7 @@ esac
 VERSION="${VERSION_ARG:-${APP_VERSION:-${VMODV_VERSION:-$(bash "$ROOT/tools/version.sh")}}}"
 SUFFIX="${SUFFIX_ARG:-${DEB_SUFFIX:-}}"
 
-PKG="VmodV-$VERSION-amd64$SUFFIX"
+PKG="VmodV-$VERSION-$DEB_ARCH$SUFFIX"
 PKGROOT="$DIST/$PKG"
 DEB="$DIST/$PKG.deb"
 
@@ -135,8 +151,8 @@ if ! BINARY_MACHINE=$(bash "$ELF_MACHINE" "$BINARY"); then
     echo "error: cannot read the ELF machine of $BINARY (tools/elf-machine.sh failed)" >&2
     exit 1
 fi
-if [ "$BINARY_MACHINE" != "x86_64" ]; then
-    echo "error: $BINARY is '$BINARY_MACHINE', but the .deb is amd64-only (needs x86_64)" >&2
+if [ "$BINARY_MACHINE" != "$TARGET_MACHINE" ]; then
+    echo "error: $BINARY is '$BINARY_MACHINE', but this $HOST_ARCH host builds a $DEB_ARCH .deb (needs $TARGET_MACHINE)" >&2
     exit 1
 fi
 
@@ -181,7 +197,9 @@ INSTALLED_KIB=$(du -sk "$PKGROOT/usr" | cut -f1)
 # t64 Debian/Ubuntu packages provide the legacy libasound2 / libpipewire-0.3-0 /
 # libglib2.0-0 names, so the manifest keeps those for compatibility across
 # Debian 12 and trixie/Ubuntu 24.04+.
-sed -e "s/@VERSION@/$VERSION/g" -e "s/@INSTALLED_SIZE@/$INSTALLED_KIB/g" \
+sed -e "s/@VERSION@/$VERSION/g" \
+    -e "s/@INSTALLED_SIZE@/$INSTALLED_KIB/g" \
+    -e "s/@ARCH@/$DEB_ARCH/g" \
     "$ROOT/packaging/vmodv/vmodv.control" >"$PKGROOT/DEBIAN/control"
 chmod 0644 "$PKGROOT/DEBIAN/control"
 
@@ -197,7 +215,8 @@ if [ "$DRY_RUN" -eq 0 ]; then
     rm -rf "$PKGROOT"
 
     if [ -f "$ROOT/tools/vmodv-deb-check.sh" ]; then
-        ROOT="$ROOT" DIST_DIR="$DIST" APP_VERSION="$VERSION" DEB_SUFFIX="$SUFFIX" \
+        ROOT="$ROOT" DIST_DIR="$DIST" APP_VERSION="$VERSION" \
+            DEB_ARCH="$DEB_ARCH" DEB_SUFFIX="$SUFFIX" \
             bash "$ROOT/tools/vmodv-deb-check.sh"
     fi
     echo "VmodV .deb: $DEB ($(du -h "$DEB" | cut -f1))"

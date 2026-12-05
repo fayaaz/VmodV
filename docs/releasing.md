@@ -36,7 +36,8 @@ Merge commits are ignored.
      out even when no artifact was built.
 3. Each artifact is produced **once** by its own job — `build-appimage`
    (native x86_64 and aarch64 legs), `windows-portable`, `macos-portable`
-   (both architectures) and `linux-debs` (four Ubuntu bases, amd64-only) — and
+   (both architectures) and `linux-debs` (four Ubuntu bases on amd64 and
+   arm64, built on native runners) — and
    uploaded as a workflow artifact.
    A separate `attach-*` job waits for the release and for that one build:
    when the build succeeds it downloads the artifact and runs
@@ -124,7 +125,7 @@ untagged-repository error path.
 
 The pacstall repository is maintained separately in
 [`fayaaz/pacstall-repo`](https://github.com/fayaaz/pacstall-repo). After a
-release attaches the amd64 `.deb` and the arm64 AppImage, bump the pinned
+release attaches the amd64 and arm64 `.deb`s and the arm64 AppImage, bump the pinned
 `vmodv` recipe there and commit it in that repository:
 
 ```bash

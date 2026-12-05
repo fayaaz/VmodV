@@ -661,12 +661,13 @@ jobs:
           retention-days: 7
           compression-level: 0
 
-  # Build one host-dependent .deb per supported Ubuntu base. Kept separate
-  # from the release job so a slow or flaky Ubuntu leg cannot delay tagging:
-  # the debs are attached after the release already exists.
+  # Build one host-dependent .deb per supported Ubuntu base on each native
+  # architecture: amd64 on x86_64 runners and arm64 on GitHub's arm64 runners.
+  # Kept separate from the release job so a slow or flaky Ubuntu leg cannot
+  # delay tagging: the debs are attached after the release already exists.
   linux-debs:
-    name: Build Ubuntu .deb (${{ matrix.image }})
-    runs-on: ubuntu-latest
+    name: Build Ubuntu .deb (${{ matrix.image }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     needs: version
     if: ${{ needs.version.outputs.should_release == 'true' }}
     timeout-minutes: 90
@@ -676,24 +677,57 @@ jobs:
         include:
           - image: ubuntu:24.04
             suffix: -ubuntu24.04
-            cache_scope: ubuntu-24-04
-            name: vmodv-deb-ubuntu24.04
+            cache_scope: ubuntu-24-04-amd64
+            arch: amd64
+            runner: ubuntu-latest
+            name: vmodv-deb-ubuntu24.04-amd64
+          - image: ubuntu:24.04
+            suffix: -ubuntu24.04
+            cache_scope: ubuntu-24-04-arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            name: vmodv-deb-ubuntu24.04-arm64
           - image: ubuntu:26.04
             suffix: -ubuntu26.04
-            cache_scope: ubuntu-26-04
-            name: vmodv-deb-ubuntu26.04
+            cache_scope: ubuntu-26-04-amd64
+            arch: amd64
+            runner: ubuntu-latest
+            name: vmodv-deb-ubuntu26.04-amd64
+          - image: ubuntu:26.04
+            suffix: -ubuntu26.04
+            cache_scope: ubuntu-26-04-arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            name: vmodv-deb-ubuntu26.04-arm64
           - image: ubuntu:26.10
             suffix: -ubuntu26.10
-            cache_scope: ubuntu-26-10
-            name: vmodv-deb-ubuntu26.10
+            cache_scope: ubuntu-26-10-amd64
+            arch: amd64
+            runner: ubuntu-latest
+            name: vmodv-deb-ubuntu26.10-amd64
+          - image: ubuntu:26.10
+            suffix: -ubuntu26.10
+            cache_scope: ubuntu-26-10-arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            name: vmodv-deb-ubuntu26.10-arm64
           - image: ubuntu:devel
             suffix: -ubuntudevel
-            cache_scope: ubuntu-devel
-            name: vmodv-deb-ubuntudevel
+            cache_scope: ubuntu-devel-amd64
+            arch: amd64
+            runner: ubuntu-latest
+            name: vmodv-deb-ubuntudevel-amd64
+          - image: ubuntu:devel
+            suffix: -ubuntudevel
+            cache_scope: ubuntu-devel-arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            name: vmodv-deb-ubuntudevel-arm64
     env:
       VERSION: ${{ needs.version.outputs.version }}
-      # Each Ubuntu base has its own layer stack, so scope its toolchain cache
-      # separately; `make vmodv-deb` builds the image through `docker-rust`.
+      # Each Ubuntu base and architecture has its own layer stack, so scope its
+      # toolchain cache separately; `make vmodv-deb` builds the image through
+      # `docker-rust`.
       DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain-${{ matrix.cache_scope }} --cache-to type=gha,mode=max,scope=rust-toolchain-${{ matrix.cache_scope }}
     steps:
       - name: Checkout
@@ -707,8 +741,9 @@ jobs:
           path: |
             .cargo-cache
             crates/target
-          key: ${{ runner.os }}-release-cargo-${{ hashFiles('crates/Cargo.lock') }}
+          key: ${{ runner.os }}-release-${{ matrix.arch }}-cargo-${{ hashFiles('crates/Cargo.lock') }}
           restore-keys: |
+            ${{ runner.os }}-release-${{ matrix.arch }}-cargo-
             ${{ runner.os }}-release-cargo-
 
       - name: Prepare Linux runner
@@ -721,7 +756,7 @@ jobs:
       # the GHA cache args from DOCKER_BUILD_ARGS above; no separate uncached
       # `docker build` step is needed.
       - name: Build Ubuntu .deb
-        run: make vmodv-deb BASE_IMAGE="${{ matrix.image }}"
+        run: make vmodv-deb BASE_IMAGE="${{ matrix.image }}" DEB_ARCH="${{ matrix.arch }}"
         env:
           VMODV_VERSION: ${{ env.VERSION }}
           DEB_SUFFIX: ${{ matrix.suffix }}
@@ -738,8 +773,8 @@ jobs:
   publish-debs:
     name: Publish Ubuntu .debs
     # The release job tags the commit and creates the draft; this job attaches
-    # only the four per-Ubuntu .debs once the draft exists, so a slow Ubuntu
-    # leg cannot block tagging or publication.
+    # only the per-Ubuntu .debs (four bases on amd64 and arm64) once the draft
+    # exists, so a slow Ubuntu leg cannot block tagging or publication.
     runs-on: ubuntu-latest
     needs: [version, release, linux-debs]
     if: ${{ needs.version.outputs.should_release == 'true' }}

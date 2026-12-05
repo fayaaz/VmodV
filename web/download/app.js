@@ -26,24 +26,44 @@ const LINUX_APPIMAGE = [
 
 const LINUX_DEB = [
   {
-    label: 'Ubuntu 24.04 (.deb)',
-    detail: 'Noble — amd64',
+    label: 'Ubuntu 24.04 (.deb, amd64)',
+    detail: 'Noble — Intel / AMD',
     match: name => name.includes('-amd64-ubuntu24.04.deb'),
   },
   {
-    label: 'Ubuntu 26.04 (.deb)',
-    detail: 'amd64',
+    label: 'Ubuntu 24.04 (.deb, arm64)',
+    detail: 'Noble — ARM64',
+    match: name => name.includes('-arm64-ubuntu24.04.deb'),
+  },
+  {
+    label: 'Ubuntu 26.04 (.deb, amd64)',
+    detail: 'Intel / AMD',
     match: name => name.includes('-amd64-ubuntu26.04.deb'),
   },
   {
-    label: 'Ubuntu 26.10 (.deb)',
-    detail: 'amd64',
+    label: 'Ubuntu 26.04 (.deb, arm64)',
+    detail: 'ARM64',
+    match: name => name.includes('-arm64-ubuntu26.04.deb'),
+  },
+  {
+    label: 'Ubuntu 26.10 (.deb, amd64)',
+    detail: 'Intel / AMD',
     match: name => name.includes('-amd64-ubuntu26.10.deb'),
   },
   {
-    label: 'Ubuntu devel (.deb)',
-    detail: 'amd64 — development release',
+    label: 'Ubuntu 26.10 (.deb, arm64)',
+    detail: 'ARM64',
+    match: name => name.includes('-arm64-ubuntu26.10.deb'),
+  },
+  {
+    label: 'Ubuntu devel (.deb, amd64)',
+    detail: 'Intel / AMD — development release',
     match: name => name.includes('-amd64-ubuntudevel.deb'),
+  },
+  {
+    label: 'Ubuntu devel (.deb, arm64)',
+    detail: 'ARM64 — development release',
+    match: name => name.includes('-arm64-ubuntudevel.deb'),
   },
 ];
 

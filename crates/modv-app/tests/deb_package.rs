@@ -3,9 +3,12 @@
 //!
 //! One generic `VmodV-<version>-amd64.deb` cannot be assumed to work on every
 //! Ubuntu release: the release must build one `.deb` per supported Ubuntu base
-//! and give each a distinct suffix so four artifacts can coexist on a single
+//! and give each a distinct suffix so the artifacts can coexist on a single
 //! GitHub release. The default unsuffixed `.deb` is retired — the release
-//! publishes the AppImage plus the four Ubuntu debs.
+//! publishes the AppImage plus the Ubuntu debs. Both Debian architectures are
+//! supported: `amd64` from an x86_64 host and `arm64` from an aarch64 host
+//! (GitHub's `ubuntu-24.04-arm` runner). Each Ubuntu base therefore gets two
+//! artifacts, eight in total.
 //!
 //! ## The `tools/vmodv-deb.sh --dry-run` contract enforced here
 //!
@@ -26,11 +29,13 @@
 //!                        real mode also reads DEB_SUFFIX from the environment
 //! ```
 //!
-//! The artifact name is `VmodV-<version>-amd64<suffix>.deb`. Thus
+//! The artifact name is `VmodV-<version>-<arch><suffix>.deb`, where `<arch>` is
+//! `amd64` on an x86_64 host and `arm64` on an aarch64 host. Thus
 //! `--version 9.9.9 --suffix -ubuntu26.04` produces
-//! `VmodV-9.9.9-amd64-ubuntu26.04.deb`. **Dry-run stdout must contain that
-//! exact name** plus a short summary (staged file count / installed size) so a
-//! caller can assert which artifact would be built.
+//! `VmodV-9.9.9-amd64-ubuntu26.04.deb` on x86_64 and
+//! `VmodV-9.9.9-arm64-ubuntu26.04.deb` on aarch64. **Dry-run stdout must
+//! contain that exact name** plus a short summary (staged file count /
+//! installed size) so a caller can assert which artifact would be built.
 //!
 //! A dry run stages a package tree under `--dist` from `--project-root`'s
 //! `packaging/vmodv/*`, `resources/*`, `LICENSE` and
@@ -61,19 +66,22 @@
 //! `Point10` and `CC BY-NC-SA` markers; the AppImage checker also has behavioural
 //! coverage in `appimage_bundle.rs`.
 //!
-//! ## amd64-only `.deb` architecture guards (slug `REL-06`)
+//! ## Native `.deb` architecture guards (slug `REL-06`)
 //!
-//! `tools/vmodv-deb.sh` must reject non-x86_64/amd64 hosts before building and
-//! validate the ELF machine of any provided or built binary, including in
+//! `tools/vmodv-deb.sh` supports x86_64/amd64 and aarch64/arm64 hosts, rejects
+//! any other host before building, and validates the ELF machine of any
+//! provided or built binary against the host architecture, including in
 //! `--dry-run --binary FILE` mode. `tools/elf-machine.sh FILE` is the shared,
 //! std-only header reader used by the producer and checker; it prints `x86_64`,
 //! `aarch64` or `unknown` for an ELF file and exits non-zero for missing or
 //! non-ELF input. `tools/vmodv-deb-check.sh` must inspect the extracted
-//! `usr/lib/vmodv/modv` and require `x86_64`, rather than trusting the package's
-//! `Architecture: amd64` metadata alone.
+//! `usr/lib/vmodv/modv` and require the machine matching its `Architecture`
+//! field (`amd64` -> `x86_64`, `arm64` -> `aarch64`), rather than trusting the
+//! package metadata alone.
 //!
-//! `make build` must select only the native AppImage on non-amd64 hosts, while
-//! an explicit `make vmodv-deb` still reaches the script and fails fast.
+//! `make build` must select the native `.deb` on both amd64 and arm64 hosts,
+//! while unsupported hosts build only the AppImage and an explicit
+//! `make vmodv-deb` still reaches the script and fails fast.
 //!
 //! Run with:
 //!
@@ -107,7 +115,8 @@ const FAKE_THIRD_PARTY_NOTICES: &str =
     "VmodV third-party notices\nPoint10 material is licensed under CC BY-NC-SA.\n";
 
 /// The 12 host runtime dependencies in `packaging/vmodv/vmodv.control` and in
-/// `tools/vmodv-deb-check.sh`. One list serves Debian and every Ubuntu leg.
+/// `tools/vmodv-deb-check.sh`. One list serves Debian, every Ubuntu base and
+/// both architectures.
 const DEPENDS_NAMES: [&str; 12] = [
     "libc6",
     "libasound2",
@@ -123,12 +132,17 @@ const DEPENDS_NAMES: [&str; 12] = [
     "gstreamer1.0-pipewire",
 ];
 
-/// (base image, artifact suffix) for every leg of the `linux-debs` matrix.
-const DEB_MATRIX: [(&str, &str); 4] = [
-    ("ubuntu:24.04", "-ubuntu24.04"),
-    ("ubuntu:26.04", "-ubuntu26.04"),
-    ("ubuntu:26.10", "-ubuntu26.10"),
-    ("ubuntu:devel", "-ubuntudevel"),
+/// (base image, artifact suffix, Debian architecture, runner) for every leg of
+/// the `linux-debs` matrix: four Ubuntu bases on each native architecture.
+const DEB_MATRIX: [(&str, &str, &str, &str); 8] = [
+    ("ubuntu:24.04", "-ubuntu24.04", "amd64", "ubuntu-latest"),
+    ("ubuntu:24.04", "-ubuntu24.04", "arm64", "ubuntu-24.04-arm"),
+    ("ubuntu:26.04", "-ubuntu26.04", "amd64", "ubuntu-latest"),
+    ("ubuntu:26.04", "-ubuntu26.04", "arm64", "ubuntu-24.04-arm"),
+    ("ubuntu:26.10", "-ubuntu26.10", "amd64", "ubuntu-latest"),
+    ("ubuntu:26.10", "-ubuntu26.10", "arm64", "ubuntu-24.04-arm"),
+    ("ubuntu:devel", "-ubuntudevel", "amd64", "ubuntu-latest"),
+    ("ubuntu:devel", "-ubuntudevel", "arm64", "ubuntu-24.04-arm"),
 ];
 
 /// A stand-in for `cargo` / `dpkg-deb`: records every invocation, so a dry run
@@ -311,6 +325,35 @@ fn needs_line(block: &str) -> String {
         .to_string()
 }
 
+/// Split a job's `matrix.include` entries so each `- image:` block can be
+/// inspected as a unit. Indentation ends the matrix at the next top-level key.
+fn matrix_include_entries(job: &str) -> Vec<String> {
+    let mut entries = Vec::new();
+    let mut current: Option<String> = None;
+    for line in job.lines() {
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if trimmed.starts_with("- image:") {
+            if let Some(entry) = current.take() {
+                entries.push(entry);
+            }
+            current = Some(trimmed.to_string());
+        } else if current.is_some() {
+            if indent <= 4 && !trimmed.is_empty() {
+                entries.push(current.take().expect("current entry was just checked"));
+            } else {
+                let entry = current.as_mut().expect("current entry was just checked");
+                entry.push('\n');
+                entry.push_str(trimmed);
+            }
+        }
+    }
+    if let Some(entry) = current {
+        entries.push(entry);
+    }
+    entries
+}
+
 #[test]
 fn deb_script_advertises_the_dry_run_contract() {
     let script = repo_root().join("tools/vmodv-deb.sh");
@@ -329,14 +372,15 @@ fn deb_script_advertises_the_dry_run_contract() {
 }
 
 /// Build the minimal fake project used by the `.deb` dry-run tests and invoke
-/// the producer without cargo, dpkg-deb or the checker.
+/// the producer without cargo, dpkg-deb or the checker. Uses an x86_64 host and
+/// an x86_64 ELF stub by default.
 fn stage_deb_dry_run(base: &Path) -> Output {
-    stage_deb_dry_run_with_path_prefix(base, None)
+    stage_deb_dry_run_for(base, 0x003e, None)
 }
 
-/// Variant that puts an additional directory (for example an architecture
-/// `uname` shim) ahead of the forbidden cargo/dpkg-deb shims.
-fn stage_deb_dry_run_with_path_prefix(base: &Path, path_prefix: Option<&Path>) -> Output {
+/// Variant that stages an ELF stub for `elf_machine` and, when `host_machine`
+/// is set, shadows `uname -m` ahead of the forbidden cargo/dpkg-deb shims.
+fn stage_deb_dry_run_for(base: &Path, elf_machine: u16, host_machine: Option<&str>) -> Output {
     let repo_root = repo_root();
 
     // Minimal fake `--project-root`: the real control template (so the 12
@@ -379,15 +423,21 @@ fn stage_deb_dry_run_with_path_prefix(base: &Path, path_prefix: Option<&Path>) -
     .expect("write fake third-party notices");
 
     let binary = base.join("modv-stub");
-    write_elf_header(&binary, 0x003e); // EM_X86_64
+    write_elf_header(&binary, elf_machine);
     let dist = base.join("dist");
 
     // `cargo` and `dpkg-deb` are forbidden in a dry run. Put recording shims
-    // first on PATH so any invocation is observable.
+    // first on PATH so any invocation is observable. An optional `uname` shim
+    // makes an arm64 host observable without an arm64 machine.
     let shim_dir = base.join("shims");
     fs::create_dir_all(&shim_dir).expect("create the shim directory");
     write_executable(&shim_dir.join("cargo"), FORBIDDEN_TOOL_SHIM);
     write_executable(&shim_dir.join("dpkg-deb"), FORBIDDEN_TOOL_SHIM);
+    let path_prefix = host_machine.map(|machine| {
+        let uname_dir = base.join("uname-shims");
+        write_uname_shim(&uname_dir, machine);
+        uname_dir
+    });
     let forbidden_log = base.join("forbidden-tools.log");
     let inherited_path = std::env::var_os("PATH")
         .map(|value| value.to_string_lossy().into_owned())
@@ -485,6 +535,15 @@ fn dry_run_stages_control_with_distro_suffix() {
         "staged DEBIAN/control has the wrong version:\n{control_text}"
     );
 
+    let architecture = control_text
+        .lines()
+        .find(|line| line.starts_with("Architecture:"));
+    assert_eq!(
+        architecture,
+        Some("Architecture: amd64"),
+        "staged DEBIAN/control has the wrong architecture:\n{control_text}"
+    );
+
     let installed_size = match control_text
         .lines()
         .find(|line| line.starts_with("Installed-Size:"))
@@ -520,6 +579,80 @@ fn dry_run_stages_control_with_distro_suffix() {
         assert!(
             names.contains(dep),
             "staged DEBIAN/control Depends is missing {dep}: {depends}"
+        );
+    }
+}
+
+/// An aarch64 host stages an `arm64` package with the same dependency list and
+/// a matching payload, so the release can build Ubuntu debs on arm64 runners.
+#[test]
+fn dry_run_stages_an_arm64_package_on_an_aarch64_host() {
+    let holder = TempDirGuard::new(&unique_dir_name("vmodv-deb-arm64"));
+    let base = holder.path();
+    let dist = base.join("dist");
+    let output = stage_deb_dry_run_for(base, 0x00b7, Some("aarch64")); // EM_AARCH64
+
+    assert!(
+        output.status.success(),
+        "tools/vmodv-deb.sh --dry-run failed on an aarch64 host with status {:?}\n\
+         stdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("VmodV-9.9.9-arm64-ubuntu26.04.deb"),
+        "dry-run stdout must name the suffixed arm64 artifact \
+         VmodV-9.9.9-arm64-ubuntu26.04.deb:\n{stdout}"
+    );
+
+    let invoked = fs::read_to_string(base.join("forbidden-tools.log")).unwrap_or_default();
+    assert!(
+        invoked.trim().is_empty(),
+        "the deb dry-run must not invoke cargo or dpkg-deb, but it invoked: \
+         {invoked:?}"
+    );
+
+    let mut staged_files = Vec::new();
+    collect_files(&dist, &mut staged_files);
+    let control = staged_files.iter().find(|path| {
+        path.file_name().and_then(|value| value.to_str()) == Some("control")
+            && path
+                .parent()
+                .and_then(|parent| parent.file_name())
+                .and_then(|value| value.to_str())
+                == Some("DEBIAN")
+    });
+    let control = control.expect("the arm64 dry run did not stage DEBIAN/control");
+    let control_text = read(control);
+    let architecture = control_text
+        .lines()
+        .find(|line| line.starts_with("Architecture:"));
+    assert_eq!(
+        architecture,
+        Some("Architecture: arm64"),
+        "staged arm64 DEBIAN/control has the wrong architecture:\n{control_text}"
+    );
+
+    let depends = match control_text
+        .lines()
+        .find(|line| line.starts_with("Depends:"))
+    {
+        Some(line) => line["Depends:".len()..].trim(),
+        None => "",
+    };
+    let names: BTreeSet<&str> = depends
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| entry.split_whitespace().next().unwrap_or(""))
+        .collect();
+    for dep in DEPENDS_NAMES {
+        assert!(
+            names.contains(dep),
+            "arm64 DEBIAN/control Depends is missing {dep}: {depends}"
         );
     }
 }
@@ -613,14 +746,26 @@ fn checker_uses_the_distro_suffix() {
         "${DEB_SUFFIX:-}",
         "tools/vmodv-deb-check.sh (DEB_SUFFIX default)",
     );
+    assert!(
+        text.lines()
+            .any(|line| line.trim_start().starts_with("DEB_ARCH=")),
+        "tools/vmodv-deb-check.sh must give DEB_ARCH a default:\n{text}"
+    );
     assert_contains(
         &text,
-        "VmodV-$VERSION-amd64${DEB_SUFFIX}.deb",
-        "tools/vmodv-deb-check.sh (suffixed DEB derivation)",
+        "VmodV-$VERSION-${DEB_ARCH}${DEB_SUFFIX}.deb",
+        "tools/vmodv-deb-check.sh (architecture- and suffix-aware DEB derivation)",
     );
+    for arch in ["amd64", "arm64"] {
+        assert_contains(
+            &text,
+            arch,
+            "tools/vmodv-deb-check.sh (architecture handling)",
+        );
+    }
 
     // The dependency assertions must stay unchanged: one Depends list serves
-    // Debian and all four Ubuntu bases.
+    // Debian, every Ubuntu base and both architectures.
     for dep in DEPENDS_NAMES {
         assert_contains(&text, dep, "tools/vmodv-deb-check.sh Depends assertions");
     }
@@ -672,6 +817,10 @@ fn makefile_parameterizes_base_image_and_suffix() {
         text.lines().any(|line| line == "DEB_SUFFIX ?="),
         "Makefile must declare an empty DEB_SUFFIX default:\n{text}"
     );
+    assert!(
+        text.lines().any(|line| line.starts_with("DEB_ARCH ?=")),
+        "Makefile must declare a host-derived DEB_ARCH default:\n{text}"
+    );
 
     let docker_rust = recipe(&text, "docker-rust");
     assert_contains(
@@ -685,6 +834,11 @@ fn makefile_parameterizes_base_image_and_suffix() {
         assert_contains(
             &body,
             "-e DEB_SUFFIX=$(DEB_SUFFIX)",
+            &format!("the {target} recipe"),
+        );
+        assert_contains(
+            &body,
+            "-e DEB_ARCH=$(DEB_ARCH)",
             &format!("the {target} recipe"),
         );
     }
@@ -720,7 +874,7 @@ fn dockerfile_defaults_to_trixie_but_allows_a_base_override() {
 }
 
 #[test]
-fn release_workflow_builds_and_publishes_four_ubuntu_debs() {
+fn release_workflow_builds_and_publishes_ubuntu_debs_for_both_arches() {
     let workflow = repo_root().join(".github/workflows/release.yml");
     let text = read(&workflow);
 
@@ -731,23 +885,24 @@ fn release_workflow_builds_and_publishes_four_ubuntu_debs() {
     );
     let linux = linux.expect("checked above");
 
-    let linux_lines: Vec<&str> = linux.lines().collect();
-    for (image, suffix) in DEB_MATRIX {
-        assert_contains(&linux, image, "the linux-debs matrix");
-        assert_contains(&linux, suffix, "the linux-debs matrix");
-
-        // The image and its suffix must be in the SAME matrix entry, not just
-        // somewhere in the job.
-        let focus = match linux_lines.iter().position(|line| line.contains(image)) {
-            Some(index) => index,
-            None => continue, // the contains assertion above reports this
-        };
-        let start = focus.saturating_sub(5);
-        let end = (focus + 6).min(linux_lines.len());
-        let window = linux_lines[start..end].join("\n");
+    let entries = matrix_include_entries(&linux);
+    assert_eq!(
+        entries.len(),
+        DEB_MATRIX.len(),
+        "the linux-debs matrix must contain four Ubuntu bases on both native \
+         architectures, got {} entries: {entries:#?}",
+        entries.len()
+    );
+    for (image, suffix, arch, runner) in DEB_MATRIX {
         assert!(
-            window.contains(suffix),
-            "the {image} matrix entry must use the suffix {suffix}; nearby lines:\n{window}"
+            entries.iter().any(|entry| {
+                entry.contains(image)
+                    && entry.contains(suffix)
+                    && entry.contains(&format!("arch: {arch}"))
+                    && entry.contains(&format!("runner: {runner}"))
+            }),
+            "no linux-debs matrix entry combines {image}, {suffix}, arch {arch} and \
+             runner {runner}; entries: {entries:#?}"
         );
     }
     assert!(
@@ -761,8 +916,9 @@ fn release_workflow_builds_and_publishes_four_ubuntu_debs() {
         .filter_map(|line| line.trim().strip_prefix("name: vmodv-deb-").map(str::trim))
         .collect();
     assert!(
-        artifact_names.len() >= 4,
-        "the four Ubuntu legs must upload four distinct artifacts, got {artifact_names:?}"
+        artifact_names.len() >= DEB_MATRIX.len(),
+        "the eight Ubuntu legs must upload eight distinct artifacts, got \
+         {artifact_names:?}"
     );
     assert_contains(
         &linux,
@@ -772,6 +928,12 @@ fn release_workflow_builds_and_publishes_four_ubuntu_debs() {
     assert_contains(&linux, "BASE_IMAGE", "the linux-debs job");
     assert_contains(&linux, "make vmodv-deb", "the linux-debs job");
     assert_contains(&linux, "DEB_SUFFIX", "the linux-debs job");
+    assert_contains(&linux, "DEB_ARCH", "the linux-debs job");
+    assert_contains(
+        &linux,
+        "runs-on: ${{ matrix.runner }}",
+        "the linux-debs job",
+    );
     assert_contains(&needs_line(&linux), "version", "the linux-debs job's needs");
     // The job no longer runs a bare `docker build`: `make vmodv-deb` builds the
     // toolchain image through `docker-rust`, which is the cached Buildx path.
@@ -915,13 +1077,11 @@ fn elf_machine_helper_identifies_supported_arches() {
 }
 
 #[test]
-fn deb_script_rejects_a_non_amd64_host() {
+fn deb_script_rejects_an_unsupported_host() {
     let holder = TempDirGuard::new(&unique_dir_name("vmodv-deb-host-arch"));
     let base = holder.path();
-    let shim_dir = base.join("uname-shims");
-    write_uname_shim(&shim_dir, "aarch64");
 
-    let output = stage_deb_dry_run_with_path_prefix(base, Some(&shim_dir));
+    let output = stage_deb_dry_run_for(base, 0x003e, Some("riscv64"));
     let diagnostics = format!(
         "stdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
@@ -929,24 +1089,29 @@ fn deb_script_rejects_a_non_amd64_host() {
     );
     assert!(
         !output.status.success(),
-        "tools/vmodv-deb.sh accepted an aarch64 host and would build an amd64 .deb \
+        "tools/vmodv-deb.sh accepted a riscv64 host and would mislabel the package \
          (status {:?}):\n{diagnostics}",
         output.status,
     );
     assert_contains(
         &diagnostics,
-        "amd64",
-        "the non-amd64 host rejection must explain that .deb packages are amd64-only",
+        "riscv64",
+        "the unsupported host rejection must name the detected host architecture",
     );
     assert_contains(
         &diagnostics,
-        "aarch64",
-        "the non-amd64 host rejection must name the detected host architecture",
+        "arm64",
+        "the unsupported host rejection must describe the supported Debian architectures",
+    );
+    assert_contains(
+        &diagnostics,
+        "amd64",
+        "the unsupported host rejection must describe the supported Debian architectures",
     );
 }
 
 #[test]
-fn deb_script_rejects_a_non_x86_64_binary() {
+fn deb_script_rejects_a_binary_from_the_other_architecture() {
     let holder = TempDirGuard::new(&unique_dir_name("vmodv-deb-binary-arch"));
     let base = holder.path();
     let setup = stage_deb_dry_run(base);
@@ -1014,40 +1179,49 @@ fn deb_checker_validates_the_payload_elf_machine() {
         "tools/vmodv-deb-check.sh must invoke tools/elf-machine.sh on the extracted \
          usr/lib/vmodv/modv payload:\n{text}"
     );
-    assert!(
-        text.lines().any(|line| {
-            let line = line.trim();
-            !line.starts_with('#')
-                && line.contains("x86_64")
-                && (line.contains('=') || line.starts_with("x86_64)"))
-        }),
-        "tools/vmodv-deb-check.sh must require the payload ELF machine to be x86_64:\n{text}"
+    for machine in ["x86_64", "aarch64"] {
+        assert!(
+            text.lines().any(|line| {
+                let line = line.trim();
+                !line.starts_with('#')
+                    && line.contains(machine)
+                    && (line.contains('=') || line.contains(')'))
+            }),
+            "tools/vmodv-deb-check.sh must require the payload ELF machine to match \
+             its architecture, including {machine}:\n{text}"
+        );
+    }
+    for arch in ["amd64", "arm64"] {
+        assert_contains(&text, arch, "tools/vmodv-deb-check.sh architecture mapping");
+    }
+}
+
+fn make_dry_run_build_with_uname(base: &Path, machine: &str) -> Output {
+    let shim_dir = base.join(format!("uname-shims-{machine}"));
+    write_uname_shim(&shim_dir, machine);
+    let path = format!(
+        "{}:{}",
+        shim_dir.display(),
+        std::env::var_os("PATH")
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_default()
     );
+    Command::new("make")
+        .args(["-n", "build"])
+        .env("PATH", path)
+        .current_dir(repo_root())
+        .output()
+        .unwrap_or_else(|error| {
+            panic!("spawn make -n build with the {machine} uname shim: {error}")
+        })
 }
 
 #[test]
-fn build_target_skips_the_deb_on_non_amd64() {
+fn build_target_includes_the_deb_on_arm64_and_skips_unsupported_hosts() {
     let holder = TempDirGuard::new(&unique_dir_name("vmodv-build-host-arch"));
     let base = holder.path();
-    let shim_dir = base.join("uname-shims");
-    write_uname_shim(&shim_dir, "aarch64");
-    let repo_root = repo_root();
 
-    let arm_output = Command::new("make")
-        .args(["-n", "build"])
-        .env(
-            "PATH",
-            format!(
-                "{}:{}",
-                shim_dir.display(),
-                std::env::var_os("PATH")
-                    .map(|value| value.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            ),
-        )
-        .current_dir(&repo_root)
-        .output()
-        .expect("spawn make -n build with the aarch64 uname shim");
+    let arm_output = make_dry_run_build_with_uname(base, "aarch64");
     assert!(
         arm_output.status.success(),
         "make -n build failed with the aarch64 shim: {:?}\nstdout:\n{}\nstderr:\n{}",
@@ -1061,16 +1235,36 @@ fn build_target_skips_the_deb_on_non_amd64() {
         "tools/vmodv-appimage.sh",
         "the aarch64 make -n build plan (native AppImage)",
     );
+    assert_contains(
+        &arm_plan,
+        "tools/vmodv-deb.sh",
+        "the aarch64 make -n build plan must include the native arm64 .deb target",
+    );
+
+    let unsupported_output = make_dry_run_build_with_uname(base, "riscv64");
     assert!(
-        !arm_plan.contains("vmodv-deb"),
-        "make -n build on aarch64 still includes the amd64-only vmodv-deb target:\n{arm_plan}"
+        unsupported_output.status.success(),
+        "make -n build failed with the riscv64 shim: {:?}\nstdout:\n{}\nstderr:\n{}",
+        unsupported_output.status,
+        String::from_utf8_lossy(&unsupported_output.stdout),
+        String::from_utf8_lossy(&unsupported_output.stderr),
+    );
+    let unsupported_plan = String::from_utf8_lossy(&unsupported_output.stdout);
+    assert_contains(
+        &unsupported_plan,
+        "tools/vmodv-appimage.sh",
+        "the riscv64 make -n build plan (native AppImage)",
+    );
+    assert!(
+        !unsupported_plan.contains("vmodv-deb"),
+        "make -n build on an unsupported host still includes the .deb target:\n{unsupported_plan}"
     );
 
     // Run the same dry-run command without the shim so the AppImage and .deb
     // assertions cannot both pass against a broken or empty make plan.
     let native_output = Command::new("make")
         .args(["-n", "build"])
-        .current_dir(&repo_root)
+        .current_dir(repo_root())
         .output()
         .expect("spawn make -n build with the real host architecture");
     assert!(
@@ -1088,7 +1282,7 @@ fn build_target_skips_the_deb_on_non_amd64() {
     );
     assert_contains(
         &native_plan,
-        "vmodv-deb",
+        "tools/vmodv-deb.sh",
         "the native x86_64 make -n build plan must retain the .deb target",
     );
 }

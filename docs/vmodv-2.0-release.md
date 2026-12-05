@@ -25,7 +25,8 @@ feature parity with Linux. The archived Electron tree is a further
 | --- | --- |
 | VmodV AppImage (x86_64) | `VmodV-2.0.0-x86_64.AppImage` |
 | VmodV AppImage (arm64) | `VmodV-2.0.0-aarch64.AppImage` |
-| VmodV Debian package | `VmodV-2.0.0-amd64.deb` |
+| VmodV Debian package (amd64) | `VmodV-2.0.0-amd64.deb` |
+| VmodV Debian package (arm64) | `VmodV-2.0.0-arm64.deb` |
 | Portable Windows ZIP (best effort) | `VmodV-Windows-x86_64-portable-2.0.0.zip` |
 | Portable macOS x86_64 ZIP (Intel, best effort) | `VmodV-macOS-x86_64-portable-2.0.0.zip` |
 | Portable macOS arm64 ZIP (Apple Silicon, best effort) | `VmodV-macOS-arm64-portable-2.0.0.zip` |
@@ -34,7 +35,7 @@ The `.deb` is package `vmodv`. It installs `modv` (plus the
 `vmodv` compatibility symlink), `vmodv.desktop`, the icon, and
 the ISF/texture assets under `/usr/share/vmodv`. The AppImage bundles the same
 binary and assets, built natively for its architecture (`x86_64` or `aarch64`);
-the `.deb` remains amd64-only.
+the `.deb` is likewise native (`amd64` or `arm64`).
 
 Versions:
 
@@ -130,7 +131,7 @@ and logging).
   (`modv-app` serial), the VmodV e2e harness and both package builds on
   changes, uploading workflow artifacts. The `package` job is a two-leg native
   matrix: x86_64 on `ubuntu-latest` builds the AppImage and amd64 `.deb`, and
-  aarch64 on `ubuntu-24.04-arm` builds the arm64 AppImage only.
+  aarch64 on `ubuntu-24.04-arm` builds the arm64 AppImage and arm64 `.deb`.
 - `.github/workflows/macos.yml` builds and ad-hoc signs portable macOS `.app`
   bundles for both x86_64 (Intel) and arm64 (Apple Silicon) via a matrix on
   every push, uploading both architecture ZIPs as CI artifacts so feature

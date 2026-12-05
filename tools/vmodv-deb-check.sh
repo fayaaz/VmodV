@@ -18,7 +18,29 @@ esac
 # DEB_SUFFIX distinguishes the per-Ubuntu artifacts (e.g. -ubuntu24.04) from
 # the default unsuffixed build; empty by default so existing checks are unchanged.
 DEB_SUFFIX="${DEB_SUFFIX:-}"
-DEB="$DIST/VmodV-$VERSION-amd64${DEB_SUFFIX}.deb"
+# DEB_ARCH selects the native package architecture: amd64 on x86_64 hosts and
+# arm64 on aarch64 hosts. Default to the host's Debian architecture token so
+# `make vmodv-deb-check` finds the artifact the producer just built.
+DEB_ARCH="${DEB_ARCH:-}"
+if [ -z "$DEB_ARCH" ]; then
+    case "$(uname -m)" in
+        x86_64 | amd64) DEB_ARCH=amd64 ;;
+        aarch64 | arm64) DEB_ARCH=arm64 ;;
+        *)
+            echo "vmodv-deb-check: unsupported host architecture: $(uname -m)" >&2
+            exit 1
+            ;;
+    esac
+fi
+case "$DEB_ARCH" in
+    amd64) EXPECTED_MACHINE=x86_64 ;;
+    arm64) EXPECTED_MACHINE=aarch64 ;;
+    *)
+        echo "vmodv-deb-check: unsupported DEB_ARCH: $DEB_ARCH (expected amd64 or arm64)" >&2
+        exit 1
+        ;;
+esac
+DEB="$DIST/VmodV-$VERSION-${DEB_ARCH}${DEB_SUFFIX}.deb"
 
 # The corpus count is derived from the checkout when available so a future ISF
 # addition does not need this script edited; the fixed fallback is the current
@@ -68,7 +90,7 @@ assert_field() {
 
 assert_field Package vmodv
 assert_field Version "$VERSION"
-assert_field Architecture amd64
+assert_field Architecture "$DEB_ARCH"
 assert_field Section sound
 assert_field Priority optional
 assert_field Homepage "https://github.com/fayaaz/modV"
@@ -144,13 +166,14 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 dpkg-deb -x "$DEB" "$TMP"
 
-# Do not trust `Architecture: amd64` metadata alone: the extracted payload must
-# be an x86_64 ELF. tools/elf-machine.sh lives beside this checker.
+# Do not trust the `Architecture` metadata alone: the extracted payload must
+# be an ELF for the matching machine. tools/elf-machine.sh lives beside this
+# checker.
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PAYLOAD_MACHINE=$(bash "$SCRIPT_DIR/elf-machine.sh" "$TMP/usr/lib/vmodv/modv") ||
     fail "cannot read the ELF machine of usr/lib/vmodv/modv"
-[ "$PAYLOAD_MACHINE" = "x86_64" ] ||
-    fail "usr/lib/vmodv/modv is '$PAYLOAD_MACHINE', expected x86_64 (amd64-only package)"
+[ "$PAYLOAD_MACHINE" = "$EXPECTED_MACHINE" ] ||
+    fail "usr/lib/vmodv/modv is '$PAYLOAD_MACHINE', expected $EXPECTED_MACHINE ($DEB_ARCH package)"
 
 # VmodV's own licence and attribution payload, not just dependency metadata.
 PROJECT_NOTICES="$TMP/usr/share/doc/vmodv/THIRD_PARTY_NOTICES.md"

@@ -47,6 +47,10 @@ DIST_DIR ?= dist
 # local builds keep Debian trixie and the unsuffixed artifact.
 BASE_IMAGE ?= debian:trixie-slim
 DEB_SUFFIX ?=
+# Debian architecture token for the native .deb: amd64 on x86_64 hosts and
+# arm64 on aarch64 hosts. Unsupported hosts fall through and the deb target is
+# skipped by `build`.
+DEB_ARCH ?= $(shell uname -m | sed -e 's/^x86_64$$/amd64/' -e 's/^aarch64$$/arm64/')
 # appimagetool ships one AppImage per CPU, so derive its token from the host:
 # amd64/x86_64 -> x86_64 and arm64/aarch64 -> aarch64. The bundle checker looks
 # for the matching native artifact instead of assuming x86_64.
@@ -171,11 +175,12 @@ version:
 	@"$(CURDIR)/tools/version.sh"
 
 # Build the VmodV AppImage and Debian package. This is the release entry
-# point; there is no Electron fallback build. The `.deb` is amd64-only, so a
-# non-amd64 host builds just its native AppImage (an explicit `make vmodv-deb`
-# still reaches the script, which fails fast with the detected host arch).
+# point; there is no Electron fallback build. The `.deb` is native for amd64
+# and arm64 hosts, so an unsupported host builds just its native AppImage (an
+# explicit `make vmodv-deb` still reaches the script, which fails fast with the
+# detected host arch).
 BUILD_TARGETS := appimage
-ifneq ($(filter $(shell uname -m),x86_64 amd64),)
+ifneq ($(filter $(shell uname -m),x86_64 amd64 aarch64 arm64),)
 BUILD_TARGETS += vmodv-deb
 endif
 
@@ -229,6 +234,7 @@ vmodv-deb: disk-guard docker-cargo-volume
 		$(CARGO_TARGET_ENV) \
 		-e APP_VERSION=$(VMODV_VERSION) \
 		-e DIST_DIR=$(DIST_DIR) \
+		-e DEB_ARCH=$(DEB_ARCH) \
 		-e DEB_SUFFIX=$(DEB_SUFFIX) \
 		-v "$(CURDIR)":/app \
 		-v "$(CARGO_VOLUME)":/cargo \
@@ -244,6 +250,7 @@ vmodv-deb-check: docker-rust
 		--user "$(HOST_UID):$(HOST_GID)" \
 		-e APP_VERSION=$(VMODV_VERSION) \
 		-e DIST_DIR=$(DIST_DIR) \
+		-e DEB_ARCH=$(DEB_ARCH) \
 		-e DEB_SUFFIX=$(DEB_SUFFIX) \
 		-v "$(CURDIR)":/app \
 		-w /app \

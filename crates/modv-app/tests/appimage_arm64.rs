@@ -466,7 +466,7 @@ fn release_attach_keeps_the_surviving_architectures_appimage() {
 }
 
 #[test]
-fn ci_package_workflow_builds_the_arm64_appimage() {
+fn ci_package_workflow_builds_native_installers_for_both_arches() {
     let ci = read_repo_file(".github/workflows/vmodv.yml");
     let package = job_block(&ci, "package")
         .expect("vmodv.yml has no `package` job for native Linux installers");
@@ -505,30 +505,24 @@ fn ci_package_workflow_builds_the_arm64_appimage() {
     }
 
     let steps = job_steps(&package);
-    let x64_build = steps
+    let native_build = steps
         .iter()
         .find(|step| step.lines().any(|line| line.trim() == "run: make build"))
-        .expect("the x86_64 package leg must still run `make build` for the AppImage and .deb");
+        .expect("both package legs must run `make build` for the AppImage and native .deb");
     assert!(
-        has_arch_condition(x64_build, "x86_64"),
-        "`make build` (which creates the amd64-only .deb) must be gated to the x86_64 leg:\n{x64_build}"
+        !native_build.contains("matrix.arch == 'x86_64'"),
+        "`make build` must run on both native legs now that arm64 .debs are supported:\n\
+         {native_build}"
     );
     let deb_inspection = steps
         .iter()
         .find(|step| step.contains("dpkg-deb -I"))
-        .expect("the x86_64 package leg must inspect the .deb with dpkg-deb -I");
+        .expect("both package legs must inspect their .deb with dpkg-deb -I");
     assert!(
-        has_arch_condition(deb_inspection, "x86_64") && deb_inspection.contains("dpkg-deb -c"),
-        ".deb inspection must stay on the x86_64 leg and retain both dpkg-deb -I and \
+        !deb_inspection.contains("matrix.arch == 'x86_64'")
+            && deb_inspection.contains("dpkg-deb -c"),
+        ".deb inspection must run on both native legs and retain both dpkg-deb -I and \
          dpkg-deb -c:\n{deb_inspection}"
-    );
-    let arm_build = steps
-        .iter()
-        .find(|step| step.lines().any(|line| line.trim() == "run: make appimage"))
-        .expect("the aarch64 package leg must run `make appimage` natively");
-    assert!(
-        has_arch_condition(arm_build, "aarch64"),
-        "the AppImage-only arm64 build must be gated to the aarch64 matrix leg:\n{arm_build}"
     );
     assert!(
         steps.iter().any(|step| {
@@ -546,75 +540,26 @@ fn ci_package_workflow_builds_the_arm64_appimage() {
         !uploads.is_empty(),
         "the package matrix has no actions/upload-artifact step"
     );
-    let mut found_x64_upload = false;
-    let mut found_arm_upload = false;
-    for upload in uploads {
-        if has_arch_condition(upload, "x86_64") || upload.contains("name: vmodv-linux-x64") {
-            found_x64_upload = true;
-            assert!(
-                upload.contains("name: vmodv-linux-x64")
-                    && upload.contains("dist/VmodV-*.AppImage")
-                    && upload.contains("dist/VmodV-*.deb"),
-                "the x86_64 artifact upload must be named vmodv-linux-x64 and include both \
-                 the AppImage and .deb:\n{upload}"
-            );
-        }
-        if has_arch_condition(upload, "aarch64") || upload.contains("name: vmodv-linux-arm64") {
-            found_arm_upload = true;
-            assert!(
-                upload.contains("name: vmodv-linux-arm64")
-                    && upload.contains("dist/VmodV-*.AppImage")
-                    && !upload.contains(".deb"),
-                "the arm64 artifact upload must be named vmodv-linux-arm64 and contain only \
-                 the AppImage, never the amd64-only .deb:\n{upload}"
-            );
-        }
-        if upload.contains("${{ matrix.artifact }}") {
-            let x64_leg = matrix_leg(&package, "x86_64").expect("checked x86_64 matrix leg above");
-            let arm_leg = matrix_leg(&package, "aarch64").expect("checked arm64 matrix leg above");
-            assert!(
-                x64_leg.contains("artifact: vmodv-linux-x64")
-                    && arm_leg.contains("artifact: vmodv-linux-arm64"),
-                "a shared matrix upload must map x86_64 to vmodv-linux-x64 and aarch64 to \
-                 vmodv-linux-arm64"
-            );
-            assert!(
-                upload.contains("dist/VmodV-*.AppImage"),
-                "the shared matrix upload must include dist/VmodV-*.AppImage for both legs"
-            );
-            assert!(
-                x64_leg.contains(".deb")
-                    || upload.lines().any(|line| {
-                        line.contains(".deb")
-                            && line.contains("matrix.arch")
-                            && line.contains("x86_64")
-                    }),
-                "the x86_64 matrix leg must upload its .deb as well as the shared AppImage"
-            );
-            assert!(
-                !arm_leg.contains(".deb"),
-                "the arm64 matrix leg must remain AppImage-only and must not configure a \
-                 .deb upload path"
-            );
-            for line in upload.lines().filter(|line| line.contains(".deb")) {
-                assert!(
-                    line.contains("matrix.arch") && line.contains("x86_64"),
-                    "a shared upload leaves the .deb available to arm64; guard every .deb \
-                     path with the x86_64 matrix condition: {line}"
-                );
-            }
-            found_x64_upload = true;
-            found_arm_upload = true;
-        }
+    for (arch, artifact) in [
+        ("x86_64", "vmodv-linux-x64"),
+        ("aarch64", "vmodv-linux-arm64"),
+    ] {
+        let upload = uploads
+            .iter()
+            .find(|upload| {
+                has_arch_condition(upload, arch) || upload.contains(&format!("name: {artifact}"))
+            })
+            .unwrap_or_else(|| {
+                panic!("the package matrix never uploads {artifact} for the {arch} leg")
+            });
+        assert!(
+            upload.contains(&format!("name: {artifact}"))
+                && upload.contains("dist/VmodV-*.AppImage")
+                && upload.contains("dist/VmodV-*.deb"),
+            "the {arch} artifact upload must be named {artifact} and include both the \
+             native AppImage and .deb:\n{upload}"
+        );
     }
-    assert!(
-        found_x64_upload,
-        "the package matrix never uploads vmodv-linux-x64 with both AppImage and .deb"
-    );
-    assert!(
-        found_arm_upload,
-        "the package matrix never uploads vmodv-linux-arm64 with only the AppImage"
-    );
 }
 
 #[test]
