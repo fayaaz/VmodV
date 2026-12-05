@@ -2434,6 +2434,8 @@ mod tests {
             "Plane9 Waves of Sin",
             "Plane9 Gravity Spectrum",
         ];
+        // VmodV-only additions are registered alongside the ported roster.
+        expected_names.push("Point10 Glyph Rain");
         expected_names.extend_from_slice(&NEW_NAMES);
         expected_names.sort_unstable();
         let mut actual_names = names.clone();

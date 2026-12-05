@@ -191,6 +191,11 @@ fn plane9_cell_culture_fidelity_red_contract() {
     let mut scenes = all_scenes();
     let names: Vec<&str> = scenes.iter().map(|scene| scene.name()).collect();
     let repeat_names: Vec<&str> = all_scenes().iter().map(|scene| scene.name()).collect();
+    let plane9_names: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|name| name.starts_with("Plane9 "))
+        .collect();
     let mut unique_names = names.clone();
     unique_names.sort_unstable();
     unique_names.dedup();
@@ -211,20 +216,20 @@ fn plane9_cell_culture_fidelity_red_contract() {
         "A: all_scenes roster order is not deterministic"
     );
     check!(
-        names.last() == Some(&"Plane9 Gravity Spectrum"),
+        plane9_names.last() == Some(&"Plane9 Gravity Spectrum"),
         "A: Gravity Spectrum must be the deterministic roster tail, got {:?}",
-        names.last()
+        plane9_names.last()
     );
     check!(
-        names.get(names.len().saturating_sub(2)) == Some(&"Plane9 Waves of Sin"),
+        plane9_names.get(plane9_names.len().saturating_sub(2)) == Some(&"Plane9 Waves of Sin"),
         "A: Waves of Sin must follow Plane9 Cell Culture without reordering the roster"
     );
     check!(
-        names.get(names.len().saturating_sub(3)) == Some(&SCENE_NAME),
+        plane9_names.get(plane9_names.len().saturating_sub(3)) == Some(&SCENE_NAME),
         "A: Cell Culture must follow Plane9 Hypno Toad without reordering the roster"
     );
     check!(
-        names.get(names.len().saturating_sub(4)) == Some(&"Plane9 Hypno Toad"),
+        plane9_names.get(plane9_names.len().saturating_sub(4)) == Some(&"Plane9 Hypno Toad"),
         "A: Cell Culture must follow Plane9 Hypno Toad without reordering the roster"
     );
     check!(
@@ -331,6 +336,11 @@ fn plane9_cell_culture_fidelity_red_contract() {
         .iter()
         .map(|name| name.as_str().expect("manifest module name"))
         .collect();
+    let manifest_plane9_names: Vec<&str> = manifest_names
+        .iter()
+        .copied()
+        .filter(|name| name.starts_with("Plane9 "))
+        .collect();
     check!(
         manifest_names.len() == 55,
         "A: manifest point10 array has {} names, expected 55",
@@ -345,11 +355,11 @@ fn plane9_cell_culture_fidelity_red_contract() {
         "A: manifest must contain {SCENE_NAME} exactly once"
     );
     check!(
-        manifest_names.last() == Some(&"Plane9 Gravity Spectrum")
-            && manifest_names.get(manifest_names.len().saturating_sub(2))
+        manifest_plane9_names.last() == Some(&"Plane9 Gravity Spectrum")
+            && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(2))
                 == Some(&"Plane9 Waves of Sin")
-            && manifest_names.get(manifest_names.len().saturating_sub(3)) == Some(&SCENE_NAME)
-            && manifest_names.get(manifest_names.len().saturating_sub(4))
+            && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(3)) == Some(&SCENE_NAME)
+            && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(4))
                 == Some(&"Plane9 Hypno Toad"),
         "A: manifest must append Plane9 Waves of Sin after {SCENE_NAME}"
     );
