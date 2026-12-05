@@ -306,6 +306,7 @@ impl WebApp {
             frame_index: self.frames,
             date: browser_date(),
             audio: self.state.audio().clone(),
+            shader_fps: 60.0,
             row_fades: Vec::new(),
             scene_transition: None,
         };
@@ -722,6 +723,7 @@ impl eframe::App for WebApp {
                 frame_index: self.frames,
                 date: browser_date(),
                 audio,
+                shader_fps: 60.0,
                 row_fades: self.state.row_fade_infos(),
                 scene_transition,
             };
