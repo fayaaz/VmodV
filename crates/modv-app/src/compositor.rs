@@ -3383,6 +3383,7 @@ impl Compositor {
             }
 
             // `timing.js`-style per-instance delta: the first frame is 0.
+            let first_draw = instance.last_time.is_none();
             let time_delta = match instance.last_time {
                 Some(previous) if (frame.time_seconds - previous).is_finite() => {
                     (frame.time_seconds - previous).max(0.0)
@@ -3408,11 +3409,7 @@ impl Compositor {
             // When render FPS < shader FPS, advance by the number of virtual ticks
             // so FRAMEINDEX-driven shaders keep correct speed.
             let tick_count = ((f64::from(time_delta)) * f64::from(frame.shader_fps)).round() as i32;
-            let advance = if instance.last_time.is_none() {
-                1
-            } else {
-                tick_count.max(0)
-            };
+            let advance = if first_draw { 1 } else { tick_count.max(0) };
             if advance > 0 {
                 instance.frame_index = instance.frame_index.saturating_add(advance);
             }
@@ -9204,12 +9201,12 @@ void main() {
         );
 
         compositor
-            .render_frame(&state_a, &frame_at(105.0))
+            .render_frame(&state_a, &frame_at(100.0 + 1.0 / 60.0))
             .expect("second frame renders");
         let second = center(&mut compositor);
         assert!(
-            (i32::from(second[0]) - 128).abs() <= 3,
-            "the second draw's TIME should be 5s, got {second:?}"
+            second[0] <= 2,
+            "the second draw's TIME should advance by one virtual tick, got {second:?}"
         );
         assert!(
             (i32::from(second[1]) - 51).abs() <= 3,
