@@ -2282,6 +2282,17 @@ fn output_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
     ui.add_space(6.0);
 
     let (width, height) = (snapshot.resolution[0], snapshot.resolution[1]);
+    // Re-seed the draft when the actual output resolution changes (window
+    // resized by the OS/user, or a requested size took effect). Do not reset it
+    // every frame: that fights in-progress typing/dragging and, on Wayland where
+    // a window resize request may be ignored, locks the selector.
+    if state.output_resolution_seen != Some(snapshot.resolution) {
+        state.output_resolution_seen = Some(snapshot.resolution);
+        state.output_width_draft = Some(width);
+        state.output_height_draft = Some(height);
+    }
+    let draft_width = state.output_width_draft.unwrap_or(width);
+    let draft_height = state.output_height_draft.unwrap_or(height);
 
     ui.label(egui::RichText::new("Resolution").strong().size(11.0));
     ui.horizontal_wrapped(|ui| {
@@ -2296,13 +2307,15 @@ fn output_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
         for (w, h) in PRESETS {
             let selected = width == w && height == h;
             if ui.radio(selected, format!("{w}x{h}")).clicked() {
+                state.output_width_draft = Some(w);
+                state.output_height_draft = Some(h);
                 state.set_output_size(w, h);
             }
         }
     });
 
-    let mut custom_width = width;
-    let mut custom_height = height;
+    let mut custom_width = draft_width;
+    let mut custom_height = draft_height;
     ui.horizontal(|ui| {
         ui.label("Custom");
         let w = ui.add(
@@ -2317,6 +2330,8 @@ fn output_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                 .speed(1.0),
         );
         if w.changed() || h.changed() {
+            state.output_width_draft = Some(custom_width);
+            state.output_height_draft = Some(custom_height);
             state.set_output_size(custom_width, custom_height);
         }
     });
