@@ -1250,7 +1250,9 @@ impl ModulePreviews {
                 let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("modv-preview-point10"),
                 });
-                scene.render(&mut encoder, &scratch.view);
+                // No live Group canvas in an isolated thumbnail; the scene's
+                // procedural fallback keeps the preview non-empty.
+                scene.render_with_input(&mut encoder, &scratch.view, None);
                 queue.submit(Some(encoder.finish()));
 
                 scratch.texture.clone()

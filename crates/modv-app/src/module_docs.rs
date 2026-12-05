@@ -6,7 +6,7 @@
 //! output is a single JSON document checked into `docs/modules/`, which the
 //! static Pages site reads; no build step runs on the Pages side.
 //!
-//! Live browser previews cover the 34 WGSL shader modules and the 450 ISF
+//! Live browser previews cover the 35 WGSL shader modules and the 450 ISF
 //! shaders. The 2D canvas modules and Point10 scenes have no portable WGSL
 //! representation, so they are catalogued with full metadata but no preview.
 //! ISF transitions are registered (and previewable in the app) but are omitted
@@ -113,13 +113,18 @@ pub fn build_document(isf_dir: &Path) -> Value {
                 .props
                 .iter()
                 .map(|prop| {
+                    let texture = prop.kind == modv_renderers::point10::ScenePropKind::Texture;
                     json!({
                         "name": prop.name,
                         "label": prop.label,
                         "type": scene_prop_kind(prop.kind),
-                        "default": prop.default,
-                        "min": prop.min,
-                        "max": prop.max,
+                        "default": if texture {
+                            json!({ "type": "inherit", "options": {} })
+                        } else {
+                            json!(prop.default)
+                        },
+                        "min": if texture { Value::Null } else { json!(prop.min) },
+                        "max": if texture { Value::Null } else { json!(prop.max) },
                     })
                 })
                 .collect(),
@@ -377,6 +382,7 @@ fn scene_prop_kind(kind: modv_renderers::point10::ScenePropKind) -> &'static str
     match kind {
         ScenePropKind::Float => "float",
         ScenePropKind::Bool => "bool",
+        ScenePropKind::Texture => "texture",
     }
 }
 

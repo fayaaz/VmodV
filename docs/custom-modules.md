@@ -77,7 +77,7 @@ In `crates/modv-renderers/src/shader/modules/mod.rs`:
 1. `mod <name>;` next to the other declarations.
 2. `modules.push(<name>::module());` in `all_modules()`. Order = Gallery
    order; appending is the safe choice.
-3. Bump `Vec::with_capacity(...)` and `pub const MODULE_COUNT` (currently 33).
+3. Bump `Vec::with_capacity(...)` and `pub const MODULE_COUNT` (currently 35).
 
 ### 3. The uniform contracts
 
@@ -133,14 +133,14 @@ Every one of these pins the current module counts; run them one by one
 
 | Guard | File | What changes |
 | --- | --- | --- |
-| `module_count_is_33` | `shader/modules/mod.rs` | rename/bump to the new count |
+| `module_count_is_35` | `shader/modules/mod.rs` | rename/bump to the new count |
 | `audio_features_match_js_meta` | `shader/modules/mod.rs` | add your module to the `match` with its feature list |
 | `all_shader_modules_parse_and_validate_with_naga` | `shader/modules/mod.rs` | must pass — your WGSL is validated here |
 | `preview_with_output_matches_js_meta`, `modules_register_unique_names` | `shader/modules/mod.rs` | extend the expectations |
-| `registered_module_count_matches_the_parity_baseline`, `module_registry_matches_the_legacy_manifest` | `crates/modv-app/src/module_registry.rs` | bucket count + hardcoded totals (`33 + 16 + 54 + 450`) and `Some(553)` |
-| parity manifest | `tests/fixtures/module-parity.json` | `counts.shader` 33→34, `counts.total` 553→554, append the name to the `shader` array |
-| notices guards | `crates/modv-app/tests/notices.rs` | totals `553`→`554` (Point10-specific `54`s stay) |
-| catalogue counts | `crates/modv-app/src/module_docs.rs` | published total (currently 458 = 553 − 95 dropped ISF transitions) |
+| `registered_module_count_matches_the_parity_baseline`, `module_registry_matches_the_legacy_manifest` | `crates/modv-app/src/module_registry.rs` | bucket count + hardcoded totals (`35 + 16 + 55 + 450`) and `Some(556)` |
+| parity manifest | `tests/fixtures/module-parity.json` | `counts.shader` 35→36, `counts.total` 556→557, append the name to the `shader` array |
+| notices guards | `crates/modv-app/tests/notices.rs` | totals `556`→`557` (Point10-specific `55`s stay) |
+| catalogue counts | `crates/modv-app/src/module_docs.rs` | published total (currently 461 = 556 − 95 dropped ISF transitions) |
 
 Then regenerate the module catalogue docs (`make pages-data` →
 `docs/modules/modules.json` + `previews.json`).
@@ -161,7 +161,10 @@ Use when the module needs the full `AudioBridge`
    &AudioBridge)`/`render`/`dispose`, optional `props`/`meta`. WGSL lives in a
    sibling `.wgsl` file pulled in with `include_str!` (see
    `point10/chromatic/wave.rs` + `wave.wgsl` — the minimal complete
-   audio→uniform→WGSL example).
+   audio→uniform→WGSL example). A scene that reads the Group canvas it inherits
+   overrides `render_with_input`; `point10/scenes/glyph_rain.rs` is the
+   reference (the compositor passes the live group texture, and the gallery
+   preview passes `None` for the scene's procedural fallback).
 2. Copy the bridge into your own `P10Audio` snapshot in `update` and use
    `band(channel, damping, bandnr, nomusic)`, `beat(fallback)`,
    `waveform(...)`, `spectrum(...)`, `bass()`, `has_audio()`.
@@ -175,12 +178,13 @@ Use when the module needs the full `AudioBridge`
    `crates/modv-app/src/module_registry.rs` — one variant plus arms in
    `create()`, `apply_props()` and every trait-delegation arm.
    `every_registered_scene_constructs` fails if the enum and `all_scenes()`
-   drift.
+   drift. If the scene reads the inherited Group canvas, add it to the
+   `render_with_input` special-case as well (Glyph Rain is the reference).
 6. Update the same count guards as Path A, plus the Point10-specific ones:
    `registry_has_the_port_order_scenes` (per-index name assertions — append a
-   new index), `point10_definitions_match_the_wrapper_modules`, the `54`s in
+   new index), `point10_definitions_match_the_wrapper_modules`, the `55`s in
    `crates/modv-app/tests/notices.rs`, `crates/modv-ui/src/model.rs`
-   (`checked.len(), 54`), and the per-scene RED-contract fixtures under
+   (`checked.len(), 55`), and the per-scene RED-contract fixtures under
    `point10/scenes/*red_contract*.rs`.
 
 Note: "Point10 scene" here means the *scene roster* (performance Scenes), not
@@ -202,9 +206,11 @@ only the registration path differs.
 
 - `crates/modv-renderers/src/shader/modules/mod.rs` — `ShaderModule`, `all_modules()`, `MODULE_COUNT`
 - `crates/modv-renderers/src/shader/modules/bands.rs` — minimal audio-reactive example
+- `crates/modv-renderers/src/shader/modules/caustic_observatory.rs` — full audio-reactive raymarched scene (props, quality, fixed camera)
 - `crates/modv-renderers/src/shader/uniforms.rs` — 160-byte `ShaderUniforms`, `PropKind`/`ShaderProp`/`PropLayout`, `module_props_wgsl`
 - `crates/modv-renderers/src/shader/default_shader.rs` — `direct_fragment`, `main_image_fragment`, `DEFAULT_VERTEX`, `validate_wgsl`
 - `crates/modv-renderers/src/point10/mod.rs` — `Point10Scene`, `SceneProp`, `all_scenes()`
+- `crates/modv-renderers/src/point10/scenes/glyph_rain.rs` — inherited-image 3D splat effect (PlayCanvas glyph-rain port; `render_with_input` reference)
 - `crates/modv-renderers/src/point10/audio_bridge.rs` — `AudioBridge`, `P10Audio`, `RESPONSIVENESS_PROPS`
 - `crates/modv-app/src/module_registry.rs` — `ModuleRegistry`, `Point10SceneKind`, parity guards
 - `crates/modv-app/src/compositor.rs` — `FrameInfo::shader_audio()` (engine → shader uniforms)

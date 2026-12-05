@@ -1596,7 +1596,9 @@ impl Compositor {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("modv-point10-prewarm"),
                 });
-            instance.scene.render(&mut encoder, &target.view);
+            instance
+                .scene
+                .render_with_input(&mut encoder, &target.view, None);
             self.queue.submit(Some(encoder.finish()));
         }
         Some(instance)
@@ -1956,16 +1958,17 @@ impl Compositor {
         self.image_input(raw, max_size).map(|image| image.view)
     }
 
-    /// Resolve `Texture 2D`/`Video`'s `texture` prop to an input texture.
+    /// Resolve a parsed [`TextureRequest`] to an input texture.
     ///
-    /// The legacy module draws `props.texture.value` (`Texture2d.js:92`); the
-    /// engine has no JS texture object, so the saved prop is parsed by
-    /// [`TextureRequest`] like an ISF image input: an image asset decodes, a
-    /// module/group/NDI/media id resolves to its live texture, and anything
-    /// unresolvable draws nothing (the module then no-ops, matching the JS).
-    fn two_d_texture_input(&mut self, props: &Value) -> Option<(wgpu::TextureView, (u32, u32))> {
-        let request = TextureRequest::from_value(props.get("texture"))?;
-
+    /// The precedence matches the legacy texture lookup: an explicitly
+    /// requested image path, then a live module/group/NDI surface id, then a
+    /// running media source, then any remaining image path for non-image
+    /// kinds. `None` means the prop is unassigned, `inherit`, or names a source
+    /// that is not currently running.
+    fn resolve_texture_request(
+        &mut self,
+        request: &TextureRequest,
+    ) -> Option<(wgpu::TextureView, (u32, u32))> {
         if request.wants_image() {
             for path in request.image_paths() {
                 if let Some(image) = self.image_input(path, None) {
@@ -1979,7 +1982,7 @@ impl Compositor {
                 return Some(input);
             }
         }
-        if let Some(input) = self.media_source_input(&request) {
+        if let Some(input) = self.media_source_input(request) {
             return Some(input);
         }
 
@@ -1992,6 +1995,18 @@ impl Compositor {
         }
 
         None
+    }
+
+    /// Resolve `Texture 2D`/`Video`'s `texture` prop to an input texture.
+    ///
+    /// The legacy module draws `props.texture.value` (`Texture2d.js:92`); the
+    /// engine has no JS texture object, so the saved prop is parsed by
+    /// [`TextureRequest`] like an ISF image input: an image asset decodes, a
+    /// module/group/NDI/media id resolves to its live texture, and anything
+    /// unresolvable draws nothing (the module then no-ops, matching the JS).
+    fn two_d_texture_input(&mut self, props: &Value) -> Option<(wgpu::TextureView, (u32, u32))> {
+        let request = TextureRequest::from_value(props.get("texture"))?;
+        self.resolve_texture_request(&request)
     }
 
     /// Resolve one ISF image input's texture.
@@ -2822,6 +2837,40 @@ impl Compositor {
         };
         self.surfaces.insert(texture_id.clone(), target_texture);
 
+        // The scene reads the texture source selected by its `input` prop.
+        // The default is `inherit`, which is the Group canvas below this
+        // module; webcam/image/video/screen/module sources resolve through the
+        // same texture lookup the ISF and 2D modules use. The scene target is
+        // separate, so sampling the group texture while drawing into the scene
+        // target is legal. Other scenes ignore the input, so skip the
+        // per-frame lookup for them.
+        let wants_input = self
+            .point10
+            .get(module_id)
+            .is_some_and(|instance| instance.scene.wants_input());
+        let input_view = if wants_input {
+            let group_view = self
+                .surfaces
+                .get(target)
+                .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()));
+            let own_texture = point10_texture_id(module_id);
+            let request = TextureRequest::from_value(module.props.get("input"));
+            let resolved = request
+                .as_ref()
+                .filter(|request| request.kind != "inherit")
+                .filter(|request| {
+                    !request
+                        .ids
+                        .iter()
+                        .any(|id| id == module_id || id == &own_texture.0)
+                })
+                .and_then(|request| self.resolve_texture_request(request))
+                .map(|(view, _)| view);
+            resolved.or(group_view)
+        } else {
+            None
+        };
+
         // Cheap handle clone (Arc) so the submit below does not borrow `self`
         // while the instance is borrowed.
         let queue = self.queue.clone();
@@ -2877,7 +2926,9 @@ impl Compositor {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("modv-point10-scene"),
                 });
-            instance.scene.render(&mut encoder, &texture.view);
+            instance
+                .scene
+                .render_with_input(&mut encoder, &texture.view, input_view.as_ref());
             queue.submit(Some(encoder.finish()));
         }
 

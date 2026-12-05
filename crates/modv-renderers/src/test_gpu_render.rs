@@ -280,11 +280,12 @@ mod tests {
         let modules = crate::shader::all_modules();
         assert_eq!(
             modules.len(),
-            34,
+            35,
             "the registry size this test sweeps changed"
         );
         let direct = [
             "Bands",
+            "Caustic Observatory",
             "Cyberpunk Highway",
             "Fisheye",
             "MattiasCRT",
@@ -456,11 +457,38 @@ fn render_highway_frame(
     height: u32,
     time_seconds: f32,
 ) -> Vec<u8> {
+    render_named_frame(
+        device,
+        queue,
+        "Cyberpunk Highway",
+        width,
+        height,
+        time_seconds,
+        ShaderAudioUniforms {
+            kick: false,
+            bass: 0.4,
+            mid: 0.3,
+            treble: 0.2,
+        },
+    )
+}
+
+/// Render any registered module offscreen at a chosen size, clock and audio
+/// state. Shared by the 1080p reference dumps and the behavioural regressions.
+fn render_named_frame(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    name: &str,
+    width: u32,
+    height: u32,
+    time_seconds: f32,
+    audio: ShaderAudioUniforms,
+) -> Vec<u8> {
     let modules = crate::shader::all_modules();
     let module = modules
         .iter()
-        .find(|module| module.name.as_ref() == "Cyberpunk Highway")
-        .expect("registry is missing Cyberpunk Highway");
+        .find(|module| module.name.as_ref() == name)
+        .unwrap_or_else(|| panic!("registry is missing {name}"));
 
     let size = wgpu::Extent3d {
         width,
@@ -481,7 +509,7 @@ fn render_highway_frame(
         }
     }
     let group = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("modV highway test group"),
+        label: Some("modV module test group"),
         size,
         mip_level_count: 1,
         sample_count: 1,
@@ -507,7 +535,7 @@ fn render_highway_frame(
     );
     let group_view = group.create_view(&wgpu::TextureViewDescriptor::default());
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("modV highway test sampler"),
+        label: Some("modV module test sampler"),
         address_mode_u: wgpu::AddressMode::Repeat,
         address_mode_v: wgpu::AddressMode::Repeat,
         address_mode_w: wgpu::AddressMode::Repeat,
@@ -521,7 +549,7 @@ fn render_highway_frame(
         border_color: None,
     });
     let target = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("modV highway test target"),
+        label: Some("modV module test target"),
         size,
         mip_level_count: 1,
         sample_count: 1,
@@ -536,7 +564,7 @@ fn render_highway_frame(
     let mut renderer = ShaderRenderer::new(device.clone(), queue.clone(), format);
     let slot = renderer
         .setup_module(module, format, false)
-        .expect("Cyberpunk Highway must build a pipeline");
+        .unwrap_or_else(|error| panic!("{name} must build a pipeline: {error}"));
     let params = PropSlots {
         floats: module
             .props
@@ -551,12 +579,7 @@ fn render_highway_frame(
             &sampler,
             None,
             None,
-            ShaderAudioUniforms {
-                kick: false,
-                bass: 0.4,
-                mid: 0.3,
-                treble: 0.2,
-            },
+            audio,
             time_seconds,
             750,
             [2026.0, 11.0, 19.0, 43_200.0],
@@ -565,10 +588,10 @@ fn render_highway_frame(
             &params,
             &target_view,
         )
-        .expect("Cyberpunk Highway must render");
+        .unwrap_or_else(|error| panic!("{name} must render: {error}"));
 
     let bytes = crate::isf::runtime::read_texture(device, queue, &target)
-        .expect("the highway frame reads back");
+        .unwrap_or_else(|error| panic!("{name} frame must read back: {error}"));
     assert_eq!(bytes.len(), (width * height * 4) as usize);
     bytes
 }
@@ -611,6 +634,162 @@ fn dump_cyberpunk_highway_reference_frames() {
         .save(&path)
         .unwrap_or_else(|error| panic!("{path}: {error}"));
     eprintln!("wrote {path}");
+}
+
+/// Render the Caustic Observatory with explicit audio state.
+fn render_caustic_frame(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    width: u32,
+    height: u32,
+    time_seconds: f32,
+    audio: ShaderAudioUniforms,
+) -> Vec<u8> {
+    render_named_frame(
+        device,
+        queue,
+        "Caustic Observatory",
+        width,
+        height,
+        time_seconds,
+        audio,
+    )
+}
+
+/// Render Caustic Observatory at a configurable size and write a PNG for
+/// manual inspection of the framing and palette.
+///
+/// `MODV_CAUSTIC_SIZE` is `WxH` (default `960x540`), `MODV_CAUSTIC_TIME` the
+/// clock seconds (default `8.0`) and `MODV_CAUSTIC_DIR` the output directory
+/// (default `/app/crates/target`, created when missing).
+#[test]
+#[ignore = "renders reference frames for manual inspection"]
+fn dump_caustic_observatory_reference_frames() {
+    let size_spec = std::env::var("MODV_CAUSTIC_SIZE").unwrap_or_else(|_| "960x540".to_string());
+    let (width, height) = size_spec
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?)))
+        .unwrap_or_else(|| panic!("MODV_CAUSTIC_SIZE must be WxH, got {size_spec:?}"));
+    let time_seconds: f32 = std::env::var("MODV_CAUSTIC_TIME")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(8.0);
+    let directory =
+        std::env::var("MODV_CAUSTIC_DIR").unwrap_or_else(|_| "/app/crates/target".to_string());
+
+    let Some((device, queue)) = crate::test_gpu::gpu() else {
+        eprintln!("skipping Caustic Observatory reference frames: no GPU adapter");
+        return;
+    };
+    let bytes = render_caustic_frame(
+        &device,
+        &queue,
+        width,
+        height,
+        time_seconds,
+        RenderInputs::default().audio,
+    );
+
+    std::fs::create_dir_all(&directory).expect("the output directory is created");
+    let path = format!("{directory}/caustic-observatory-{time_seconds}s.png");
+    let image = image::RgbaImage::from_raw(width, height, bytes)
+        .expect("the pixel count matches the frame size");
+    image
+        .save(&path)
+        .unwrap_or_else(|error| panic!("{path}: {error}"));
+    eprintln!("wrote {path}");
+}
+
+/// The port keeps the source's sunken rotunda and floating glass vessel, but
+/// removes the fish and plants the camera on the bowl. This reads the rendered
+/// frame back and checks the composition, then renders the same instant with
+/// quiet and loud audio to prove the water and light react.
+#[test]
+fn caustic_observatory_frames_the_bowl_and_reacts_to_audio() {
+    let Some((device, queue)) = crate::test_gpu::gpu() else {
+        eprintln!("skipping Caustic Observatory checks: no GPU adapter");
+        return;
+    };
+    let (width, height) = (480u32, 270u32);
+    let quiet_audio = ShaderAudioUniforms {
+        kick: false,
+        bass: 0.02,
+        mid: 0.02,
+        treble: 0.02,
+    };
+    let loud_audio = ShaderAudioUniforms {
+        kick: true,
+        bass: 0.95,
+        mid: 0.90,
+        treble: 0.80,
+    };
+    let quiet = render_caustic_frame(&device, &queue, width, height, 8.0, quiet_audio);
+    let loud = render_caustic_frame(&device, &queue, width, height, 8.0, loud_audio);
+
+    let luma = |frame: &[u8], x: usize, y: usize| {
+        let offset = (y * width as usize + x) * 4;
+        0.299 * frame[offset] as f64
+            + 0.587 * frame[offset + 1] as f64
+            + 0.114 * frame[offset + 2] as f64
+    };
+    let mean_box = |frame: &[u8], x0: f64, x1: f64, y0: f64, y1: f64| {
+        let mut sum = 0.0;
+        let mut count = 0usize;
+        for y in (y0 * height as f64) as usize..(y1 * height as f64) as usize {
+            for x in (x0 * width as f64) as usize..(x1 * width as f64) as usize {
+                sum += luma(frame, x, y);
+                count += 1;
+            }
+        }
+        sum / count as f64
+    };
+
+    // The bowl is the centre of the frame: the middle must carry real light,
+    // and it must be brighter than the side columns.
+    let centre = mean_box(&quiet, 0.38, 0.62, 0.28, 0.72);
+    let left = mean_box(&quiet, 0.0, 0.12, 0.15, 0.85);
+    let right = mean_box(&quiet, 0.88, 1.0, 0.15, 0.85);
+    assert!(
+        centre > 35.0,
+        "the glass bowl is not lit (centre mean luma {centre:.1})"
+    );
+    assert!(
+        centre > (left + right) * 0.5 + 8.0,
+        "the camera is not focused on the bowl (centre {centre:.1}, edges {:.1}/{left:.1})",
+        right
+    );
+
+    // The canopy opening is the brightest feature, above the bowl.
+    let water_top = mean_box(&quiet, 0.30, 0.70, 0.0, 0.16);
+    assert!(
+        water_top > 70.0,
+        "the sunlit water opening is missing (top mean luma {water_top:.1})"
+    );
+
+    // Same clock and camera, only the audio changes: the water and caustics
+    // must visibly reshape the frame.
+    let mut changed = 0usize;
+    for (q, l) in quiet
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(loud.as_chunks::<4>().0.iter())
+    {
+        if (0..3).any(|c| (q[c] as i32 - l[c] as i32).abs() > 8) {
+            changed += 1;
+        }
+    }
+    let changed_fraction = changed as f64 / (width * height) as f64;
+    assert!(
+        changed_fraction > 0.05,
+        "audio did not reshape the water/light (only {:.1}% of pixels changed)",
+        changed_fraction * 100.0
+    );
+    let centre_loud = mean_box(&loud, 0.38, 0.62, 0.28, 0.72);
+    assert!(
+        centre_loud > centre + 1.0,
+        "bass did not lift the bowl's light (quiet {centre:.1}, loud {centre_loud:.1})"
+    );
 }
 
 /// The terrain wireframe has to survive up close, not just at mid distance.

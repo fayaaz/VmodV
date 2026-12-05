@@ -62,9 +62,9 @@
 //! ## Registry parity
 //!
 //! The built-in registry covers the legacy Gallery set: 15 ported 2D modules,
-//! 54 Point10 scenes and 34 shader modules, plus the VmodV-only `Video` 2D
-//! module, the VmodV-only `Cyberpunk Highway` shader and the 450 `.fs`
-//! shaders of the ISF corpus (554 total). Names match
+//! 55 Point10 scenes and 35 shader modules, plus the VmodV-only `Video` 2D
+//! module, the VmodV-only `Cyberpunk Highway` and `Caustic Observatory`
+//! shaders and the 450 `.fs` shaders of the ISF corpus (556 total). Names match
 //! the JS registrations
 //! (`X Drips`, `Texture 2D`, `Grid Stretch`, …) so presets cross over
 //! unchanged. `module_registry_matches_the_legacy_manifest` compares this
@@ -149,6 +149,7 @@ use modv_renderers::point10::scenes::colors::Colors;
 use modv_renderers::point10::scenes::dvd_room::DvdRoom;
 use modv_renderers::point10::scenes::earth::Earth;
 use modv_renderers::point10::scenes::evil_box::EvilBox;
+use modv_renderers::point10::scenes::glyph_rain::GlyphRain;
 use modv_renderers::point10::scenes::gradient::Gradient;
 use modv_renderers::point10::scenes::gravity_spectrum::GravitySpectrum;
 use modv_renderers::point10::scenes::hollow_cube::HollowCube;
@@ -440,6 +441,8 @@ pub enum Point10SceneKind {
     WavesOfSin(WavesOfSin),
     /// `Plane9 Gravity Spectrum` (`scenes/gravity_spectrum.rs`).
     GravitySpectrum(GravitySpectrum),
+    /// `Point10 Glyph Rain` (`scenes/glyph_rain.rs`) — VmodV-only effect.
+    GlyphRain(GlyphRain),
 }
 
 impl Point10SceneKind {
@@ -529,6 +532,7 @@ impl Point10SceneKind {
             "Plane9 Cell Culture" => Self::CellCulture(CellCulture::new()),
             "Plane9 Waves of Sin" => Self::WavesOfSin(WavesOfSin::new()),
             "Plane9 Gravity Spectrum" => Self::GravitySpectrum(GravitySpectrum::new()),
+            "Point10 Glyph Rain" => Self::GlyphRain(GlyphRain::new()),
             _ => return None,
         })
     }
@@ -595,6 +599,31 @@ impl Point10SceneKind {
             Self::CellCulture(scene) => scene.apply_props(|key| get(key)),
             Self::WavesOfSin(scene) => scene.apply_props(|key| get(key)),
             Self::GravitySpectrum(scene) => scene.apply_props(|key| get(key)),
+            Self::GlyphRain(scene) => scene.apply_props(|key| get(key)),
+        }
+    }
+}
+
+impl Point10SceneKind {
+    /// Whether this scene reads the Group canvas it inherits.
+    pub fn wants_input(&self) -> bool {
+        matches!(self, Self::GlyphRain(_))
+    }
+
+    /// Draw with the Group canvas this module inherits.
+    ///
+    /// Only the glyph-rain effect samples it; every other scene keeps the
+    /// default [`Point10Scene::render`] path.
+    pub fn render_with_input(
+        &mut self,
+        encoder: &mut modv_render::wgpu::CommandEncoder,
+        target: &modv_render::wgpu::TextureView,
+        input: Option<&modv_render::wgpu::TextureView>,
+    ) {
+        if let Self::GlyphRain(scene) = self {
+            scene.render_with_input(encoder, target, input);
+        } else {
+            self.render(encoder, target);
         }
     }
 }
@@ -657,6 +686,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CellCulture(scene) => scene.name(),
             Self::WavesOfSin(scene) => scene.name(),
             Self::GravitySpectrum(scene) => scene.name(),
+            Self::GlyphRain(scene) => scene.name(),
         }
     }
 
@@ -716,6 +746,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CellCulture(scene) => scene.init(ctx),
             Self::WavesOfSin(scene) => scene.init(ctx),
             Self::GravitySpectrum(scene) => scene.init(ctx),
+            Self::GlyphRain(scene) => scene.init(ctx),
         }
     }
 
@@ -775,6 +806,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CellCulture(scene) => scene.resize(width, height),
             Self::WavesOfSin(scene) => scene.resize(width, height),
             Self::GravitySpectrum(scene) => scene.resize(width, height),
+            Self::GlyphRain(scene) => scene.resize(width, height),
         }
     }
 
@@ -834,6 +866,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CellCulture(scene) => scene.update(dt, audio),
             Self::WavesOfSin(scene) => scene.update(dt, audio),
             Self::GravitySpectrum(scene) => scene.update(dt, audio),
+            Self::GlyphRain(scene) => scene.update(dt, audio),
         }
     }
 
@@ -897,6 +930,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CellCulture(scene) => scene.render(encoder, target),
             Self::WavesOfSin(scene) => scene.render(encoder, target),
             Self::GravitySpectrum(scene) => scene.render(encoder, target),
+            Self::GlyphRain(scene) => scene.render(encoder, target),
         }
     }
 
@@ -956,6 +990,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CellCulture(scene) => scene.dispose(),
             Self::WavesOfSin(scene) => scene.dispose(),
             Self::GravitySpectrum(scene) => scene.dispose(),
+            Self::GlyphRain(scene) => scene.dispose(),
         }
     }
 
@@ -1015,6 +1050,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CellCulture(scene) => scene.props(),
             Self::WavesOfSin(scene) => scene.props(),
             Self::GravitySpectrum(scene) => scene.props(),
+            Self::GlyphRain(scene) => scene.props(),
         }
     }
 
@@ -1074,6 +1110,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CellCulture(scene) => scene.meta(),
             Self::WavesOfSin(scene) => scene.meta(),
             Self::GravitySpectrum(scene) => scene.meta(),
+            Self::GlyphRain(scene) => scene.meta(),
         }
     }
 }
@@ -1185,7 +1222,7 @@ impl DefinitionIndex {
 }
 
 impl ModuleRegistry {
-    /// The 34 built-in shader modules, the 16 2D modules (15 ported plus the
+    /// The 35 built-in shader modules, the 16 2D modules (15 ported plus the
     /// VmodV-only `Video`) and the ported Point10 scenes, with no ISF corpus.
     ///
     /// Used by unit tests and the headless benchmark, which must not depend on
@@ -2164,10 +2201,11 @@ fn two_d_prop_flags(module_name: &str, prop: &str) -> (bool, bool) {
 /// scene reads it. Booleans are `type: "bool"` and go through the plain
 /// `!= false` read, exactly like `props.useAgc`.
 fn schema_for_point10(prop: &SceneProp) -> PropSchema {
+    let is_texture = prop.kind == ScenePropKind::Texture;
     PropSchema {
         type_: scene_prop_kind_name(prop.kind).to_string(),
-        min: Some(f64::from(prop.min)),
-        max: Some(f64::from(prop.max)),
+        min: (!is_texture).then_some(f64::from(prop.min)),
+        max: (!is_texture).then_some(f64::from(prop.max)),
         strict: prop.kind == ScenePropKind::Float,
         abs: false,
         default: Some(default_scene_prop_value(prop)),
@@ -2180,6 +2218,7 @@ fn scene_prop_kind_name(kind: ScenePropKind) -> &'static str {
     match kind {
         ScenePropKind::Float => "float",
         ScenePropKind::Bool => "bool",
+        ScenePropKind::Texture => "texture",
     }
 }
 
@@ -2193,6 +2232,7 @@ fn scene_prop_kind_name(kind: ScenePropKind) -> &'static str {
 fn default_scene_prop_value(prop: &SceneProp) -> Value {
     match prop.kind {
         ScenePropKind::Bool => json!(prop.default != 0.0),
+        ScenePropKind::Texture => json!({ "type": "inherit", "options": {} }),
         ScenePropKind::Float => {
             let text = prop.default.to_string();
             let text = if text.contains(['.', 'e', 'E']) {
@@ -2829,7 +2869,7 @@ mod tests {
         assert_eq!(registry.kind("Bands"), Some(ModuleKind::Shader));
         assert_eq!(registry.kind("Ball"), Some(ModuleKind::TwoD));
         assert_eq!(registry.kind("Not A Module"), None);
-        assert_eq!(registry.shader_modules().len(), 34);
+        assert_eq!(registry.shader_modules().len(), 35);
         assert_eq!(registry.two_d_definitions().len(), 16);
     }
 
@@ -2987,7 +3027,7 @@ mod tests {
         }
 
         // Built-in shader + 2D + Point10 definitions, all unique.
-        assert_eq!(map.len(), 34 + 16 + 54, "built-in shader + 2D + Point10");
+        assert_eq!(map.len(), 35 + 16 + 55, "built-in shader + 2D + Point10");
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["type"], json!("float"));
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["min"], json!(0.01));
     }
@@ -3009,7 +3049,7 @@ mod tests {
         assert_eq!(registry.kind("Point10 Not A Scene"), None);
         assert_eq!(
             registry.point10_definitions().len(),
-            54,
+            55,
             "Point10 scene definitions"
         );
     }
@@ -3077,6 +3117,7 @@ mod tests {
                 "Plane9 Music Waves",
                 "Plane9 Hypno Toad",
                 "Plane9 Cell Culture",
+                "Point10 Glyph Rain",
                 "Plane9 Waves of Sin",
                 "Plane9 Gravity Spectrum",
             ]
@@ -3188,6 +3229,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn point10_texture_source_prop_defaults_to_inherit() {
+        let registry = ModuleRegistry::builtin();
+        let schema = registry
+            .prop_schema("Point10 Glyph Rain", "input")
+            .expect("Glyph Rain declares an input texture prop");
+        assert_eq!(schema.type_, "texture");
+        assert!(schema.min.is_none() && schema.max.is_none());
+        assert_eq!(
+            schema.default,
+            Some(json!({ "type": "inherit", "options": {} }))
+        );
+
+        let defaults = registry
+            .default_props("Point10 Glyph Rain")
+            .expect("Glyph Rain defaults");
+        assert_eq!(
+            defaults["input"],
+            json!({ "type": "inherit", "options": {} })
+        );
     }
 
     #[test]
@@ -4344,7 +4407,7 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            34 + 16 + 54 + 450 + milkdrop_count,
+            35 + 16 + 55 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
     }
@@ -4420,12 +4483,12 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            34 + 16 + 54 + 450 + milkdrop_count,
+            35 + 16 + 55 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
         assert_eq!(
             manifest["counts"]["total"].as_u64(),
-            Some(554),
+            Some(556),
             "manifest total"
         );
     }

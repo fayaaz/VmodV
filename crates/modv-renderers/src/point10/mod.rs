@@ -23,7 +23,7 @@
 //!                          Mycelium, AroundPlus, UltraHdr, MirrorCube,
 //!                          ColorCube, Boxy, SoundCube, HollowCube,
 //!                          RollingFire, BallOfFire, SmokeRoom, LatentBackrooms,
-//!                          TheCave
+//!                          TheCave, GlyphRain
 //!                          (+ the cube_mesh, particle_quad and fire_common
 //!                          helpers)
 //! ```
@@ -72,6 +72,10 @@
 //!   transparent black (`adapter.js:297`: `setClearColor(0x000000, 0)` with
 //!   `alpha: true`), so a scene target composites over the layers below — the
 //!   same "empty frame stays transparent" rule the JS scenes rely on.
+//! * `render_with_input` is the optional inherited-image variant: the
+//!   compositor passes the live Group canvas alongside the scene target, and
+//!   `GlyphRain` uses it as its splat source. Every other scene keeps the
+//!   default implementation, which ignores the input and calls `render`.
 //!
 //! There is no camera object: the WebGL scenes are written against
 //! `PerspectiveCamera(60, aspect, 0.1, 1000)` at `z = 15` looking at the
@@ -419,6 +423,19 @@ pub trait Point10Scene {
     /// Record the scene into `target`, clearing it to transparent black first.
     fn render(&mut self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView);
 
+    /// Draw with the Group canvas this module inherits, when the caller has
+    /// one. Scenes that read the inherited image override this; the default
+    /// ignores `input` and keeps the normal [`Point10Scene::render`] path.
+    fn render_with_input(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        input: Option<&wgpu::TextureView>,
+    ) {
+        let _ = input;
+        self.render(encoder, target);
+    }
+
     /// Release GPU resources. Idempotent; the scene can be re-initialised.
     fn dispose(&mut self);
 
@@ -469,6 +486,10 @@ pub enum ScenePropKind {
     Float,
     /// `type: "bool"` — read as `value != false`.
     Bool,
+    /// `type: "texture"` — a texture source chosen in the Inspector. The
+    /// scene never reads it as a number; the engine resolves it to a GPU
+    /// texture before calling `render_with_input`.
+    Texture,
 }
 
 impl SceneProp {
@@ -489,6 +510,22 @@ impl SceneProp {
             min,
             max,
             step,
+        }
+    }
+
+    /// A `texture` prop (the Inspector's texture-source picker).
+    ///
+    /// The default value is owned by the app layer (`{"type":"inherit"}`);
+    /// the numeric fields are unused for this kind.
+    pub const fn texture(name: &'static str, label: &'static str) -> Self {
+        Self {
+            name,
+            label,
+            kind: ScenePropKind::Texture,
+            default: 0.0,
+            min: 0.0,
+            max: 0.0,
+            step: 0.0,
         }
     }
 
@@ -526,6 +563,7 @@ impl SceneProp {
                 };
                 value.clamp(self.min, self.max)
             }
+            ScenePropKind::Texture => self.default,
         }
     }
 }
@@ -861,7 +899,8 @@ impl UnitQuad {
 /// scenes `RollingFire, SmokeRoom, LatentBackrooms`, plus
 /// `BallOfFire` (the frozen RollingFire variant), `Sun`, `Earth` and `TheCave`
 /// (the Plane9 scene batch) plus Music Waves, Hypno Toad, Cell Culture, Waves
-/// of Sin and Gravity Spectrum — the complete 54-scene set.
+/// of Sin and Gravity Spectrum, plus the VmodV-only Glyph Rain effect — the
+/// complete 55-scene set.
 /// Glass Lens is not registered: its upstream CodePen does not state a licence.
 pub fn all_scenes() -> Vec<Box<dyn Point10Scene>> {
     vec![
@@ -932,6 +971,9 @@ pub fn all_scenes() -> Vec<Box<dyn Point10Scene>> {
         Box::new(scenes::hypno_toad::HypnoToad::new()),
         // The eighth Plane9 XML batch (reaction-diffusion feedback preset).
         Box::new(scenes::cell_culture::CellCulture::new()),
+        // VmodV-only effect: splats generated from the inherited Group canvas,
+        // animated with the PlayCanvas glyph-rain shader.
+        Box::new(scenes::glyph_rain::GlyphRain::new()),
         // The ninth Plane9 XML batch (50 000-point instanced preset).
         Box::new(scenes::waves_of_sin::WavesOfSin::new()),
         // The tenth Plane9 XML batch (recorded ribbon-history preset).
@@ -951,7 +993,7 @@ mod tests {
     #[test]
     fn registry_has_the_port_order_scenes() {
         let scenes = all_scenes();
-        assert_eq!(scenes.len(), 54);
+        assert_eq!(scenes.len(), 55);
 
         assert_eq!(scenes[0].name(), "Point10 Chromatic Line");
         assert_eq!(scenes[1].name(), "Point10 Chromatic Wave");
@@ -1015,8 +1057,9 @@ mod tests {
         assert_eq!(scenes[49].name(), "Plane9 Music Waves");
         assert_eq!(scenes[50].name(), "Plane9 Hypno Toad");
         assert_eq!(scenes[51].name(), "Plane9 Cell Culture");
-        assert_eq!(scenes[52].name(), "Plane9 Waves of Sin");
-        assert_eq!(scenes[53].name(), "Plane9 Gravity Spectrum");
+        assert_eq!(scenes[52].name(), "Point10 Glyph Rain");
+        assert_eq!(scenes[53].name(), "Plane9 Waves of Sin");
+        assert_eq!(scenes[54].name(), "Plane9 Gravity Spectrum");
         assert!(
             scenes
                 .iter()
@@ -1236,8 +1279,8 @@ mod tests {
         let names: Vec<&str> = scenes.iter().map(|scene| scene.name()).collect();
         let unique_names: BTreeSet<&str> = names.iter().copied().collect();
         check!(
-            scenes.len() == 54,
-            "roster: expected 54 scenes, got {}",
+            scenes.len() == 55,
+            "roster: expected 55 scenes, got {}",
             scenes.len()
         );
         check!(
@@ -1302,22 +1345,22 @@ mod tests {
         let repo_root = manifest_dir.join("../..");
         let point10_root = manifest_dir.join("src/point10");
 
-        // D — the parity manifest keeps its historical total of 554; the
-        // published catalogue drops the 95 ISF transitions, leaving 459. Both
-        // retain 54 Point10 scenes and are checked as data.
+        // D — the parity manifest keeps its historical total of 556; the
+        // published catalogue drops the 95 ISF transitions, leaving 461. Both
+        // retain 55 Point10 scenes and are checked as data.
         let manifest: serde_json::Value = serde_json::from_str(
             &fs::read_to_string(repo_root.join("tests/fixtures/module-parity.json"))
                 .expect("read module-parity.json"),
         )
         .expect("parse module-parity.json");
         check!(
-            manifest["counts"]["point10"].as_u64() == Some(54),
-            "manifest: point10 count is {:?}, expected 54",
+            manifest["counts"]["point10"].as_u64() == Some(55),
+            "manifest: point10 count is {:?}, expected 55",
             manifest["counts"]["point10"]
         );
         check!(
-            manifest["counts"]["total"].as_u64() == Some(554),
-            "manifest: total is {:?}, expected 554",
+            manifest["counts"]["total"].as_u64() == Some(556),
+            "manifest: total is {:?}, expected 556",
             manifest["counts"]["total"]
         );
         let manifest_names: Vec<&str> = manifest["point10"]
@@ -1327,8 +1370,8 @@ mod tests {
             .map(|name| name.as_str().expect("manifest module name"))
             .collect();
         check!(
-            manifest_names.len() == 54,
-            "manifest: expected 54 Point10 names, got {}",
+            manifest_names.len() == 55,
+            "manifest: expected 55 Point10 names, got {}",
             manifest_names.len()
         );
         check!(
@@ -1346,13 +1389,13 @@ mod tests {
         )
         .expect("parse docs/modules/modules.json");
         check!(
-            catalogue["counts"]["point10"].as_u64() == Some(54),
-            "catalogue: point10 count is {:?}, expected 54",
+            catalogue["counts"]["point10"].as_u64() == Some(55),
+            "catalogue: point10 count is {:?}, expected 55",
             catalogue["counts"]["point10"]
         );
         check!(
-            catalogue["counts"]["total"].as_u64() == Some(459),
-            "catalogue: total is {:?}, expected 459",
+            catalogue["counts"]["total"].as_u64() == Some(461),
+            "catalogue: total is {:?}, expected 461",
             catalogue["counts"]["total"]
         );
         let catalogue_modules = catalogue["modules"].as_array().expect("catalogue modules");
@@ -1406,7 +1449,7 @@ mod tests {
             "UI licence map: Spiky is missing from the exact CC BY-NC-SA 4.0 arm"
         );
         check!(
-            compact(&ui_model).contains("checked.len(), 54,"),
+            compact(&ui_model).contains("checked.len(), 55,"),
             "UI licence provenance test: expected count must move from 53 to 54"
         );
 

@@ -242,8 +242,8 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
 
     // A — XML 2-6: append the tenth Plane9/Dahl scene after Waves of Sin.
     check!(
-        scenes.len() == 54,
-        "A: expected 54 Point10 scenes, got {}",
+        scenes.len() == 55,
+        "A: expected 55 Point10 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -328,7 +328,7 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         );
     }
 
-    // A — the fixture pins 54/554 and the published catalogue 54/459 (ISF
+    // A — the fixture pins 55/556 and the published catalogue 55/461 (ISF
     // transitions are registered but not catalogued). XML line 6 is the exact
     // 3.0 licence arm, not the 4.0 arm.
     let manifest: serde_json::Value = serde_json::from_str(
@@ -337,13 +337,13 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
     )
     .expect("parse module-parity.json");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(54),
-        "A: manifest point10 count is {:?}, expected 54",
+        manifest["counts"]["point10"].as_u64() == Some(55),
+        "A: manifest point10 count is {:?}, expected 55",
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(554),
-        "A: manifest total count is {:?}, expected 554",
+        manifest["counts"]["total"].as_u64() == Some(556),
+        "A: manifest total count is {:?}, expected 556",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -356,7 +356,7 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         })
         .unwrap_or_default();
     check!(
-        manifest_names.len() == 54
+        manifest_names.len() == 55
             && manifest_names
                 .iter()
                 .filter(|name| **name == SCENE_NAME)
@@ -365,7 +365,7 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
             && manifest_names.last() == Some(&SCENE_NAME)
             && manifest_names.get(manifest_names.len().saturating_sub(2))
                 == Some(&"Plane9 Waves of Sin"),
-        "A: manifest must append {SCENE_NAME} once after Plane9 Waves of Sin at 54 names; got {} names and tail {:?}",
+        "A: manifest must append {SCENE_NAME} once after Plane9 Waves of Sin at 55 names; got {} names and tail {:?}",
         manifest_names.len(),
         &manifest_names[manifest_names.len().saturating_sub(2)..]
     );
@@ -376,10 +376,10 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
     )
     .expect("parse docs/modules/modules.json");
     check!(
-        catalogue["counts"]["point10"].as_u64() == Some(54)
-            && catalogue["counts"]["total"].as_u64() == Some(459)
-            && catalogue["modules"].as_array().map(Vec::len) == Some(459),
-        "A: catalogue counts/modules must be 54/459/459, got {:?} and {:?}",
+        catalogue["counts"]["point10"].as_u64() == Some(55)
+            && catalogue["counts"]["total"].as_u64() == Some(461)
+            && catalogue["modules"].as_array().map(Vec::len) == Some(461),
+        "A: catalogue counts/modules must be 55/461/461, got {:?} and {:?}",
         catalogue["counts"],
         catalogue["modules"].as_array().map(Vec::len)
     );
@@ -474,7 +474,7 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         "A: UI provenance test is missing Point10 Gravity Spectrum"
     );
     check!(
-        compact_contains(&ui_model, "checked.len(),54,"),
+        compact_contains(&ui_model, "checked.len(),55,"),
         "A: UI licence provenance count must move from 53 to 54"
     );
 
@@ -509,7 +509,7 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         fs::read_to_string(repo_root.join("crates/modv-app/src/module_registry.rs"))
             .expect("read app module registry with tests");
     check!(
-        compact_contains(&app_registry_with_tests, "point10_definitions().len(),54,"),
+        compact_contains(&app_registry_with_tests, "point10_definitions().len(),55,"),
         "A: app registry Point10 definition count must move from 53 to 54"
     );
     let wrapper_order = fn_body(

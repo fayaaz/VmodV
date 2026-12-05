@@ -198,8 +198,8 @@ fn plane9_cell_culture_fidelity_red_contract() {
     // A — XML 2-6 and the registry contract: the eighth XML batch appends one
     // canonical Plane9/Dahl scene after Hypno Toad.
     check!(
-        scenes.len() == 54,
-        "A: expected 54 Point10 scenes, got {}",
+        scenes.len() == 55,
+        "A: expected 55 Point10 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -307,7 +307,7 @@ fn plane9_cell_culture_fidelity_red_contract() {
         );
     }
 
-    // A — the parity fixture pins 54/554 and the published catalogue 54/459
+    // A — the parity fixture pins 55/556 and the published catalogue 55/461
     // (ISF transitions are registered but not catalogued). XML line 6 is the
     // 3.0 licence arm, not the 4.0 arm.
     let manifest: serde_json::Value = serde_json::from_str(
@@ -316,13 +316,13 @@ fn plane9_cell_culture_fidelity_red_contract() {
     )
     .expect("parse module-parity.json");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(54),
-        "A: manifest point10 count is {:?}, expected 54",
+        manifest["counts"]["point10"].as_u64() == Some(55),
+        "A: manifest point10 count is {:?}, expected 55",
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(554),
-        "A: manifest total is {:?}, expected 554",
+        manifest["counts"]["total"].as_u64() == Some(556),
+        "A: manifest total is {:?}, expected 556",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -332,8 +332,8 @@ fn plane9_cell_culture_fidelity_red_contract() {
         .map(|name| name.as_str().expect("manifest module name"))
         .collect();
     check!(
-        manifest_names.len() == 54,
-        "A: manifest point10 array has {} names, expected 54",
+        manifest_names.len() == 55,
+        "A: manifest point10 array has {} names, expected 55",
         manifest_names.len()
     );
     check!(
@@ -360,18 +360,18 @@ fn plane9_cell_culture_fidelity_red_contract() {
     )
     .expect("parse docs/modules/modules.json");
     check!(
-        catalogue["counts"]["point10"].as_u64() == Some(54),
-        "A: catalogue point10 count is {:?}, expected 54",
+        catalogue["counts"]["point10"].as_u64() == Some(55),
+        "A: catalogue point10 count is {:?}, expected 55",
         catalogue["counts"]["point10"]
     );
     check!(
-        catalogue["counts"]["total"].as_u64() == Some(459),
-        "A: catalogue total is {:?}, expected 459",
+        catalogue["counts"]["total"].as_u64() == Some(461),
+        "A: catalogue total is {:?}, expected 461",
         catalogue["counts"]["total"]
     );
     check!(
-        catalogue["modules"].as_array().map(Vec::len) == Some(459),
-        "A: catalogue modules array must contain 459 entries"
+        catalogue["modules"].as_array().map(Vec::len) == Some(461),
+        "A: catalogue modules array must contain 461 entries"
     );
     let catalogue_matches: Vec<_> = catalogue["modules"]
         .as_array()
@@ -462,7 +462,7 @@ fn plane9_cell_culture_fidelity_red_contract() {
         "A: UI provenance test is missing Point10 Cell Culture"
     );
     check!(
-        compact_contains(&ui_model, "checked.len(),54,"),
+        compact_contains(&ui_model, "checked.len(),55,"),
         "A: UI licence provenance count must move from 53 to 54"
     );
 

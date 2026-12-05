@@ -32,6 +32,7 @@
 //! | [`cell_culture`] | Cell Culture | `Cell/Cell Culture.xml` (reaction-diffusion feedback) |
 //! | [`waves_of_sin`] | Waves of Sin | `Line/Waves of sin.xml` (50 000 instanced point sprites) |
 //! | [`gravity_spectrum`] | Gravity Spectrum | `Music/Gravity Spectrum.xml` (ribbon histories + bloom) |
+//! | [`glyph_rain`] | Glyph Rain | PlayCanvas engine `gaussian-splatting-fx/glyph-rain` (MIT; splats from the inherited Group canvas, not a JS scene) |
 //!
 //! ChromaticLine lives with its shared simulation in
 //! [`crate::point10::chromatic`] ([`crate::point10::chromatic::line`]) and is
@@ -81,6 +82,7 @@ pub mod dvd_room;
 pub mod earth;
 pub mod evil_box;
 pub mod fire_common;
+pub mod glyph_rain;
 pub mod gradient;
 pub mod gravity_spectrum;
 pub mod hollow_cube;

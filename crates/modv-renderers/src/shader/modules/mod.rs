@@ -1,14 +1,16 @@
 //! The built-in shader module registry — every module the Gallery ships,
 //! ported from `src/renderer/src/application/renderers/shader/modules/`.
 //!
-//! # Count (34)
+//! # Count (35)
 //!
 //! | Flavour | Count | Modules |
 //! |---------|-------|---------|
-//! | direct (own `fs_main`, no `gl_FragColor`/`mainImage`) | 6 | Bands, Fisheye, MattiasCRT, Plasma, Wobble, Cyberpunk Highway |
+//! | direct (own `fs_main`, no `gl_FragColor`/`mainImage`) | 7 | Bands, Fisheye, MattiasCRT, Plasma, Wobble, Cyberpunk Highway, Caustic Observatory |
 //! | mainImage shim (`mainImage` + wrapper) | 28 | Chromatic Abberation, 22 × Plane9, 5 × Point10 |
 //!
-//! Cyberpunk Highway is a VmodV-only addition (not from the JS tree).
+//! Cyberpunk Highway is a VmodV-only addition (not from the JS tree);
+//! Caustic Observatory is a VmodV-only port of mrdoob's MIT-licensed
+//! Codevember 2026 / 10 "Caustic".
 //!
 //! # Registration order
 //!
@@ -16,7 +18,7 @@
 //! single-effect modules first (in `modules/` directory listing order),
 //! then the 22 Plane9 and five Point10 effects in the order they appear in
 //! `Point10Effects.js`. Gallery order changes only deliberately. VmodV-only
-//! additions (Cyberpunk Highway) append at the end.
+//! additions (Cyberpunk Highway, Caustic Observatory) append at the end.
 //!
 //! # Prop-buffer contract
 //!
@@ -66,6 +68,7 @@ use std::borrow::Cow;
 use crate::shader::uniforms::ShaderProp;
 
 mod bands;
+mod caustic_observatory;
 mod chromatic_abberation;
 mod cyberpunk_highway;
 mod fisheye;
@@ -107,12 +110,12 @@ pub struct ShaderModule {
     pub props: Vec<ShaderProp>,
 }
 
-/// All 34 built-in shader modules, in registration order.
+/// All 35 built-in shader modules, in registration order.
 ///
 /// Always returns freshly built values (the fragment sources are
 /// `format!`-expanded at call time — cheap, once per activation).
 pub fn all_modules() -> Vec<ShaderModule> {
-    let mut modules = Vec::with_capacity(34);
+    let mut modules = Vec::with_capacity(35);
     modules.push(bands::module());
     modules.push(chromatic_abberation::module());
     modules.push(fisheye::module());
@@ -122,11 +125,12 @@ pub fn all_modules() -> Vec<ShaderModule> {
     modules.extend(point10_effects::modules());
     // VmodV-only additions append after the ported JS order.
     modules.push(cyberpunk_highway::module());
+    modules.push(caustic_observatory::module());
     modules
 }
 
 /// The number of built-in modules; asserted by the tests below.
-pub const MODULE_COUNT: usize = 34;
+pub const MODULE_COUNT: usize = 35;
 
 /// Compose a module's fragment body with its generated `ModuleProps`
 /// declaration (or nothing, for prop-less modules). Keeps the WGSL member
@@ -146,10 +150,10 @@ mod tests {
     use crate::shader::default_shader::validate_wgsl;
 
     #[test]
-    fn module_count_is_34() {
-        // `MODULE_COUNT` is a hand-written constant, so asserting it equals 34
+    fn module_count_is_35() {
+        // `MODULE_COUNT` is a hand-written constant, so asserting it equals 35
         // restates its definition. Compare the registry itself.
-        assert_eq!(all_modules().len(), 34);
+        assert_eq!(all_modules().len(), 35);
     }
 
     #[test]
@@ -213,6 +217,76 @@ mod tests {
         );
         validate_wgsl(&module.fragment_wgsl)
             .expect("Cyberpunk Highway WGSL must parse and validate");
+    }
+
+    #[test]
+    fn caustic_observatory_is_registered_and_audio_reactive() {
+        let modules = all_modules();
+        let module = modules
+            .iter()
+            .find(|module| module.name.as_ref() == "Caustic Observatory")
+            .unwrap_or_else(|| panic!("Caustic Observatory must be registered"));
+        assert!(
+            module.audio,
+            "Caustic Observatory must request audio features"
+        );
+        assert_eq!(
+            module.audio_features,
+            &["bass", "mid", "treble"],
+            "Caustic Observatory audio features"
+        );
+        assert!(
+            !module.props.is_empty(),
+            "Caustic Observatory must expose props"
+        );
+        assert_eq!(module.meta_author, "mrdoob (MIT)");
+        for band in ["u.u_bass", "u.u_mid", "u.u_treble"] {
+            assert!(
+                module.fragment_wgsl.contains(band),
+                "Caustic Observatory must read the shared audio uniform {band}"
+            );
+        }
+        // The lighting and the water are the two systems that must react.
+        let water = module
+            .fragment_wgsl
+            .split("fn shadeWater")
+            .nth(1)
+            .and_then(|tail| tail.split("\nfn ").next())
+            .expect("shadeWater must exist");
+        assert!(
+            water.contains("sp.bass") && water.contains("sp.kick"),
+            "the water surface must react to bass and the kick"
+        );
+        let stone = module
+            .fragment_wgsl
+            .split("fn shadeStone")
+            .nth(1)
+            .and_then(|tail| tail.split("\nfn ").next())
+            .expect("shadeStone must exist");
+        assert!(
+            stone.contains("sp.caustics") && stone.contains("sp.bass"),
+            "the caustic light on the stone must react to bass"
+        );
+        // Fish are deliberately not part of this port.
+        assert!(
+            !module.fragment_wgsl.to_ascii_lowercase().contains("fish"),
+            "the port removes the fish from the source scene"
+        );
+        // Camera stays planted on the glass bowl: no audio terms in the ray origin.
+        assert!(
+            module.fragment_wgsl.contains("let ro = vec3<f32>(0.0,"),
+            "the camera must stay fixed on the bowl"
+        );
+        assert!(
+            !module.fragment_wgsl.contains("ro = ro +"),
+            "audio must never move the camera"
+        );
+        assert!(
+            module.fragment_wgsl.contains("props.u_quality.x"),
+            "the quality prop must feed the raymarch"
+        );
+        validate_wgsl(&module.fragment_wgsl)
+            .expect("Caustic Observatory WGSL must parse and validate");
     }
 
     /// The terrain wireframe must be footprint anti-aliased (the
@@ -392,7 +466,8 @@ mod tests {
                 | "Plane9 Color Distort"
                 | "Point10 RGB Shift"
                 | "Point10 Digital Glitch"
-                | "Cyberpunk Highway" => &["bass", "mid", "treble"],
+                | "Cyberpunk Highway"
+                | "Caustic Observatory" => &["bass", "mid", "treble"],
                 _ => &[],
             };
             assert_eq!(
