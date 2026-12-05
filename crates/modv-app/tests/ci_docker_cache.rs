@@ -274,6 +274,72 @@ fn cargo_cache_keys_are_scoped_per_workflow() {
     }
 }
 
+/// The body of a `FROM ... AS <name>` stage, bounded by the next `FROM`.
+fn dockerfile_stage<'a>(dockerfile: &'a str, name: &str) -> &'a str {
+    let marker = format!(" AS {name}");
+    let start = dockerfile
+        .find(&marker)
+        .unwrap_or_else(|| panic!("Dockerfile has no `{name}` stage"))
+        + marker.len();
+    let rest = &dockerfile[start..];
+    let end = rest.find("\nFROM ").unwrap_or(rest.len());
+    &rest[..end]
+}
+
+/// Cache mounts keep a *local* `docker buildx build` warm even when a changed
+/// `COPY . .` invalidates the layer above it: apt indexes survive a Dockerfile
+/// edit, `cargo install` reuses downloaded crates, and the package stage
+/// rebuilds only what changed instead of the whole workspace.
+#[test]
+fn dockerfile_builds_use_buildkit_cache_mounts() {
+    let dockerfile = read_text(&repo_root().join("Dockerfile"));
+    let assert_mount = |stage: &str, body: &str, target: &str| {
+        assert!(
+            body.contains("--mount=type=cache") && body.contains(&format!("target={target}")),
+            "the `{stage}` stage must BuildKit cache-mount `{target}` so local image \
+             builds reuse it instead of starting cold; stage was:\n{body}"
+        );
+    };
+
+    for stage in ["base", "rust"] {
+        let body = dockerfile_stage(&dockerfile, stage);
+        for target in ["/var/cache/apt", "/var/lib/apt/lists"] {
+            assert_mount(stage, body, target);
+        }
+        assert!(
+            body.contains("id=apt-lists-${BASE_IMAGE}"),
+            "the `{stage}` apt cache must be scoped by BASE_IMAGE: a Debian index \
+             cache must never be reused by an Ubuntu leg; stage was:\n{body}"
+        );
+        assert!(
+            !body.contains("rm -rf /var/lib/apt/lists"),
+            "the `{stage}` stage must not delete the cache-mounted apt lists at the end \
+             of the RUN: that empties the cache for the next build"
+        );
+    }
+
+    for stage in ["rust", "wasm"] {
+        let body = dockerfile_stage(&dockerfile, stage);
+        for target in ["/usr/local/cargo/registry", "/usr/local/cargo/git"] {
+            assert_mount(stage, body, target);
+        }
+    }
+
+    let package = dockerfile_stage(&dockerfile, "vmodv-package");
+    for target in [
+        "/usr/local/cargo/registry",
+        "/usr/local/cargo/git",
+        "/app/crates/target",
+    ] {
+        assert_mount("vmodv-package", package, target);
+    }
+    assert!(
+        package.contains("id=cargo-target-${BASE_IMAGE}"),
+        "the package stage's target cache must be scoped by BASE_IMAGE so an Ubuntu \
+         leg never reuses trixie objects; stage was:\n{package}"
+    );
+}
+
 #[test]
 fn docker_workflows_pass_cache_args_to_make() {
     for (path, text) in docker_workflows() {

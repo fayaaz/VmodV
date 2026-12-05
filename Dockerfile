@@ -9,7 +9,8 @@
 # Targets:
 #   rust             clang/fmt, GStreamer/PipeWire/Vulkan/Xvfb toolchain used by
 #                    `make engine*`, `make dev` and `make test-e2e-vmodv`.
-#   vmodv-package   builds both installers inside the build (slow, no cache);
+#   vmodv-package   builds both installers inside the build, reusing BuildKit
+#                    cache mounts for apt and cargo (`make docker-package`);
 #                    `make build` uses the cached `docker run` path instead.
 #   appimage / deb   metadata-only stages holding the respective artifact.
 #   artifacts        both installers, for `docker buildx --output type=local`.
@@ -20,8 +21,17 @@ ARG DEBIAN_RELEASE=trixie
 ARG BASE_IMAGE=debian:${DEBIAN_RELEASE}-slim
 
 FROM ${BASE_IMAGE} AS base
+# BuildKit cache mounts keep local `docker buildx` rebuilds warm after a
+# Dockerfile edit. Scope the apt caches by base image: a Debian index/archive
+# cache must never be reused by an Ubuntu leg with different package versions.
+# The lists are not deleted at the end of the RUN (that would empty the cache
+# mount); they live only in the cache, never in the image layer.
+ARG BASE_IMAGE
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update \
+RUN --mount=type=cache,id=apt-archives-${BASE_IMAGE},target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=apt-lists-${BASE_IMAGE},target=/var/lib/apt/lists,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update \
     && apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \
@@ -36,15 +46,18 @@ RUN apt-get update \
       binutils \
       xz-utils \
       zstd \
-      libarchive-tools \
-    && rm -rf /var/lib/apt/lists/*
+      libarchive-tools
 WORKDIR /app
 
 # The day-to-day toolchain for every `make engine*` / `make vmodv*` target.
 # The runtime packages are also what the Xvfb-backed VmodV e2e harness and the
 # packaged-app smoke checks need, so one image serves build, test and package.
 FROM base AS rust
-RUN apt-get update \
+ARG BASE_IMAGE
+RUN --mount=type=cache,id=apt-archives-${BASE_IMAGE},target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=apt-lists-${BASE_IMAGE},target=/var/lib/apt/lists,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update \
     && apt-get install -y --no-install-recommends \
       libvulkan-dev \
       mesa-vulkan-drivers \
@@ -78,12 +91,13 @@ RUN apt-get update \
       libxcb-xkb1 \
       xvfb \
       xauth \
-      lcov \
-    && rm -rf /var/lib/apt/lists/*
+      lcov
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:$PATH
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
       | sh -s -- -y --default-toolchain stable --profile minimal --no-modify-path \
     && rustup component add rustfmt clippy llvm-tools-preview \
     && cargo install cargo-llvm-cov --locked --version 0.9.2
@@ -95,7 +109,9 @@ FROM node:24-slim AS node
 # build/test image stays lean; `make preview-wasm` builds this stage. Node is
 # test-only here: `wasm-bindgen-test-runner` needs it to execute wasm unit tests.
 FROM rust AS wasm
-RUN rustup target add wasm32-unknown-unknown \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    rustup target add wasm32-unknown-unknown \
     && cargo install wasm-bindgen-cli --version 0.2.130 --locked
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
@@ -103,14 +119,23 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 # Makefile runs with a cargo volume cache; this stage exists for reproducible
 # `docker buildx` release artifacts and does not use Node.
 FROM rust AS vmodv-package
+# The only stage where the workspace compiles inside a Docker build. The cache
+# mounts make repeat builds incremental even though `COPY . .` invalidates the
+# layer above: the registry survives, and only changed crates recompile. Scope
+# the target cache by base image so an Ubuntu leg never reuses trixie objects.
+ARG BASE_IMAGE
 # No version literal lives in the tree; the host passes the git-tag-derived
 # version via `docker buildx build --build-arg VMODV_VERSION=...` (make
 # docker-package does this via tools/version.sh). The fallback only marks a
 # build made without the argument. .git is not in the context.
 ARG VMODV_VERSION=0.0.0-dev
-ENV APP_VERSION=${VMODV_VERSION}
+ENV APP_VERSION=${VMODV_VERSION} \
+    CARGO_TARGET_DIR=/app/crates/target
 COPY . .
-RUN bash tools/vmodv-appimage.sh \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,id=cargo-target-${BASE_IMAGE},target=/app/crates/target \
+    bash tools/vmodv-appimage.sh \
     && bash tools/vmodv-deb.sh
 
 FROM scratch AS appimage
