@@ -1,14 +1,13 @@
 //! The built-in shader module registry — every module the Gallery ships,
 //! ported from `src/renderer/src/application/renderers/shader/modules/`.
 //!
-//! # Count (35)
+//! # Count (34)
 //!
 //! | Flavour | Count | Modules |
 //! |---------|-------|---------|
-//! | direct (own `fs_main`, no `gl_FragColor`/`mainImage`) | 7 | Bands, Fisheye, MattiasCRT, Plasma, Wobble, Cyberpunk Highway, Caustic Observatory |
+//! | direct (own `fs_main`, no `gl_FragColor`/`mainImage`) | 6 | Bands, Fisheye, MattiasCRT, Plasma, Wobble, Caustic Observatory |
 //! | mainImage shim (`mainImage` + wrapper) | 28 | Chromatic Abberation, 22 × Plane9, 5 × Point10 |
 //!
-//! Cyberpunk Highway is a VmodV-only addition (not from the JS tree);
 //! Caustic Observatory is a VmodV-only port of mrdoob's MIT-licensed
 //! Codevember 2026 / 10 "Caustic".
 //!
@@ -18,7 +17,7 @@
 //! single-effect modules first (in `modules/` directory listing order),
 //! then the 22 Plane9 and five Point10 effects in the order they appear in
 //! `Point10Effects.js`. Gallery order changes only deliberately. VmodV-only
-//! additions (Cyberpunk Highway, Caustic Observatory) append at the end.
+//! addition (Caustic Observatory) appends at the end.
 //!
 //! # Prop-buffer contract
 //!
@@ -70,7 +69,6 @@ use crate::shader::uniforms::ShaderProp;
 mod bands;
 mod caustic_observatory;
 mod chromatic_abberation;
-mod cyberpunk_highway;
 mod fisheye;
 mod mattias_crt;
 mod plasma;
@@ -110,12 +108,12 @@ pub struct ShaderModule {
     pub props: Vec<ShaderProp>,
 }
 
-/// All 35 built-in shader modules, in registration order.
+/// All 34 built-in shader modules, in registration order.
 ///
 /// Always returns freshly built values (the fragment sources are
 /// `format!`-expanded at call time — cheap, once per activation).
 pub fn all_modules() -> Vec<ShaderModule> {
-    let mut modules = Vec::with_capacity(35);
+    let mut modules = Vec::with_capacity(34);
     modules.push(bands::module());
     modules.push(chromatic_abberation::module());
     modules.push(fisheye::module());
@@ -124,13 +122,12 @@ pub fn all_modules() -> Vec<ShaderModule> {
     modules.push(wobble::module());
     modules.extend(point10_effects::modules());
     // VmodV-only additions append after the ported JS order.
-    modules.push(cyberpunk_highway::module());
     modules.push(caustic_observatory::module());
     modules
 }
 
 /// The number of built-in modules; asserted by the tests below.
-pub const MODULE_COUNT: usize = 35;
+pub const MODULE_COUNT: usize = 34;
 
 /// Compose a module's fragment body with its generated `ModuleProps`
 /// declaration (or nothing, for prop-less modules). Keeps the WGSL member
@@ -150,73 +147,10 @@ mod tests {
     use crate::shader::default_shader::validate_wgsl;
 
     #[test]
-    fn module_count_is_35() {
-        // `MODULE_COUNT` is a hand-written constant, so asserting it equals 35
+    fn module_count_is_34() {
+        // `MODULE_COUNT` is a hand-written constant, so asserting it equals 34
         // restates its definition. Compare the registry itself.
-        assert_eq!(all_modules().len(), 35);
-    }
-
-    #[test]
-    fn cyberpunk_highway_is_registered_and_audio_reactive() {
-        let modules = all_modules();
-        let module = modules
-            .iter()
-            .find(|module| module.name.as_ref() == "Cyberpunk Highway")
-            .unwrap_or_else(|| panic!("Cyberpunk Highway must be registered"));
-        assert!(
-            module.audio,
-            "Cyberpunk Highway must request audio features"
-        );
-        assert_eq!(
-            module.audio_features,
-            &["bass", "mid", "treble"],
-            "Cyberpunk Highway audio features"
-        );
-        assert!(
-            !module.props.is_empty(),
-            "Cyberpunk Highway must expose props"
-        );
-        assert!(
-            module.fragment_wgsl.contains("u.u_bass"),
-            "Cyberpunk Highway must read the shared audio uniforms"
-        );
-        // Feedback pass: travel must be fast enough at the top of the range,
-        // the terrain must be procedurally shaped by the audio bands, audio
-        // must not shake the camera, and a quality prop must trade raymarch
-        // steps for speed.
-        let prop = |name: &str| module.props.iter().find(|prop| prop.name == name);
-        let speed = prop("u_speed").expect("u_speed prop");
-        assert!(
-            speed.max >= 8.0,
-            "u_speed must reach at least 8 (got max {})",
-            speed.max
-        );
-        assert!(
-            prop("u_quality").is_some(),
-            "Cyberpunk Highway must expose a quality prop"
-        );
-        assert!(
-            module.fragment_wgsl.contains("props.u_quality.x"),
-            "the quality prop must feed the raymarch"
-        );
-        let terrain = module
-            .fragment_wgsl
-            .split("fn terrainH")
-            .nth(1)
-            .and_then(|tail| tail.split("fn ").next())
-            .expect("terrainH must exist");
-        for band in ["sp.bassR", "sp.midR", "sp.trebleR"] {
-            assert!(
-                terrain.contains(band),
-                "the terrain must be procedurally generated from {band}"
-            );
-        }
-        assert!(
-            !module.fragment_wgsl.contains("kickF * 0.035"),
-            "the kick must not shake the camera"
-        );
-        validate_wgsl(&module.fragment_wgsl)
-            .expect("Cyberpunk Highway WGSL must parse and validate");
+        assert_eq!(all_modules().len(), 34);
     }
 
     #[test]
@@ -287,51 +221,6 @@ mod tests {
         );
         validate_wgsl(&module.fragment_wgsl)
             .expect("Caustic Observatory WGSL must parse and validate");
-    }
-
-    /// The terrain wireframe must be footprint anti-aliased (the
-    /// `resources/isf/Wireframe.fs` technique), not `fwidth`-based: on a
-    /// raymarched surface `fwidth` explodes at silhouettes and grazing
-    /// distances, so the grid shimmers and the far field blooms into a
-    /// solid block instead of staying a fine haze of ~1px lines.
-    #[test]
-    fn cyberpunk_highway_terrain_wireframe_is_footprint_anti_aliased() {
-        let modules = all_modules();
-        let module = modules
-            .iter()
-            .find(|module| module.name.as_ref() == "Cyberpunk Highway")
-            .unwrap_or_else(|| panic!("Cyberpunk Highway must be registered"));
-        let wgsl: &str = &module.fragment_wgsl;
-        assert!(
-            !wgsl.contains("fwidth"),
-            "the terrain wireframe must not use fwidth — it aliases on raymarched surfaces"
-        );
-        // Line width comes from the ray footprint on the surface: the pixel
-        // angular size drives a tangent-plane finite difference of the hit
-        // point, so a line stays about a pixel wide at any distance.
-        assert!(
-            wgsl.contains("pxAngle"),
-            "the wireframe must measure the per-pixel ray footprint"
-        );
-        // The slope foreshortening that stretches the pixel footprint must
-        // stay BOUNDED: the unbounded 1/|n.r| of a tangent-plane footprint
-        // explodes on grazing back-facing slopes and turns ~2px lines into
-        // fat stair-stepped ribbons (measured: 24px thick) that bead along
-        // the hillside.
-        assert!(
-            wgsl.contains("clamp(0.5 / ndv"),
-            "the footprint foreshortening must be bounded, not 1/dot(n, rd)"
-        );
-        // Lines crowded tighter than a couple of pixels dissolve into an
-        // even haze instead of aliasing into a solid block.
-        assert!(
-            wgsl.contains("smoothstep(0.18, 0.5"),
-            "crowded grid lines must dissolve into haze"
-        );
-        assert!(
-            wgsl.contains("coreX, 0.06"),
-            "dissolved lines must settle to a faint even haze floor, not vanish"
-        );
     }
 
     #[test]
@@ -466,7 +355,6 @@ mod tests {
                 | "Plane9 Color Distort"
                 | "Point10 RGB Shift"
                 | "Point10 Digital Glitch"
-                | "Cyberpunk Highway"
                 | "Caustic Observatory" => &["bass", "mid", "treble"],
                 _ => &[],
             };

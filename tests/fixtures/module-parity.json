@@ -3,10 +3,10 @@
   "counts": {
     "twoD": 16,
     "point10": 55,
-    "shader": 35,
+    "shader": 34,
     "isf": 450,
     "milkdrop": 0,
-    "total": 556
+    "total": 555
   },
   "milkdrop": [],
   "twoD": [
@@ -88,7 +88,6 @@
     "Bands",
     "Caustic Observatory",
     "Chromatic Abberation",
-    "Cyberpunk Highway",
     "Fisheye",
     "MattiasCRT",
     "Plasma",

@@ -280,13 +280,12 @@ mod tests {
         let modules = crate::shader::all_modules();
         assert_eq!(
             modules.len(),
-            35,
+            34,
             "the registry size this test sweeps changed"
         );
         let direct = [
             "Bands",
             "Caustic Observatory",
-            "Cyberpunk Highway",
             "Fisheye",
             "MattiasCRT",
             "Plasma",
@@ -446,33 +445,6 @@ fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> {
     }
 }
 
-/// Render Cyberpunk Highway offscreen on the shared test adapter and read the
-/// frame back as RGBA8 pixels. Deterministic: fixed group texture, fixed
-/// audio uniforms and fixed clock, so the presence regression below and the
-/// reference-frame dump see byte-identical frames.
-fn render_highway_frame(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    width: u32,
-    height: u32,
-    time_seconds: f32,
-) -> Vec<u8> {
-    render_named_frame(
-        device,
-        queue,
-        "Cyberpunk Highway",
-        width,
-        height,
-        time_seconds,
-        ShaderAudioUniforms {
-            kick: false,
-            bass: 0.4,
-            mid: 0.3,
-            treble: 0.2,
-        },
-    )
-}
-
 /// Render any registered module offscreen at a chosen size, clock and audio
 /// state. Shared by the 1080p reference dumps and the behavioural regressions.
 fn render_named_frame(
@@ -594,46 +566,6 @@ fn render_named_frame(
         .unwrap_or_else(|error| panic!("{name} frame must read back: {error}"));
     assert_eq!(bytes.len(), (width * height * 4) as usize);
     bytes
-}
-
-/// Render Cyberpunk Highway at a configurable size and write a PNG for manual
-/// inspection — the wireframe/terrain fidelity is the shape check the unit
-/// tests cannot make.
-///
-/// `MODV_HIGHWAY_SIZE` is `WxH` (default `1920x1080`), `MODV_HIGHWAY_TIME`
-/// the clock seconds (default `12.5`) and `MODV_HIGHWAY_DIR` the output
-/// directory (default `/app/crates/target`, created when missing).
-///
-/// Ignored by default: it is the offline fidelity check, not a CI test.
-#[test]
-#[ignore = "renders reference frames for manual inspection"]
-fn dump_cyberpunk_highway_reference_frames() {
-    let size_spec = std::env::var("MODV_HIGHWAY_SIZE").unwrap_or_else(|_| "1920x1080".to_string());
-    let (width, height) = size_spec
-        .split_once('x')
-        .and_then(|(w, h)| Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?)))
-        .unwrap_or_else(|| panic!("MODV_HIGHWAY_SIZE must be WxH, got {size_spec:?}"));
-    let time_seconds: f32 = std::env::var("MODV_HIGHWAY_TIME")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(12.5);
-    let directory =
-        std::env::var("MODV_HIGHWAY_DIR").unwrap_or_else(|_| "/app/crates/target".to_string());
-
-    let Some((device, queue)) = crate::test_gpu::gpu() else {
-        eprintln!("skipping Cyberpunk Highway reference frames: no GPU adapter");
-        return;
-    };
-    let bytes = render_highway_frame(&device, &queue, width, height, time_seconds);
-
-    std::fs::create_dir_all(&directory).expect("the output directory is created");
-    let path = format!("{directory}/cyberpunk-highway-{time_seconds}s.png");
-    let image = image::RgbaImage::from_raw(width, height, bytes)
-        .expect("the pixel count matches the frame size");
-    image
-        .save(&path)
-        .unwrap_or_else(|error| panic!("{path}: {error}"));
-    eprintln!("wrote {path}");
 }
 
 /// Render the Caustic Observatory with explicit audio state.
@@ -792,47 +724,3 @@ fn caustic_observatory_frames_the_bowl_and_reacts_to_audio() {
     );
 }
 
-/// The terrain wireframe has to survive up close, not just at mid distance.
-/// Near the camera the ray footprint per pixel is tiny, so a line core
-/// narrower than one pixel samples to nothing between pixel centres and the
-/// closest terrain — where the grid matters most — renders black. Measured on
-/// the read-back frame: the left near-field terrain box must carry a visible
-/// share of lit (line) pixels.
-#[test]
-fn cyberpunk_highway_near_field_wireframe_is_visible() {
-    let Some((device, queue)) = crate::test_gpu::gpu() else {
-        eprintln!("skipping near-field wireframe check: no GPU adapter");
-        return;
-    };
-    let (width, height) = (480u32, 270u32);
-    let bytes = render_highway_frame(&device, &queue, width, height, 12.5);
-
-    let x0 = (width as f64 * 0.08) as usize;
-    let x1 = (width as f64 * 0.42) as usize;
-    let y0 = (height as f64 * 0.72) as usize;
-    let y1 = (height as f64 * 0.95) as usize;
-    let mut lit = 0usize;
-    let mut total = 0usize;
-    let mut sum = 0f64;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let offset = (y * width as usize + x) * 4;
-            let luma = 0.299 * bytes[offset] as f64
-                + 0.587 * bytes[offset + 1] as f64
-                + 0.114 * bytes[offset + 2] as f64;
-            sum += luma;
-            if luma > 45.0 {
-                lit += 1;
-            }
-            total += 1;
-        }
-    }
-    let lit_frac = lit as f64 / total as f64;
-    assert!(
-        lit_frac > 0.012,
-        "near-field terrain renders as a black void (only {:.2}% lit pixels, mean luma {:.1}): \
-         the wireframe must reach the closest terrain",
-        lit_frac * 100.0,
-        sum / total as f64
-    );
-}

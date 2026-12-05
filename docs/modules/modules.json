@@ -2,10 +2,10 @@
   "schema": 1,
   "source": "ModuleRegistry + modv_renderers::isf (see tools/gen-module-docs.sh)",
   "counts": {
-    "total": 461,
+    "total": 460,
     "2d": 16,
     "point10": 55,
-    "shader": 35,
+    "shader": 34,
     "isf": 355
   },
   "modules": [
@@ -7175,90 +7175,6 @@
         "passes": 1
       },
       "passes": 1
-    },
-    {
-      "id": "cyberpunk-highway",
-      "name": "Cyberpunk Highway",
-      "kind": "shader",
-      "category": "effects",
-      "author": "VmodV",
-      "version": "1.0.0",
-      "description": null,
-      "audioFeatures": [
-        "bass",
-        "mid",
-        "treble"
-      ],
-      "props": [
-        {
-          "name": "u_speed",
-          "label": "Speed",
-          "type": "float",
-          "default": 4.0,
-          "min": 0.0,
-          "max": 12.0,
-          "step": 0.01
-        },
-        {
-          "name": "u_terrainHeight",
-          "label": "Terrain Height",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.0,
-          "max": 2.5,
-          "step": 0.01
-        },
-        {
-          "name": "u_gridGlow",
-          "label": "Wireframe Glow",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.0,
-          "max": 3.0,
-          "step": 0.01
-        },
-        {
-          "name": "u_neon",
-          "label": "Neon Intensity",
-          "type": "float",
-          "default": 1.2,
-          "min": 0.0,
-          "max": 3.0,
-          "step": 0.01
-        },
-        {
-          "name": "u_audioResponse",
-          "label": "Audio Response",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.0,
-          "max": 3.0,
-          "step": 0.01
-        },
-        {
-          "name": "u_cameraHeight",
-          "label": "Camera Height",
-          "type": "float",
-          "default": 2.1,
-          "min": 0.8,
-          "max": 4.0,
-          "step": 0.01
-        },
-        {
-          "name": "u_quality",
-          "label": "Quality",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.4,
-          "max": 2.0,
-          "step": 0.05
-        }
-      ],
-      "source": null,
-      "preview": {
-        "kind": "shader",
-        "sharedUniformBytes": 160
-      }
     },
     {
       "id": "danner-starkly",
