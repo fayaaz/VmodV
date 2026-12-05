@@ -183,6 +183,9 @@ pub struct Store {
     pub(crate) tweens: modv_engine::tweens::TweenSet,
     /// Tween frame rate (`fps/SET_FPS`; the JS `store.state.fps.fps`).
     pub(crate) fps: f64,
+    /// Virtual shader clock rate (`fps/SET_SHADER_FPS`). Shaders see time/frame
+    /// advances at this rate even when the render FPS limit differs.
+    pub(crate) shader_fps: f64,
     /// NDI send/receive (WS-11): configuration, sender thread and the receiver
     /// registry. The window loop submits presented frames to it and drains its
     /// receiver status changes into the mirror
@@ -425,6 +428,7 @@ impl Store {
             scene_prewarm_epoch: 0,
             tweens: modv_engine::tweens::TweenSet::new(),
             fps: 60.0,
+            shader_fps: 60.0,
             ndi: NdiRuntime::new(),
             audio: AudioFrame::default(),
             engine_audio_active: false,
@@ -553,6 +557,15 @@ impl Store {
     /// regardless of GPU throughput.
     pub fn target_fps(&self) -> f64 {
         self.fps
+    }
+
+    /// The virtual shader clock rate (`fps/SET_SHADER_FPS`, default 60).
+    ///
+    /// Shader timing (TIME/FRAMEINDEX/TIMEDELTA and equivalent uniforms) advances
+    /// at this rate. It is independent of the render FPS limit so shaders can be
+    /// virtualized to a stable rate.
+    pub fn shader_fps(&self) -> f64 {
+        self.shader_fps
     }
 
     /// The current audio frame (read-only; the compositor clones it into
@@ -985,6 +998,7 @@ impl Store {
             "windows/removeWindow" => self.remove_window(params),
             // ————————————————— FPS / tweens (WS-12) —————————————————
             "fps/SET_FPS" => self.set_fps(params),
+            "fps/SET_SHADER_FPS" => self.set_shader_fps(params),
             "tweens/ADD_TWEEN" => self.add_tween(params),
             "tweens/REMOVE_TWEEN" => self.remove_tween_action(params),
             "tweens/createTween" => self.create_tween(params),
@@ -3647,6 +3661,29 @@ impl Store {
         for (_, tween) in self.tweens.iter_mut() {
             tween.rebuild(fps, bpm);
         }
+        Ok(Value::Null)
+    }
+
+    /// `fps/SET_SHADER_FPS`: virtual shader clock rate (default 60).
+    ///
+    /// This does not affect the render pacer or tween frame counts; it controls
+    /// the timing values (TIME/FRAMEINDEX/TIMEDELTA) fed to shaders so they can
+    /// be virtualized independently of the render FPS limit.
+    fn set_shader_fps(&mut self, params: &Map<String, Value>) -> Result<Value, StoreError> {
+        let Some(fps) = params
+            .get("fps")
+            .and_then(Value::as_f64)
+            .filter(|fps| fps.is_finite() && *fps > 0.0)
+        else {
+            return Ok(Value::Null);
+        };
+        let fps = fps.clamp(crate::pacing::MIN_FPS, crate::pacing::MAX_FPS);
+        if (self.shader_fps - fps).abs() <= f64::EPSILON {
+            return Ok(Value::Null);
+        }
+        self.shader_fps = fps;
+        self.deltas
+            .push("fps/SET_SHADER_FPS", json!({ "fps": fps }));
         Ok(Value::Null)
     }
 
@@ -7722,6 +7759,23 @@ mod tests {
             .dispatch("fps/SET_FPS", json!({ "fps": 0 }))
             .expect("ignored set fps");
         assert_eq!(store.target_fps(), 30.0);
+    }
+
+    #[test]
+    fn shader_fps_defaults_to_sixty_and_is_settable() {
+        let mut store = Store::new();
+        assert_eq!(store.shader_fps(), 60.0);
+
+        store
+            .dispatch("fps/SET_SHADER_FPS", json!({ "fps": 24 }))
+            .expect("set shader fps");
+        assert_eq!(store.shader_fps(), 24.0);
+
+        // Invalid values are ignored.
+        store
+            .dispatch("fps/SET_SHADER_FPS", json!({ "fps": 0 }))
+            .expect("ignored");
+        assert_eq!(store.shader_fps(), 24.0);
     }
 
     #[test]

@@ -84,6 +84,112 @@ impl FramePacer {
     }
 }
 
+/// Default virtual shader clock rate (frames per second).
+pub const DEFAULT_SHADER_FPS: f64 = 60.0;
+
+fn normalise_shader_fps(fps: f64) -> f64 {
+    if fps.is_finite() && fps > 0.0 {
+        fps.clamp(MIN_FPS, MAX_FPS)
+    } else {
+        DEFAULT_SHADER_FPS
+    }
+}
+
+/// A virtual shader clock that advances at a fixed `shader_fps` rate while the
+/// real render loop runs at any cadence.
+///
+/// This decouples shader animation time from the actual render/present FPS:
+/// - `render_fps` (the [`FramePacer`]) controls how often a frame is rendered.
+/// - `shader_fps` (this clock) controls how often shader time/frame advances.
+///
+/// At 144 rendered fps with 60 shader fps the clock ticks 60 times per second
+/// (some renders see no tick, so shaders keep the same time/frame). At 12
+/// rendered fps with 60 shader fps the clock advances 5 virtual ticks per
+/// render so animation speed stays correct.
+#[derive(Clone, Debug)]
+pub struct ShaderClock {
+    shader_fps: f64,
+    interval: f64,
+    accumulator: f64,
+    frame_index: u64,
+    time_seconds: f64,
+    delta_seconds: f32,
+}
+
+impl ShaderClock {
+    /// A clock at `shader_fps`, starting at time 0 / frame 0.
+    pub fn new(shader_fps: f64) -> Self {
+        let shader_fps = normalise_shader_fps(shader_fps);
+        Self {
+            shader_fps,
+            interval: 1.0 / shader_fps,
+            accumulator: 0.0,
+            frame_index: 0,
+            time_seconds: 0.0,
+            delta_seconds: 0.0,
+        }
+    }
+
+    /// Change the virtual shader rate. Takes effect on the next advance.
+    pub fn set_fps(&mut self, shader_fps: f64) {
+        let shader_fps = normalise_shader_fps(shader_fps);
+        self.shader_fps = shader_fps;
+        self.interval = 1.0 / shader_fps;
+    }
+
+    pub fn fps(&self) -> f64 {
+        self.shader_fps
+    }
+
+    /// Virtual frame index (increments by 1 per virtual tick).
+    pub fn frame_index(&self) -> u64 {
+        self.frame_index
+    }
+
+    /// Virtual shader time in seconds.
+    pub fn time_seconds(&self) -> f32 {
+        self.time_seconds as f32
+    }
+
+    /// Delta for the most recent [`Self::advance`] in seconds.
+    ///
+    /// This is the total virtual time advanced during that render (0.0 when the
+    /// clock did not tick, or a multiple of the virtual interval when a slow
+    /// render catches up multiple ticks).
+    pub fn delta_seconds(&self) -> f32 {
+        self.delta_seconds
+    }
+
+    /// Advance the clock by real elapsed time `dt_seconds`.
+    ///
+    /// Returns the number of virtual ticks that occurred.
+    pub fn advance(&mut self, dt_seconds: f64) -> u32 {
+        let dt = if dt_seconds.is_finite() && dt_seconds > 0.0 {
+            dt_seconds
+        } else {
+            0.0
+        };
+        self.accumulator += dt;
+        let mut ticks: u32 = 0;
+        // Cap catch-up to avoid spiralling after long stalls (e.g. window drag).
+        // 4 seconds worth of virtual ticks is plenty; beyond that we resync.
+        let max_ticks = ((self.shader_fps * 4.0).ceil() as u32).max(1);
+        while self.accumulator + 1e-9 >= self.interval && ticks < max_ticks {
+            self.accumulator -= self.interval;
+            self.frame_index += 1;
+            ticks += 1;
+        }
+        if ticks >= max_ticks && self.accumulator >= self.interval {
+            // Long stall: resync to avoid burst.
+            self.accumulator = 0.0;
+        }
+        let advanced = f64::from(ticks) * self.interval;
+        self.time_seconds = self.frame_index as f64 * self.interval;
+        self.delta_seconds = advanced as f32;
+        ticks
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,5 +261,87 @@ mod tests {
         pacer.advance(start + Duration::from_millis(17));
         assert!(!pacer.due(start + Duration::from_millis(34)));
         assert!(pacer.due(start + Duration::from_millis(50)));
+    }
+
+    #[test]
+    fn shader_clock_defaults_and_clamps() {
+        let clock = ShaderClock::new(60.0);
+        assert_eq!(clock.fps(), 60.0);
+        assert_eq!(clock.frame_index(), 0);
+        assert_eq!(clock.time_seconds(), 0.0);
+
+        assert_eq!(ShaderClock::new(0.0).fps(), DEFAULT_SHADER_FPS);
+        assert_eq!(ShaderClock::new(f64::NAN).fps(), DEFAULT_SHADER_FPS);
+        assert_eq!(ShaderClock::new(-1.0).fps(), DEFAULT_SHADER_FPS);
+        assert_eq!(ShaderClock::new(10_000.0).fps(), MAX_FPS);
+        assert_eq!(ShaderClock::new(0.1).fps(), MIN_FPS);
+    }
+
+    #[test]
+    fn shader_clock_virtualizes_60fps_on_144hz_render() {
+        // Render at 144fps, virtual shader at 60fps: ~60 shader ticks per second.
+        let mut clock = ShaderClock::new(60.0);
+        let dt = 1.0 / 144.0;
+        let mut ticks = 0u32;
+        for _ in 0..144 {
+            ticks += clock.advance(dt);
+        }
+        assert!(
+            (59..=61).contains(&ticks),
+            "expected ~60 virtual ticks over 1s of 144fps renders, got {ticks}"
+        );
+        assert!(
+            (59..=61).contains(&(clock.frame_index() as u32)),
+            "frame index should track virtual ticks"
+        );
+        let t = clock.time_seconds();
+        assert!(
+            (t - 1.0).abs() < 0.03,
+            "virtual time should be ~1s, got {t}"
+        );
+    }
+
+    #[test]
+    fn shader_clock_preserves_speed_when_render_is_slower_than_shader() {
+        // Render at 12fps, virtual shader at 60fps: 5 virtual ticks per render,
+        // 60 per second, so animation speed is preserved.
+        let mut clock = ShaderClock::new(60.0);
+        let dt = 1.0 / 12.0;
+        let ticks = clock.advance(dt);
+        assert_eq!(
+            ticks, 5,
+            "one 12fps frame should advance 5 virtual 60fps ticks"
+        );
+        assert_eq!(clock.frame_index(), 5);
+        assert!((clock.delta_seconds() - (5.0 / 60.0)).abs() < 0.0001);
+        assert!((clock.time_seconds() - (5.0 / 60.0)).abs() < 0.0001);
+    }
+
+    #[test]
+    fn shader_clock_no_tick_when_dt_is_too_small() {
+        let mut clock = ShaderClock::new(60.0);
+        let ticks = clock.advance(0.001);
+        assert_eq!(ticks, 0);
+        assert_eq!(clock.frame_index(), 0);
+        assert_eq!(clock.delta_seconds(), 0.0);
+        // But accumulated time should carry over.
+        let ticks = clock.advance(0.016);
+        assert_eq!(ticks, 1);
+        assert_eq!(clock.frame_index(), 1);
+    }
+
+    #[test]
+    fn shader_clock_change_rate() {
+        let mut clock = ShaderClock::new(60.0);
+        clock.advance(1.0 / 60.0);
+        assert_eq!(clock.frame_index(), 1);
+        clock.set_fps(30.0);
+        assert_eq!(clock.fps(), 30.0);
+        // Next tick at 30fps needs ~33ms.
+        let ticks = clock.advance(1.0 / 60.0);
+        assert_eq!(ticks, 0);
+        let ticks = clock.advance(1.0 / 60.0);
+        assert_eq!(ticks, 1);
+        assert_eq!(clock.frame_index(), 2);
     }
 }

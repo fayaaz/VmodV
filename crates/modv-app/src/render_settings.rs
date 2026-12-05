@@ -24,26 +24,50 @@ pub const RENDER_SETTINGS_FILENAME: &str = "vmodv-render.json";
 pub const MIN_SCALE: f32 = 0.25;
 /// The largest admitted scale: full output resolution (the default).
 pub const MAX_SCALE: f32 = 1.0;
+pub const DEFAULT_FPS: f64 = 60.0;
+pub const MIN_FPS: f64 = 1.0;
+pub const MAX_FPS: f64 = 1000.0;
 
-/// One persisted internal rendering resolution.
+fn default_fps() -> f64 {
+    DEFAULT_FPS
+}
+
+/// Persisted render/performance settings.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RenderSettings {
     /// Linear scale of the internal targets (width and height).
     pub scale: f32,
+    /// Render/present FPS limit.
+    #[serde(default = "default_fps")]
+    pub target_fps: f64,
+    /// Virtual shader clock FPS (default 60). Shaders advance at this rate.
+    #[serde(default = "default_fps")]
+    pub shader_fps: f64,
 }
 
 impl Default for RenderSettings {
     fn default() -> Self {
-        Self { scale: MAX_SCALE }
+        Self {
+            scale: MAX_SCALE,
+            target_fps: DEFAULT_FPS,
+            shader_fps: DEFAULT_FPS,
+        }
     }
 }
 
 impl RenderSettings {
-    /// Build a settings document for `scale`, clamped to [`MIN_SCALE`]..=[`MAX_SCALE`].
-    pub fn new(scale: f32) -> Self {
+    /// Build a settings document, clamped to admitted ranges.
+    pub fn new(scale: f32, target_fps: f64, shader_fps: f64) -> Self {
         Self {
             scale: Self::clamp_scale(scale),
+            target_fps: Self::clamp_fps(target_fps),
+            shader_fps: Self::clamp_fps(shader_fps),
         }
+    }
+
+    /// Backward-compatible constructor.
+    pub fn from_scale(scale: f32) -> Self {
+        Self::new(scale, DEFAULT_FPS, DEFAULT_FPS)
     }
 
     /// Clamp a proposed scale into the admitted range; non-finite values
@@ -53,6 +77,14 @@ impl RenderSettings {
             MAX_SCALE
         } else {
             scale.clamp(MIN_SCALE, MAX_SCALE)
+        }
+    }
+
+    pub fn clamp_fps(fps: f64) -> f64 {
+        if !fps.is_finite() || fps <= 0.0 {
+            DEFAULT_FPS
+        } else {
+            fps.clamp(MIN_FPS, MAX_FPS)
         }
     }
 
@@ -68,7 +100,11 @@ impl RenderSettings {
         };
         let settings: Self = serde_json::from_str(&text)
             .map_err(|error| format!("invalid JSON in {}: {error}", path.display()))?;
-        Ok(Some(Self::new(settings.scale)))
+        Ok(Some(Self::new(
+            settings.scale,
+            settings.target_fps,
+            settings.shader_fps,
+        )))
     }
 
     /// Write the document atomically, creating the userData directory.
@@ -80,7 +116,7 @@ impl RenderSettings {
                 .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
         }
         let temporary = path.with_extension("json.tmp");
-        let document = Self::new(self.scale);
+        let document = Self::new(self.scale, self.target_fps, self.shader_fps);
         let text = serde_json::to_string_pretty(&document)
             .map_err(|error| format!("could not serialise render settings: {error}"))?;
         std::fs::write(&temporary, text)
@@ -108,7 +144,11 @@ mod tests {
         std::fs::create_dir_all(&directory).expect("create temp dir");
         let current = directory.join(RENDER_SETTINGS_FILENAME);
         let legacy = directory.join("native-render.json");
-        let saved = RenderSettings { scale: 0.5 };
+        let saved = RenderSettings {
+            scale: 0.5,
+            target_fps: 60.0,
+            shader_fps: 60.0,
+        };
         saved.write_to(&legacy).expect("write legacy render");
 
         assert!(
@@ -131,7 +171,11 @@ mod tests {
             Some(saved)
         );
 
-        let current_saved = RenderSettings { scale: 0.75 };
+        let current_saved = RenderSettings {
+            scale: 0.75,
+            target_fps: 60.0,
+            shader_fps: 60.0,
+        };
         current_saved
             .write_to(&current)
             .expect("write current render");
@@ -160,9 +204,13 @@ mod tests {
             (0.75, 0.75),
         ] {
             let _ = std::fs::remove_file(&path);
-            RenderSettings { scale }
-                .write_to(&path)
-                .expect("the document writes");
+            RenderSettings {
+                scale,
+                target_fps: default_fps(),
+                shader_fps: default_fps(),
+            }
+            .write_to(&path)
+            .expect("the document writes");
 
             let text = std::fs::read_to_string(&path).expect("read raw document");
             let document: serde_json::Value =
@@ -174,7 +222,11 @@ mod tests {
             );
             assert_eq!(
                 RenderSettings::read_from(&path).expect("written document reads back"),
-                Some(RenderSettings { scale: expected })
+                Some(RenderSettings {
+                    scale: expected,
+                    target_fps: 60.0,
+                    shader_fps: 60.0
+                })
             );
         }
         let _ = std::fs::remove_file(path);
@@ -198,7 +250,7 @@ mod tests {
     fn a_written_document_round_trips() {
         let path = temp_path("round-trip");
         let _ = std::fs::remove_file(&path);
-        RenderSettings::new(0.5)
+        RenderSettings::new(0.5, 60.0, 60.0)
             .write_to(&path)
             .expect("the document writes");
         let loaded = RenderSettings::read_from(&path)

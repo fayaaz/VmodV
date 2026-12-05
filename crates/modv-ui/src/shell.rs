@@ -2247,6 +2247,60 @@ fn quality_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiSta
         .size(11.0)
         .color(theme::MUTED),
     );
+
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(8.0);
+    ui.label(egui::RichText::new("Frame rate").strong());
+    ui.label(
+        egui::RichText::new(
+            "Render FPS limits how often frames are rendered/presented. Virtual shader FPS controls the timing shaders see.",
+        )
+        .size(11.0)
+        .color(theme::MUTED),
+    );
+    ui.add_space(4.0);
+
+    ui.horizontal(|ui| {
+        ui.label("Render FPS limit");
+        let mut fps = state.target_fps;
+        if ui
+            .add(
+                egui::DragValue::new(&mut fps)
+                    .range(1.0..=1000.0)
+                    .speed(1.0)
+                    .suffix(" fps"),
+            )
+            .changed()
+        {
+            state.target_fps = fps;
+            state.push_action("fps/SET_FPS", serde_json::json!({ "fps": fps }));
+        }
+    });
+
+    ui.horizontal(|ui| {
+        ui.label("Virtual shader FPS");
+        let mut fps = state.shader_fps;
+        if ui
+            .add(
+                egui::DragValue::new(&mut fps)
+                    .range(1.0..=1000.0)
+                    .speed(1.0)
+                    .suffix(" fps"),
+            )
+            .changed()
+        {
+            state.shader_fps = fps;
+            state.push_action("fps/SET_SHADER_FPS", serde_json::json!({ "fps": fps }));
+        }
+    });
+    ui.label(
+        egui::RichText::new(
+            "Default 60. Warning: changing virtual shader FPS changes shader behaviour (TIME/FRAMEINDEX/TIMEDELTA advance at this rate). Keep at 60 for original behaviour.",
+        )
+        .size(11.0)
+        .color(theme::WARNING),
+    );
 }
 
 /// The Output tab: the output window's resolution and fullscreen state.

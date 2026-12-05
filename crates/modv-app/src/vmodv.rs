@@ -55,7 +55,7 @@ use crate::media_settings::{CameraMode, MediaSettings, plan_restore, resolve_mod
 use crate::media_watch::{MediaFolder, MediaWatcher};
 use crate::midi::MidiClient;
 use crate::ndi_readback::NdiReadback;
-use crate::pacing::FramePacer;
+use crate::pacing::{FramePacer, ShaderClock};
 use crate::plugin_runtime::{self, PluginRuntime, VmodvStateReader};
 use crate::report::AdapterSummary;
 use crate::scene_transition::SceneTransitionInfo;
@@ -554,6 +554,8 @@ pub struct VmodvApp {
     last_frame: Instant,
     /// Redraw cadence, paced to the engine's configured FPS.
     pacer: FramePacer,
+    /// Virtual shader clock, paced to the engine's configured shader FPS.
+    shader_clock: ShaderClock,
     last_metric: Instant,
     metric_frames: u32,
     fps: f32,
@@ -784,13 +786,13 @@ impl VmodvApp {
         // default). Missing/invalid documents fall back to full resolution;
         // explicit userData paths keep the shell reproducible on test hosts.
         let render_settings_path = user_data.join(crate::render_settings::RENDER_SETTINGS_FILENAME);
-        let render_scale =
+        let (render_scale, saved_target_fps, saved_shader_fps) =
             match crate::render_settings::RenderSettings::read_from(&render_settings_path) {
-                Ok(Some(settings)) => settings.scale,
-                Ok(None) => 1.0,
+                Ok(Some(settings)) => (settings.scale, settings.target_fps, settings.shader_fps),
+                Ok(None) => (1.0, 60.0, 60.0),
                 Err(error) => {
                     eprintln!("ui: WARN ignoring the saved render settings: {error}");
-                    1.0
+                    (1.0, 60.0, 60.0)
                 }
             };
         if render_scale != 1.0 {
@@ -888,6 +890,7 @@ impl VmodvApp {
         let egui_ctx = egui::Context::default();
         modv_ui::theme::apply(&egui_ctx);
         let target_fps = store.target_fps();
+        let shader_fps = store.shader_fps();
         let state_path = crate::cli::vmodv_state_path(cli.state.as_deref(), &user_data);
         // Boot seeding (the default Group, restored Scenes) is not a user edit:
         // start the undo history clean once startup has finished mutating the
@@ -918,6 +921,11 @@ impl VmodvApp {
             }
         };
 
+        // Apply persisted FPS settings.
+        store.fps = crate::render_settings::RenderSettings::clamp_fps(saved_target_fps);
+        store.shader_fps = crate::render_settings::RenderSettings::clamp_fps(saved_shader_fps);
+        store.ndi.set_engine_fps(store.fps);
+
         let mut app = Self {
             bench_deadline: cli.bench_deadline(),
             preset_path,
@@ -940,7 +948,13 @@ impl VmodvApp {
             egui_state: None,
             egui_renderer: None,
             pending_ui: None,
-            ui_state: UiState::new(),
+            ui_state: {
+                let mut ui = UiState::new();
+                ui.render_scale = render_scale;
+                ui.target_fps = saved_target_fps;
+                ui.shader_fps = saved_shader_fps;
+                ui
+            },
             ui_window: None,
             ui_surface: None,
             output: None,
@@ -1025,6 +1039,7 @@ impl VmodvApp {
             start,
             last_frame: start,
             pacer: FramePacer::new(start, target_fps),
+            shader_clock: ShaderClock::new(shader_fps),
             last_metric: start,
             metric_frames: 0,
             fps: 0.0,
@@ -1394,10 +1409,14 @@ impl VmodvApp {
     fn frame_info(&self, scene_transition: Option<SceneTransitionInfo>) -> FrameInfo {
         let runtime = self.store.performance_runtime();
         FrameInfo {
-            time_seconds: self.start.elapsed().as_secs_f32(),
-            frame_index: self.frames,
+            // Virtualized shader clock: advances at `shader_fps` so shaders keep
+            // stable timing even when render FPS limit is changed.
+            time_seconds: self.shader_clock.time_seconds(),
+            frame_index: self.shader_clock.frame_index(),
+            // Real wall-clock date for ISF DATE / shader iDate.
             date: crate::window::wall_clock_date(self.start.elapsed().as_secs_f32()),
             audio: self.store.audio().clone(),
+            shader_fps: self.shader_clock.fps() as f32,
             row_fades: runtime
                 .row_transitions
                 .values()
@@ -1485,18 +1504,25 @@ impl VmodvApp {
         // audio smoothing and canvas feedback once per paced frame; rendering
         // as fast as the GPU allows made those systems run several times too
         // fast, so visuals changed speed with the host frame rate.
-        self.pacer.set_fps(self.store.target_fps());
+        let target_fps = self.store.target_fps();
+        self.pacer.set_fps(target_fps);
         if !self.pacer.due(now) {
             event_loop.set_control_flow(ControlFlow::WaitUntil(self.pacer.deadline()));
             return;
         }
         self.pacer.advance(now);
         let dt = if self.frames == 0 {
-            Duration::from_secs_f64(1.0 / 60.0)
+            Duration::from_secs_f64(1.0 / target_fps.clamp(1.0, 1000.0))
         } else {
             now.saturating_duration_since(self.last_frame)
         };
         self.last_frame = now;
+        // Advance the virtual shader clock at the configured shader FPS.
+        // Shaders see this clock (TIME/FRAMEINDEX/TIMEDELTA) instead of real
+        // render cadence, so render FPS can be changed without changing shader
+        // behaviour when shader FPS is kept stable.
+        self.shader_clock.set_fps(self.store.shader_fps());
+        self.shader_clock.advance(dt.as_secs_f64());
 
         self.tick_engine(dt);
         self.drain_media_actions();
@@ -2339,6 +2365,18 @@ impl VmodvApp {
                     } else if let Some(id) = removed_server_id {
                         self.osc_servers.retain(|server| server.id != id);
                     }
+                    if action_name == "fps/SET_FPS" || action_name == "fps/SET_SHADER_FPS" {
+                        let settings = crate::render_settings::RenderSettings::new(
+                            self.render_scale,
+                            self.store.target_fps(),
+                            self.store.shader_fps(),
+                        );
+                        if let Err(error) = settings.write_to(&self.render_settings_path) {
+                            self.record_error(format!("could not save render settings: {error}"));
+                        }
+                        self.ui_state.target_fps = self.store.target_fps();
+                        self.ui_state.shader_fps = self.store.shader_fps();
+                    }
                 }
                 Err(error) => self.record_error(format!("{action_name} failed: {error}")),
             }
@@ -2555,9 +2593,12 @@ impl VmodvApp {
                 UiCommand::FlushLogs => crate::logging::flush(),
                 UiCommand::SetRenderScale(scale) => {
                     let scale = crate::render_settings::RenderSettings::clamp_scale(scale);
-                    if let Err(error) = (crate::render_settings::RenderSettings { scale })
-                        .write_to(&self.render_settings_path)
-                    {
+                    let settings = crate::render_settings::RenderSettings::new(
+                        scale,
+                        self.store.target_fps(),
+                        self.store.shader_fps(),
+                    );
+                    if let Err(error) = settings.write_to(&self.render_settings_path) {
                         self.record_error(format!("could not save render settings: {error}"));
                     }
                     if let Some(compositor) = &mut self.compositor {

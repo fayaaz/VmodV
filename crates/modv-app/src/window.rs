@@ -884,6 +884,7 @@ impl WindowedApp {
             // the latest frame — bands, damping lanes, the 16-cell grid, wave,
             // FFT magnitudes, sample rate and the Meyda scalars.
             audio,
+            shader_fps: self.store.shader_fps() as f32,
             row_fades: self
                 .store
                 .performance_runtime()

@@ -438,33 +438,41 @@ impl RowFadeState {
 }
 
 /// Everything a frame needs besides the state itself.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct FrameInfo {
-    /// Monotonic seconds since engine start (`iGlobalTime` family).
+    /// Virtual shader time in seconds (`iGlobalTime` family).
+    ///
+    /// This advances at the configured shader FPS (virtualized), not the render
+    /// FPS limit, so changing render FPS does not change shader animation speed.
     pub time_seconds: f32,
-    /// Frames presented since boot (`iFrame`).
+    /// Virtual shader frame index (`iFrame` / ISF FRAMEINDEX source).
     pub frame_index: u64,
     /// `[year, month (0-based), weekday (0 = Sunday), seconds]` — `iDate`.
     pub date: [f32; 4],
     /// The engine's full audio frame (bands, lanes/cells, wave, FFT
     /// magnitudes, sample rate and the Meyda scalars).
-    ///
-    /// Filled from [`Store::audio`](crate::store_ops::Store::audio), which the
-    /// renderer's audio pump updates through `meyda/SET_BANDS`. Shader modules
-    /// read the bands via [`FrameInfo::shader_audio`], 2D modules receive the
-    /// whole frame in `ModuleContext`/`DrawContext`, ISF modules sample the
-    /// per-instance audio textures and the Point10 bridge takes
-    /// [`interim_band_payload`].
     pub audio: AudioFrame,
+    /// Virtual shader FPS used for this frame (e.g. 60). Passed to renderers
+    /// that need an FPS value (MilkDrop).
+    pub shader_fps: f32,
     /// Row crossfades running this frame (empty when performance is idle).
     pub row_fades: Vec<RowFadeInfo>,
     /// Whole-scene shader transition running this frame, if any.
-    ///
-    /// `Some` only when the outgoing frame was captured and the picked effect is
-    /// a native or registered ISF shader transition; `Fade`/`None`/unknown
-    /// kinds stay `None` and take the alpha path (see
-    /// [`crate::scene_transition`]).
     pub scene_transition: Option<SceneTransitionInfo>,
+}
+
+impl Default for FrameInfo {
+    fn default() -> Self {
+        Self {
+            time_seconds: 0.0,
+            frame_index: 0,
+            date: [0.0; 4],
+            audio: AudioFrame::default(),
+            shader_fps: MILKDROP_FPS,
+            row_fades: Vec::new(),
+            scene_transition: None,
+        }
+    }
 }
 
 impl FrameInfo {
@@ -3069,14 +3077,11 @@ impl Compositor {
         };
 
         // Map the engine frame + audio onto the runtime's frame contract.
-        // `FrameInfo` carries no fps, so the EEL `fps` global uses the engine's
-        // conventional 60 (see [`MILKDROP_FPS`]); the mesh grid uses MilkDrop's
-        // usual defaults (see [`MILKDROP_MESH_X`]/[`MILKDROP_MESH_Y`]) because
-        // the UV grid is not uploaded in this cycle.
+        // Use the virtual shader FPS so MilkDrop timing matches the shader clock.
         let milk_frame = MilkFrameInfo {
             time_seconds: frame.time_seconds as f64,
             frame_index: frame.frame_index as u32,
-            fps: MILKDROP_FPS,
+            fps: frame.shader_fps,
             width,
             height,
             meshx: MILKDROP_MESH_X,
@@ -3398,8 +3403,19 @@ impl Compositor {
                 }
             };
             // `frameIndex += 1` starts at 1 in the JS renderer and counts only
-            // frames this instance actually drew.
-            instance.frame_index = instance.frame_index.saturating_add(1);
+            // frames this instance actually drew. When the virtual shader clock
+            // did not tick (render FPS > shader FPS), keep frame/time stable.
+            // When render FPS < shader FPS, advance by the number of virtual ticks
+            // so FRAMEINDEX-driven shaders keep correct speed.
+            let tick_count = ((f64::from(time_delta)) * f64::from(frame.shader_fps)).round() as i32;
+            let advance = if instance.last_time.is_none() {
+                1
+            } else {
+                tick_count.max(0)
+            };
+            if advance > 0 {
+                instance.frame_index = instance.frame_index.saturating_add(advance);
+            }
 
             let uniforms = IsfFrameUniforms {
                 time,
@@ -5218,6 +5234,7 @@ mod tests {
             frame_index: 0,
             date: [2026.0, 10.0, 4.0, 0.0],
             audio: AudioFrame::default(),
+            shader_fps: 60.0,
             row_fades: Vec::new(),
             scene_transition: None,
         }

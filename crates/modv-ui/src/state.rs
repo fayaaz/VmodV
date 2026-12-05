@@ -365,6 +365,11 @@ pub struct UiState {
     /// shell persists and applied to the compositor. `1.0` is full output
     /// resolution.
     pub render_scale: f32,
+    /// Render/present FPS limit (paced by the engine). Default 60.
+    pub target_fps: f64,
+    /// Virtual shader clock FPS. Default 60. Changing this changes shader
+    /// behaviour (TIME/FRAMEINDEX/TIMEDELTA advance at this rate).
+    pub shader_fps: f64,
     /// The output-resolution draft. `None`/stale values are re-seeded from the
     /// snapshot when the actual output resolution changes, so manual window
     /// resizes are reflected but in-progress typing/dragging is not fought by a
@@ -1350,6 +1355,8 @@ impl UiState {
             profile_error: None,
             show_plugin_consent: false,
             render_scale: 1.0,
+            target_fps: 60.0,
+            shader_fps: 60.0,
             output_width_draft: None,
             output_height_draft: None,
             output_resolution_seen: None,

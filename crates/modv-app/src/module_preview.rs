@@ -86,10 +86,10 @@ use modv_renderers::shader::pipeline::ShaderRenderer;
 use modv_renderers::two_d::{Canvas, DrawContext, ModuleContext, TwoDModule};
 
 use crate::compositor::{
-    FrameInfo, MAX_POINT10_FRAME_SECONDS, MILKDROP_FPS, MILKDROP_INITIAL_SEED, MILKDROP_MESH_X,
-    MILKDROP_MESH_Y, OutputTexture, PendingReadback, begin_read_back_texture, clear_texture,
-    create_milk_runtime, create_output_texture, encode_props, interim_band_payload, isf_values,
-    isf_wall_clock_date, milkdrop_prop_overrides, read_back_texture,
+    FrameInfo, MAX_POINT10_FRAME_SECONDS, MILKDROP_INITIAL_SEED, MILKDROP_MESH_X, MILKDROP_MESH_Y,
+    OutputTexture, PendingReadback, begin_read_back_texture, clear_texture, create_milk_runtime,
+    create_output_texture, encode_props, interim_band_payload, isf_values, isf_wall_clock_date,
+    milkdrop_prop_overrides, read_back_texture,
 };
 use crate::module_registry::{ModuleKind, ModuleRegistry, Point10SceneKind};
 use crate::texture_sources::{ImageTextures, TextureRequest};
@@ -1362,7 +1362,7 @@ impl ModulePreviews {
                 let milk_frame = MilkFrameInfo {
                     time_seconds: frame.time_seconds as f64,
                     frame_index: frame_index as u32,
-                    fps: MILKDROP_FPS,
+                    fps: frame.shader_fps,
                     width,
                     height,
                     meshx: MILKDROP_MESH_X,
