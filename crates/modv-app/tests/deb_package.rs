@@ -939,7 +939,7 @@ fn release_workflow_builds_and_publishes_ubuntu_debs_for_both_arches() {
     );
     assert_contains(&needs_line(&linux), "version", "the linux-debs job's needs");
     // The job no longer runs a bare `docker build`: `make vmodv-deb` builds the
-    // toolchain image through `docker-rust`, which is the cached Buildx path.
+    // multistage Dockerfile through Buildx, with the cached toolchain layers.
     let makefile = read(&repo_root().join("Makefile"));
     assert_contains(
         &makefile,
