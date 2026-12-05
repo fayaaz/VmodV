@@ -452,6 +452,7 @@ jobs:
 
       - name: Cache cargo registry and target
         uses: actions/cache@v6
+        id: cargo-cache
         with:
           path: |
             .cargo-cache
@@ -465,6 +466,7 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        id: buildx
 
       - name: Build Rust toolchain image
         uses: docker/build-push-action@v7
@@ -475,6 +477,23 @@ jobs:
           load: true
           cache-from: type=gha,scope=rust-toolchain-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=rust-toolchain-${{ matrix.arch }}
+
+      # BuildKit does not export `RUN --mount=type=cache` contents with the
+      # GitHub Actions layer cache; inject the restored cargo target before
+      # the build and let the action extract it afterwards for the cache
+      # step's post-save.
+      - name: Inject cargo target cache mount
+        uses: reproducible-containers/buildkit-cache-dance@v3
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          cache-map: |
+            {
+              "crates/target": {
+                "target": "/app/crates/target",
+                "id": "cargo-target-debian:trixie-slim"
+              }
+            }
+          skip-extraction: ${{ steps.cargo-cache.outputs.cache-hit }}
 
       - name: Build VmodV AppImage
         run: make appimage
@@ -737,6 +756,7 @@ jobs:
 
       - name: Cache cargo registry and target
         uses: actions/cache@v6
+        id: cargo-cache
         with:
           path: |
             .cargo-cache
@@ -751,10 +771,28 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        id: buildx
 
-      # `make vmodv-deb` builds the toolchain image itself (docker-rust) with
-      # the GHA cache args from DOCKER_BUILD_ARGS above; no separate uncached
-      # `docker build` step is needed.
+      # BuildKit does not export `RUN --mount=type=cache` contents with the
+      # GitHub Actions layer cache; inject the restored cargo target before
+      # the build and let the action extract it afterwards for the cache
+      # step's post-save.
+      - name: Inject cargo target cache mount
+        uses: reproducible-containers/buildkit-cache-dance@v3
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          cache-map: |
+            {
+              "crates/target": {
+                "target": "/app/crates/target",
+                "id": "cargo-target-${{ matrix.image }}"
+              }
+            }
+          skip-extraction: ${{ steps.cargo-cache.outputs.cache-hit }}
+
+      # `make vmodv-deb` builds the multistage Dockerfile with the GHA cache
+      # args from DOCKER_BUILD_ARGS above; no separate uncached `docker build`
+      # step is needed.
       - name: Build Ubuntu .deb
         run: make vmodv-deb BASE_IMAGE="${{ matrix.image }}" DEB_ARCH="${{ matrix.arch }}"
         env:

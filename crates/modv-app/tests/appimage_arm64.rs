@@ -356,6 +356,50 @@ fn make_vmodv_deb_uses_the_multistage_dockerfile() {
     }
 }
 
+/// GitHub Actions does not export `RUN --mount=type=cache` contents with the
+/// `type=gha` layer cache, so the installer jobs must inject and extract the
+/// cached cargo target with buildkit-cache-dance around the buildx build.
+#[test]
+fn installer_jobs_inject_the_cargo_cache_mount() {
+    for (workflow, job, cache_id) in [
+        ("vmodv.yml", "package", "cargo-target-debian:trixie-slim"),
+        (
+            "release.yml",
+            "build-appimage",
+            "cargo-target-debian:trixie-slim",
+        ),
+        (
+            "release.yml",
+            "linux-debs",
+            "cargo-target-${{ matrix.image }}",
+        ),
+    ] {
+        let text = read_repo_file(&format!(".github/workflows/{workflow}"));
+        let block =
+            job_block(&text, job).unwrap_or_else(|| panic!("{workflow} has no `{job}` job"));
+        for token in [
+            "id: cargo-cache",
+            "id: buildx",
+            "uses: reproducible-containers/buildkit-cache-dance@v3",
+            "\"crates/target\"",
+            "\"target\": \"/app/crates/target\"",
+            "skip-extraction: ${{ steps.cargo-cache.outputs.cache-hit }}",
+            "builder: ${{ steps.buildx.outputs.name }}",
+        ] {
+            assert!(
+                block.contains(token),
+                "{workflow}'s `{job}` job is missing `{token}`; the buildx cache mount \
+                 must be injected from and extracted to the cargo cache"
+            );
+        }
+        assert!(
+            block.contains(&format!("\"id\": \"{cache_id}\"")),
+            "{workflow}'s `{job}` job must use the Dockerfile's cache mount id \
+             `{cache_id}` so the injected target is the one cargo builds into"
+        );
+    }
+}
+
 #[test]
 fn makefile_checks_the_arch_specific_appimage() {
     let makefile = read_repo_file("Makefile");
