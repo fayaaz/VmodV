@@ -301,7 +301,8 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
     );
     check!(
         manifest_plane9_names.last() == Some(&"Plane9 Gravity Spectrum")
-            && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(2)) == Some(&SCENE_NAME)
+            && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(2))
+                == Some(&SCENE_NAME)
             && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(3))
                 == Some(&"Plane9 Cell Culture"),
         "A: manifest must append {SCENE_NAME} after Plane9 Cell Culture"

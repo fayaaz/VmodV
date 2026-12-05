@@ -358,7 +358,8 @@ fn plane9_cell_culture_fidelity_red_contract() {
         manifest_plane9_names.last() == Some(&"Plane9 Gravity Spectrum")
             && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(2))
                 == Some(&"Plane9 Waves of Sin")
-            && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(3)) == Some(&SCENE_NAME)
+            && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(3))
+                == Some(&SCENE_NAME)
             && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(4))
                 == Some(&"Plane9 Hypno Toad"),
         "A: manifest must append Plane9 Waves of Sin after {SCENE_NAME}"

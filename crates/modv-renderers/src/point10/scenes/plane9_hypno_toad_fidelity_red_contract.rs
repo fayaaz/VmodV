@@ -311,7 +311,8 @@ fn plane9_hypno_toad_fidelity_red_contract() {
                 == Some(&"Plane9 Waves of Sin")
             && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(3))
                 == Some(&"Plane9 Cell Culture")
-            && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(4)) == Some(&SCENE_NAME)
+            && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(4))
+                == Some(&SCENE_NAME)
             && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(5))
                 == Some(&"Plane9 Music Waves"),
         "A: manifest must append Plane9 Waves of Sin after Plane9 Cell Culture"

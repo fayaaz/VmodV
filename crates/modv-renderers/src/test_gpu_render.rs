@@ -723,4 +723,3 @@ fn caustic_observatory_frames_the_bowl_and_reacts_to_audio() {
         "bass did not lift the bowl's light (quiet {centre:.1}, loud {centre_loud:.1})"
     );
 }
-

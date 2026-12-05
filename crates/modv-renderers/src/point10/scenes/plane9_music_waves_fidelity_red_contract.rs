@@ -324,7 +324,8 @@ fn plane9_music_waves_fidelity_red_contract() {
                 == Some(&"Plane9 Cell Culture")
             && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(4))
                 == Some(&"Plane9 Hypno Toad")
-            && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(5)) == Some(&SCENE_NAME),
+            && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(5))
+                == Some(&SCENE_NAME),
         "A: manifest must append Plane9 Waves of Sin after Plane9 Cell Culture"
     );
 
