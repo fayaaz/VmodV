@@ -308,6 +308,7 @@ fn frame_info(time_seconds: f32, frame_index: u64, row_fades: Vec<RowFadeInfo>) 
         frame_index,
         date: [0.0; 4],
         audio: AudioFrame::default(),
+        shader_fps: 60.0,
         row_fades,
         scene_transition: None,
     }
