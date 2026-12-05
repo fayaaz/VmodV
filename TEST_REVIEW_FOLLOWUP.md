@@ -21,7 +21,7 @@ bugs I found but did **not** change. Read this alongside `TEST_REVIEW.md`.
   missing `DANGER != WARNING` check.
 - `modv-ipc::message::event_state_delta_roundtrip` now asserts the **decoded**
   event name/data rather than the input object.
-- `modv-renderers::shader::modules::module_count_is_33` no longer restates the
+- `modv-renderers::shader::modules::module_count_is_35` no longer restates the
   `MODULE_COUNT` constant; it checks the registry.
 - `modv-render::blend`: `expected.dedup()` no-op removed; renamed
   `normal_and_source_over_..._same_names_behaviour`.
