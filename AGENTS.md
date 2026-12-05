@@ -60,6 +60,10 @@ Workflow for every change:
 - `crates/modv-app/tests/ci_test_coverage.rs` fails if a new top-level `modv-app` integration target is not named by CI or the Makefile e2e recipe — add it to both.
 - Tests must be committed alongside the change — a change without its test is incomplete.
 
+## Commits
+
+Never credit the agent as a commit co-author: no `Co-authored-by` trailer for OpenCode, SubQ, Savant or any other agent identity. Commits are authored solely by the user.
+
 ## Rust 3D VJing TDD Rules (subagent-enforced)
 
 - Always run `cargo test --lib` for unit tests and `cargo test --test '*'` for integration tests.
