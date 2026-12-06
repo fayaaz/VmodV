@@ -23,13 +23,14 @@ are loaded from and what that means when redistributing a build.
 
 | File | Source | Author | Licence |
 | --- | --- | --- | --- |
-| `crates/modv-renderers/src/shader/modules/caustic_observatory.rs` | [Codevember 2026 / 10 "Caustic"](https://mrdoob.github.io/codevember-2026/10/) ([source](https://github.com/mrdoob/codevember-2026)) | mrdoob | MIT |
+| `crates/modv-renderers/src/caustic_common.wgsl` + `shader/modules/caustic_observatory.rs` | [Codevember 2026 / 10 "Caustic"](https://mrdoob.github.io/codevember-2026/10/) ([source](https://github.com/mrdoob/codevember-2026)) | mrdoob | MIT |
 | `crates/modv-renderers/src/point10/scenes/caustic_observatory.rs` + `caustic_observatory.wgsl` | [Codevember 2026 / 10 "Caustic"](https://mrdoob.github.io/codevember-2026/10/) ([source](https://github.com/mrdoob/codevember-2026)) | mrdoob | MIT |
 | `crates/modv-renderers/src/point10/scenes/glyph_rain.rs` | [PlayCanvas engine — Gaussian Splatting FX / Glyph Rain](https://github.com/playcanvas/engine/tree/main/examples/src/examples/gaussian-splatting-fx/glyph-rain) ([shader effect](https://github.com/playcanvas/engine/blob/main/scripts/esm/gsplat/shader-effect-glyph-rain.mjs)) | PlayCanvas Ltd. | MIT |
 
 The Caustic Observatory port keeps the source's sunken rotunda, floating
-water-filled glass vessel, water and caustics, removes the fish, fixes the
-camera on an adjustable orbit around the vessel and drives the light and water
+water-filled glass vessel, water and caustics, light shafts, algae and
+drifting particles. It folds the eight upstream camera views into a `View`
+prop, leaves the fish out of the visualiser, and drives the light and water
 from the audio bands. It is an independent WGSL raymarch, not a copy of the
 upstream Three.js/TSL modules.
 
@@ -342,7 +343,7 @@ its upstream CodePen states no licence.
 | Scene | Module file | Source | License |
 | --- | --- | --- | --- |
 | Glyph Rain | `crates/modv-renderers/src/point10/scenes/glyph_rain.rs` | PlayCanvas engine "Glyph Rain" example (MIT, PlayCanvas Ltd.); splats come from the inherited Group canvas, not the demo's CC BY 4.0 `SA3D_R&D_XP47` scan, which is not bundled | MIT (see the MIT-licensed visual ports table above) |
-| Caustic Observatory | `crates/modv-renderers/src/point10/scenes/caustic_observatory.rs` + `caustic_observatory.wgsl` | Codevember 2026 / 10 "Caustic" (MIT, mrdoob); removes the fish, fixes an adjustable orbit on the glass bowl, and drives the light/water from audio | MIT (see the MIT-licensed visual ports table above) |
+| Caustic Observatory | `crates/modv-renderers/src/point10/scenes/caustic_observatory.rs` + `caustic_observatory.wgsl` | Codevember 2026 / 10 "Caustic" (MIT, mrdoob); keeps the algae and particles, omits the fish, exposes the eight camera views as a prop, and drives the light/water from audio | MIT (see the MIT-licensed visual ports table above) |
 
 ### Plane9 ports (Joakim Dahl — CC BY-NC-SA)
 

@@ -13,6 +13,9 @@ struct OutputUniforms {
   // 1 when the destination format is not itself *Srgb (hardware encode off).
   srgb_encode: u32,
   _pad: f32,
+  // Display grading: (saturation, contrast, vignette, unused). Identity is
+  // (1, 1, 0), so scenes that never set it are unchanged.
+  grade: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> u: OutputUniforms;
 @group(0) @binding(1) var source: texture_2d<f32>;
@@ -93,6 +96,15 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     case 4u: { color = aces_filmic_tone_mapping(color, u.exposure); }
     default: { }
   }
+
+  // Display-referred grading (`color-grading.js`): saturation, contrast and
+  // vignette. The defaults (1, 1, 0) are the identity.
+  let luma = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
+  color = mix(vec3<f32>(luma), color, u.grade.x);
+  color = (color - vec3<f32>(0.5)) * u.grade.y + vec3<f32>(0.5);
+  let centered = position.xy / size - vec2<f32>(0.5);
+  color = color * (1.0 - dot(centered, centered) * u.grade.z);
+  color = saturate3(color);
 
   // Alpha is untouched by the transfer in three as well.
   if (u.srgb_encode != 0u) {

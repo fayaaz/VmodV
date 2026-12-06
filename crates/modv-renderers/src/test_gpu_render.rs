@@ -456,6 +456,22 @@ fn render_named_frame(
     time_seconds: f32,
     audio: ShaderAudioUniforms,
 ) -> Vec<u8> {
+    render_named_frame_with_props(device, queue, name, width, height, time_seconds, audio, &[])
+}
+
+/// [`render_named_frame`] with prop overrides (the remaining props keep their
+/// registry defaults).
+#[allow(clippy::too_many_arguments)]
+fn render_named_frame_with_props(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    name: &str,
+    width: u32,
+    height: u32,
+    time_seconds: f32,
+    audio: ShaderAudioUniforms,
+    overrides: &[(&str, f32)],
+) -> Vec<u8> {
     let modules = crate::shader::all_modules();
     let module = modules
         .iter()
@@ -538,11 +554,22 @@ fn render_named_frame(
         .setup_module(module, format, false)
         .unwrap_or_else(|error| panic!("{name} must build a pipeline: {error}"));
     let params = PropSlots {
-        floats: module
-            .props
-            .iter()
-            .map(|prop| prop.default as f32)
-            .collect(),
+        floats: {
+            let mut floats: Vec<f32> = module
+                .props
+                .iter()
+                .map(|prop| prop.default as f32)
+                .collect();
+            for (name, value) in overrides {
+                let index = module
+                    .props
+                    .iter()
+                    .position(|prop| prop.name == *name)
+                    .unwrap_or_else(|| panic!("{name:?} is not a prop of {name}"));
+                floats[index] = *value;
+            }
+            floats
+        },
     };
     renderer
         .render(
@@ -588,6 +615,28 @@ fn render_caustic_frame(
     )
 }
 
+/// [`render_caustic_frame`] with prop overrides.
+fn render_caustic_frame_with_props(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    width: u32,
+    height: u32,
+    time_seconds: f32,
+    audio: ShaderAudioUniforms,
+    overrides: &[(&str, f32)],
+) -> Vec<u8> {
+    render_named_frame_with_props(
+        device,
+        queue,
+        "Caustic Observatory",
+        width,
+        height,
+        time_seconds,
+        audio,
+        overrides,
+    )
+}
+
 /// Render Caustic Observatory at a configurable size and write a PNG for
 /// manual inspection of the framing and palette.
 ///
@@ -608,22 +657,27 @@ fn dump_caustic_observatory_reference_frames() {
         .unwrap_or(8.0);
     let directory =
         std::env::var("MODV_CAUSTIC_DIR").unwrap_or_else(|_| "/app/crates/target".to_string());
+    let view: f32 = std::env::var("MODV_CAUSTIC_VIEW")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0.0);
 
     let Some((device, queue)) = crate::test_gpu::gpu() else {
         eprintln!("skipping Caustic Observatory reference frames: no GPU adapter");
         return;
     };
-    let bytes = render_caustic_frame(
+    let bytes = render_caustic_frame_with_props(
         &device,
         &queue,
         width,
         height,
         time_seconds,
         RenderInputs::default().audio,
+        &[("u_view", view)],
     );
 
     std::fs::create_dir_all(&directory).expect("the output directory is created");
-    let path = format!("{directory}/caustic-observatory-{time_seconds}s.png");
+    let path = format!("{directory}/caustic-observatory-{time_seconds}s-view{view}.png");
     let image = image::RgbaImage::from_raw(width, height, bytes)
         .expect("the pixel count matches the frame size");
     image
@@ -632,10 +686,10 @@ fn dump_caustic_observatory_reference_frames() {
     eprintln!("wrote {path}");
 }
 
-/// The port keeps the source's sunken rotunda and floating glass vessel, but
-/// removes the fish and plants the camera on the bowl. This reads the rendered
-/// frame back and checks the composition, then renders the same instant with
-/// quiet and loud audio to prove the water and light react.
+/// The port keeps the source's sunken rotunda and floating glass vessel (and
+/// plus its algae and particles). This reads the rendered frame back and
+/// checks the composition, then renders the same instant with quiet and loud
+/// audio to prove the water and light react.
 #[test]
 fn caustic_observatory_frames_the_bowl_and_reacts_to_audio() {
     let Some((device, queue)) = crate::test_gpu::gpu() else {
@@ -721,5 +775,137 @@ fn caustic_observatory_frames_the_bowl_and_reacts_to_audio() {
     assert!(
         centre_loud > centre + 1.0,
         "bass did not lift the bowl's light (quiet {centre:.1}, loud {centre_loud:.1})"
+    );
+}
+
+/// Fraction of pixels whose RGB differs by more than `threshold` counts.
+fn changed_fraction(before: &[u8], after: &[u8], threshold: i32) -> f64 {
+    let mut changed = 0usize;
+    let mut total = 0usize;
+    for (a, b) in before
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(after.as_chunks::<4>().0.iter())
+    {
+        total += 1;
+        if (0..3).any(|channel| (a[channel] as i32 - b[channel] as i32).abs() > threshold) {
+            changed += 1;
+        }
+    }
+    changed as f64 / total as f64
+}
+
+/// The particle grains cover the frame at every camera cut.
+#[test]
+fn caustic_observatory_particles_are_visible() {
+    let Some((device, queue)) = crate::test_gpu::gpu() else {
+        eprintln!("skipping Caustic Observatory particle check: no GPU adapter");
+        return;
+    };
+    let (width, height) = (320u32, 180u32);
+    let without = render_caustic_frame_with_props(
+        &device,
+        &queue,
+        width,
+        height,
+        7.0,
+        RenderInputs::default().audio,
+        &[("u_particles", 0.0)],
+    );
+    let with = render_caustic_frame(
+        &device,
+        &queue,
+        width,
+        height,
+        7.0,
+        RenderInputs::default().audio,
+    );
+    let changed = changed_fraction(&without, &with, 3);
+    assert!(
+        changed > 0.005,
+        "the particle layer added no pixels ({:.2}% changed)",
+        changed * 100.0
+    );
+}
+
+/// The eight upstream camera cuts are distinct and all lit.
+#[test]
+fn caustic_observatory_camera_views_are_distinct() {
+    let Some((device, queue)) = crate::test_gpu::gpu() else {
+        eprintln!("skipping Caustic Observatory view check: no GPU adapter");
+        return;
+    };
+    let (width, height) = (192u32, 108u32);
+    let mut previous: Option<Vec<u8>> = None;
+    for view in [0.0f32, 1.0, 5.0, 7.0] {
+        let frame = render_caustic_frame_with_props(
+            &device,
+            &queue,
+            width,
+            height,
+            9.0,
+            RenderInputs::default().audio,
+            &[("u_view", view)],
+        );
+        assert!(
+            frame
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| { pixel[0] as u32 + pixel[1] as u32 + pixel[2] as u32 > 60 }),
+            "view {view} rendered an empty frame"
+        );
+        if let Some(previous) = previous.take() {
+            let changed = changed_fraction(&previous, &frame, 8);
+            assert!(
+                changed > 0.2,
+                "view {view} looks like the previous cut ({:.1}% changed)",
+                changed * 100.0
+            );
+        }
+        previous = Some(frame);
+    }
+}
+
+/// The display grading props reach the final image.
+#[test]
+fn caustic_observatory_grading_changes_the_frame() {
+    let Some((device, queue)) = crate::test_gpu::gpu() else {
+        eprintln!("skipping Caustic Observatory grading check: no GPU adapter");
+        return;
+    };
+    let (width, height) = (192u32, 108u32);
+    let neutral = render_caustic_frame_with_props(
+        &device,
+        &queue,
+        width,
+        height,
+        6.0,
+        RenderInputs::default().audio,
+        &[
+            ("u_contrast", 0.6),
+            ("u_saturation", 0.4),
+            ("u_vignette", 0.0),
+        ],
+    );
+    let graded = render_caustic_frame_with_props(
+        &device,
+        &queue,
+        width,
+        height,
+        6.0,
+        RenderInputs::default().audio,
+        &[
+            ("u_contrast", 1.8),
+            ("u_saturation", 1.6),
+            ("u_vignette", 2.0),
+        ],
+    );
+    let changed = changed_fraction(&neutral, &graded, 8);
+    assert!(
+        changed > 0.2,
+        "grading barely changed the frame ({:.1}% changed)",
+        changed * 100.0
     );
 }

@@ -338,7 +338,12 @@ fn dump_caustic_observatory_point10_frame() {
         .unwrap_or_else(|| panic!("MODV_CAUSTIC_P10_SIZE must be WxH, got {size_spec:?}"));
     let directory =
         std::env::var("MODV_CAUSTIC_P10_DIR").unwrap_or_else(|_| "/app/crates/target".to_string());
+    let view: f32 = std::env::var("MODV_CAUSTIC_P10_VIEW")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0.0);
     let mut scene = crate::point10::scenes::caustic_observatory::CausticObservatory::new();
+    scene.apply_props(|key| (key == "view").then_some(view));
     let mut payload = BandPayload::silent(44_100.0);
     payload.lanes[0] = 0.4;
     payload.lanes[1] = 0.3;
@@ -348,7 +353,7 @@ fn dump_caustic_observatory_point10_frame() {
         return;
     };
     std::fs::create_dir_all(&directory).expect("the output directory is created");
-    let path = format!("{directory}/point10-caustic-observatory.png");
+    let path = format!("{directory}/point10-caustic-observatory-view{view}.png");
     let image = image::RgbaImage::from_raw(width, height, bytes)
         .expect("the pixel count matches the frame size");
     image
@@ -391,6 +396,59 @@ fn caustic_observatory_bloom_lifts_the_opening() {
     assert!(
         lit > 100,
         "the bloomed canopy opening is missing ({lit} lit top-row pixels)"
+    );
+}
+
+/// The Point10 scene carries the algae/particle layers and the camera cuts,
+/// not just the empty room.
+#[test]
+fn caustic_observatory_point10_carries_the_marine_life_and_views() {
+    use crate::point10::scenes::caustic_observatory::CausticObservatory;
+
+    let differing = |a: &[u8], b: &[u8]| {
+        a.as_chunks::<4>()
+            .0
+            .iter()
+            .zip(b.as_chunks::<4>().0.iter())
+            .filter(|(x, y)| (0..3).any(|c| (x[c] as i32 - y[c] as i32).abs() > 8))
+            .count()
+    };
+
+    let mut bare = CausticObservatory::new();
+    bare.apply_props(|key| match key {
+        "view" => Some(7.0),
+        "algae" | "particles" => Some(0.0),
+        _ => None,
+    });
+    let Some(bare_pixels) = render_owned_chain_two_frames(&mut bare, 128) else {
+        return;
+    };
+
+    let mut full = CausticObservatory::new();
+    full.apply_props(|key| (key == "view").then_some(7.0));
+    let Some(full_pixels) = render_owned_chain_two_frames(&mut full, 128) else {
+        return;
+    };
+    let changed = differing(&bare_pixels, &full_pixels);
+    // Sparse blades and grains: a handful of pixels is the correct scale at
+    // this smoke-test size, but the layers must contribute something.
+    assert!(
+        changed > 24,
+        "the algae and particles changed only {changed} pixels"
+    );
+
+    let mut other_view = CausticObservatory::new();
+    other_view.apply_props(|key| match key {
+        "view" => Some(0.0),
+        _ => None,
+    });
+    let Some(other_pixels) = render_owned_chain_two_frames(&mut other_view, 128) else {
+        return;
+    };
+    let view_changed = differing(&full_pixels, &other_pixels);
+    assert!(
+        view_changed > 128 * 128 / 4,
+        "the observatory view differs from the terrace view in only {view_changed} pixels"
     );
 }
 

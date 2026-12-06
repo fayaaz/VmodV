@@ -69,6 +69,7 @@ struct OutputUniforms {
     mode: u32,
     srgb_encode: u32,
     _pad: f32,
+    grade: [f32; 4],
 }
 
 /// Final blit with tone mapping and the sRGB transfer.
@@ -81,6 +82,7 @@ pub struct OutputPass {
     bind_group: Option<wgpu::BindGroup>,
     tone_mapping: ToneMapping,
     exposure: f32,
+    grade: [f32; 3],
     encode_srgb: bool,
 }
 
@@ -191,6 +193,7 @@ impl OutputPass {
             bind_group: None,
             tone_mapping: ToneMapping::None,
             exposure: 1.0,
+            grade: [1.0, 1.0, 0.0],
             encode_srgb,
         };
         pass.upload_uniforms();
@@ -229,6 +232,18 @@ impl OutputPass {
     /// Set `renderer.toneMappingExposure`.
     pub fn set_exposure(&mut self, exposure: f32) {
         self.exposure = exposure;
+        self.upload_uniforms();
+    }
+
+    /// The display grade `(saturation, contrast, vignette)`.
+    pub fn grade(&self) -> [f32; 3] {
+        self.grade
+    }
+
+    /// Set the display grade applied after tone mapping. The identity is
+    /// `(1, 1, 0)`; [`Composer`](super::Composer) defaults to it.
+    pub fn set_grade(&mut self, saturation: f32, contrast: f32, vignette: f32) {
+        self.grade = [saturation, contrast, vignette];
         self.upload_uniforms();
     }
 
@@ -304,6 +319,7 @@ impl OutputPass {
                 mode: self.tone_mapping.mode(),
                 srgb_encode: u32::from(self.encode_srgb),
                 _pad: 0.0,
+                grade: [self.grade[0], self.grade[1], self.grade[2], 0.0],
             }),
         );
     }
@@ -323,8 +339,9 @@ mod tests {
     }
 
     #[test]
-    fn uniform_block_is_16_bytes() {
-        assert_eq!(std::mem::size_of::<OutputUniforms>(), 16);
+    fn uniform_block_is_32_bytes() {
+        // exposure/mode/srgb/pad + the display grade vec4.
+        assert_eq!(std::mem::size_of::<OutputUniforms>(), 32);
     }
 
     #[test]

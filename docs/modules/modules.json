@@ -4776,6 +4776,15 @@
           "step": 0.01
         },
         {
+          "name": "u_view",
+          "label": "View",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 7.0,
+          "step": 1.0
+        },
+        {
           "name": "u_waves",
           "label": "Wave Height",
           "type": "float",
@@ -4832,6 +4841,78 @@
         {
           "name": "u_shafts",
           "label": "Light Shafts",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0,
+          "step": 0.01
+        },
+        {
+          "name": "u_algae",
+          "label": "Algae",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "u_particles",
+          "label": "Particles",
+          "type": "float",
+          "default": 0.8,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "u_exposure",
+          "label": "Exposure",
+          "type": "float",
+          "default": 1.5,
+          "min": 0.1,
+          "max": 3.0,
+          "step": 0.01
+        },
+        {
+          "name": "u_temperature",
+          "label": "Temperature",
+          "type": "float",
+          "default": 0.25,
+          "min": -1.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "u_tint",
+          "label": "Tint",
+          "type": "float",
+          "default": 0.0,
+          "min": -1.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "u_saturation",
+          "label": "Saturation",
+          "type": "float",
+          "default": 1.15,
+          "min": 0.0,
+          "max": 2.0,
+          "step": 0.01
+        },
+        {
+          "name": "u_contrast",
+          "label": "Contrast",
+          "type": "float",
+          "default": 1.5,
+          "min": 0.5,
+          "max": 2.0,
+          "step": 0.01
+        },
+        {
+          "name": "u_vignette",
+          "label": "Vignette",
           "type": "float",
           "default": 1.0,
           "min": 0.0,
@@ -23592,6 +23673,14 @@
           "max": 1.0
         },
         {
+          "name": "view",
+          "label": "View",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 7.0
+        },
+        {
           "name": "waves",
           "label": "Wave Height",
           "type": "float",
@@ -23642,6 +23731,70 @@
         {
           "name": "shafts",
           "label": "Light Shafts",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "algae",
+          "label": "Algae",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "particles",
+          "label": "Particles",
+          "type": "float",
+          "default": 0.800000011920929,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "exposure",
+          "label": "Exposure",
+          "type": "float",
+          "default": 1.5,
+          "min": 0.10000000149011612,
+          "max": 3.0
+        },
+        {
+          "name": "temperature",
+          "label": "Temperature",
+          "type": "float",
+          "default": 0.25,
+          "min": -1.0,
+          "max": 1.0
+        },
+        {
+          "name": "tint",
+          "label": "Tint",
+          "type": "float",
+          "default": 0.0,
+          "min": -1.0,
+          "max": 1.0
+        },
+        {
+          "name": "saturation",
+          "label": "Saturation",
+          "type": "float",
+          "default": 1.149999976158142,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "contrast",
+          "label": "Contrast",
+          "type": "float",
+          "default": 1.5,
+          "min": 0.5,
+          "max": 2.0
+        },
+        {
+          "name": "vignette",
+          "label": "Vignette",
           "type": "float",
           "default": 1.0,
           "min": 0.0,

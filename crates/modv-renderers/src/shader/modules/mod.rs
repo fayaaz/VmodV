@@ -204,12 +204,15 @@ mod tests {
             stone.contains("sp.caustics") && stone.contains("sp.bass"),
             "the caustic light on the stone must react to bass"
         );
-        // Fish are deliberately not part of this port.
-        assert!(
-            !module.fragment_wgsl.to_ascii_lowercase().contains("fish"),
-            "the port removes the fish from the source scene"
-        );
-        // The camera orbits the bowl at the Orbit Speed prop, never from audio.
+        // The marine life and the drifting particles are part of the port.
+        for marker in ["algaeLayer", "schoolGuide", "particle"] {
+            assert!(
+                module.fragment_wgsl.contains(marker),
+                "the port must carry the upstream {marker} effect"
+            );
+        }
+        // The camera views are the upstream cuts, fed by the View prop, never
+        // by audio.
         let prop = |name: &str| module.props.iter().find(|prop| prop.name == name);
         let orbit = prop("u_orbitSpeed").expect("u_orbitSpeed prop");
         assert!(
@@ -220,17 +223,15 @@ mod tests {
             orbit.default
         );
         assert!(
-            module.fragment_wgsl.contains("props.u_orbitSpeed.x"),
+            module.fragment_wgsl.contains("props.u_orbitSpeed.x")
+                && module.fragment_wgsl.contains("sp.orbitSpeed"),
             "the Orbit Speed prop must feed the camera"
         );
+        let view = prop("u_view").expect("u_view prop");
+        assert_eq!((view.min, view.max, view.step), (0.0, 7.0, 1.0));
         assert!(
-            module
-                .fragment_wgsl
-                .contains("let orbit = u.iTime * props.u_orbitSpeed.x;")
-                && module
-                    .fragment_wgsl
-                    .contains("let ro = vec3<f32>(sin(orbit)"),
-            "the camera must orbit the glass bowl"
+            module.fragment_wgsl.contains("props.u_view.x"),
+            "the View prop must select the camera cut"
         );
         assert!(
             !module.fragment_wgsl.contains("ro = ro +"),
@@ -241,6 +242,13 @@ mod tests {
             "u_glassThickness",
             "u_reflections",
             "u_shafts",
+            "u_algae",
+            "u_particles",
+            "u_exposure",
+            "u_temperature",
+            "u_saturation",
+            "u_contrast",
+            "u_vignette",
         ] {
             assert!(prop(name).is_some(), "missing {name} prop");
         }
@@ -268,9 +276,14 @@ mod tests {
             "sp.dispersion",
             "sp.thickness",
             "shaftGlow",
+            "shaftVolume",
             "sparkle",
             "motes",
             "sp.reflections",
+            "algaeLayer",
+            "cameraFor",
+            "gradeTonal",
+            "whiteBalance",
         ] {
             assert!(
                 wgsl.contains(marker),
