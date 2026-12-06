@@ -177,43 +177,81 @@ pub fn row_family_is_shared(row_index: usize, row_names: &[String]) -> bool {
     false
 }
 
+/// The Group index each named row claims, first row wins.
+///
+/// This is the named-row half of [`assign_scene_row_indexes`], without the
+/// unmatched-Group slotting. [`get_row_group_index`] uses it so a single Scene
+/// Group can only answer one row: two rows whose names resolve to the same
+/// Group (duplicate/case-variant names) must not both render it, and a blank
+/// positional row must not pick up a Group a named row already owns.
+fn named_row_group_claims(groups: &[Value], row_names: &[String]) -> Vec<Option<usize>> {
+    let mut claims = vec![None; row_names.len()];
+    let mut taken_groups: Vec<usize> = Vec::new();
+
+    for (row_index, claim) in claims.iter_mut().enumerate() {
+        let name = row_names
+            .get(row_index)
+            .map(|name| name.trim())
+            .unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+
+        let mut group_index = None;
+
+        for (index, group) in groups.iter().enumerate() {
+            if !taken_groups.contains(&index) && strict_matches_row_name(group, name) {
+                group_index = Some(index);
+                break;
+            }
+        }
+
+        if group_index.is_none() && !row_family_is_shared(row_index, row_names) {
+            for (index, group) in groups.iter().enumerate() {
+                if !taken_groups.contains(&index) && matches_row_name(group, name) {
+                    group_index = Some(index);
+                    break;
+                }
+            }
+        }
+
+        if let Some(index) = group_index {
+            *claim = Some(index);
+            taken_groups.push(index);
+        }
+    }
+
+    claims
+}
+
 /// `getRowGroup` (`scene-rows.js:119-151`) as an index into
 /// [`get_scene_groups`].
 ///
 /// Strict matches win before the loose family fallback, so a `2`-suffixed row
 /// cannot grab the base-named Group from the base row. `None` also covers a
 /// `null` row hole (the JS `groups[rowIndex] || null`).
+///
+/// Named rows claim their Group first, so a blank row below the named grid
+/// cannot positionally re-use a Group that already belongs to an earlier row.
 pub fn get_row_group_index(scene: &Value, row_index: usize, row_names: &[String]) -> Option<usize> {
     let groups = get_scene_groups(scene);
-    let row_name = get_row_name_index(row_names, row_index);
+    let row_name = row_names
+        .get(row_index)
+        .map(|name| name.trim())
+        .unwrap_or_default();
+    let claims = named_row_group_claims(groups, row_names);
 
     if row_name.is_empty() {
-        // Legacy positional lookup; a `null` hole is "no Group".
+        // Legacy positional lookup; a `null` hole is "no Group". A Group a
+        // named row already claimed is not available positionally.
+        let claimed = claims.iter().flatten().any(|index| *index == row_index);
         return match groups.get(row_index) {
-            Some(group) if !group.is_null() => Some(row_index),
+            Some(group) if !group.is_null() && !claimed => Some(row_index),
             _ => None,
         };
     }
 
-    let row_key = row_name.trim().to_lowercase();
-
-    for (index, group) in groups.iter().enumerate() {
-        if strict_matches_row_name(group, &row_key) {
-            return Some(index);
-        }
-    }
-
-    if row_family_is_shared(row_index, row_names) {
-        return None;
-    }
-
-    for (index, group) in groups.iter().enumerate() {
-        if matches_row_name(group, &row_key) {
-            return Some(index);
-        }
-    }
-
-    None
+    claims.get(row_index).copied().flatten()
 }
 
 /// [`get_row_group_index`] returning the Group itself
@@ -1044,6 +1082,48 @@ mod tests {
             get_row_group(&scene, 1, &names(&["", "  "])).unwrap()["name"],
             json!("B")
         );
+    }
+
+    #[test]
+    fn blank_row_never_takes_a_group_claimed_by_a_named_row() {
+        // A saved Scene can carry a Group below a hole (an edited Scene, or an
+        // import) whose name already maps to an earlier row. The blank rows
+        // beyond the named grid must not pick that Group up positionally, or
+        // Auto mode applies the same Group a second time on a phantom row.
+        let scene = scene(
+            "s",
+            json!([
+                Value::Null,
+                Value::Null,
+                Value::Null,
+                group("WEBCAM", json!(["cam"])),
+                group("Background", json!(["bg"]))
+            ]),
+        );
+        let row_names = names(&["Background", "Foreground", "Effects", "WEBCAM"]);
+
+        assert_eq!(
+            get_row_group_index(&scene, 0, &row_names),
+            Some(4),
+            "Background is document index 4 but named row 0"
+        );
+        assert_eq!(get_row_group_index(&scene, 3, &row_names), Some(3));
+        assert!(
+            get_row_group_index(&scene, 4, &row_names).is_none(),
+            "blank row 4 must not re-use the Group named for row 0"
+        );
+    }
+
+    #[test]
+    fn duplicate_row_names_claim_one_group_only() {
+        // Row matching is case-insensitive, so two rows named "background"
+        // resolve to the same Group. Only the first may claim it; otherwise
+        // Auto mode renders the Group on both rows.
+        let scene = scene("s", json!([group("Background", json!(["bg"]))]));
+        let row_names = names(&["background", "Background"]);
+
+        assert_eq!(get_row_group_index(&scene, 0, &row_names), Some(0));
+        assert_eq!(get_row_group_index(&scene, 1, &row_names), None);
     }
 
     // ————————————————— assignSceneRowIndexes —————————————————

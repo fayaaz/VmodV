@@ -1471,6 +1471,100 @@ mod tests {
     }
 
     #[test]
+    fn start_performance_does_not_duplicate_a_named_group_on_a_blank_row() {
+        // Real repro: `matrix rain webcam 2` keeps its WEBCAM Group at document
+        // index 3 and its Background Group at index 4, while `rowNames` maps
+        // Background to row 0. Starting Auto mode used to apply Background to
+        // row 0 and then again to the blank row 4 positionally, leaving an
+        // extra `Background` Group at the top of the stack that the tick
+        // re-created whenever it was removed.
+        let mut store = Store::new();
+        store
+            .dispatch(
+                "scenes/loadSceneFromJson",
+                json!({
+                    "scene": {
+                        "id": "sparse",
+                        "name": "Sparse",
+                        "groups": [
+                            null,
+                            null,
+                            null,
+                            {
+                                "id": "sparse-cam",
+                                "name": "WEBCAM",
+                                "modules": ["sparse-cam-mod"],
+                                "enabled": 1,
+                                "alpha": 1,
+                            },
+                            {
+                                "id": "sparse-bg",
+                                "name": "Background",
+                                "modules": ["sparse-bg-mod"],
+                                "enabled": 1,
+                                "alpha": 1,
+                            },
+                        ],
+                        "modules": {
+                            "sparse-cam-mod": {
+                                "$id": "sparse-cam-mod",
+                                "$moduleName": "Bands",
+                                "meta": { "name": "Bands", "enabled": true },
+                                "props": {},
+                                "data": {},
+                                "$props": {},
+                            },
+                            "sparse-bg-mod": {
+                                "$id": "sparse-bg-mod",
+                                "$moduleName": "Ball",
+                                "meta": { "name": "Ball", "enabled": true },
+                                "props": { "amount": 3 },
+                                "data": {},
+                                "$props": {},
+                            },
+                        },
+                    },
+                    "apply": false,
+                    "persist": false,
+                }),
+            )
+            .expect("scene loads");
+        store
+            .dispatch(
+                "scenes/updatePerformance",
+                json!({
+                    "config": {
+                        "transitionSeconds": 0,
+                        "rowNames": ["Background", "Foreground", "Effects", "WEBCAM"],
+                    }
+                }),
+            )
+            .expect("row names");
+        store
+            .dispatch("scenes/startPerformance", json!({}))
+            .expect("startPerformance dispatches");
+
+        let backgrounds = store
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.name == "Background" && group.transition_ghost != Some(true))
+            .count();
+        assert_eq!(
+            backgrounds, 1,
+            "the document-index 4 Group is named for row 0; it must not also fill blank row 4"
+        );
+        assert!(
+            store
+                .state()
+                .groups
+                .iter()
+                .all(|group| group.scene_row != Some(4)),
+            "blank row 4 must stay empty"
+        );
+    }
+
+    #[test]
     fn start_performance_skips_performance_disabled_cells() {
         let mut store = store_with_scenes();
         store
