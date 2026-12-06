@@ -334,12 +334,10 @@ impl Point10Scene for CausticObservatory {
         // The upstream `bloom` default is 0.28; a touch more keeps the canopy
         // opening and the bowl's gathered shaft glowing on a projector.
         composer.enable_bloom(0.02, 0.40, 0.95);
-        composer
-            .output_mut()
-            .set_tone_mapping(ToneMapping::AcesFilmic);
-        composer
-            .output_mut()
-            .set_exposure(self.params.exposure * 1.6);
+        // The scene applies the tone curve itself (shared with the portable
+        // module), so the OutputPass only grades and transfers.
+        composer.output_mut().set_tone_mapping(ToneMapping::None);
+        composer.output_mut().set_exposure(1.0);
         composer.output_mut().set_grade(
             self.params.saturation,
             self.params.contrast,
@@ -373,9 +371,6 @@ impl Point10Scene for CausticObservatory {
         self.treble = Self::sanitize(audio.bands[2]).clamp(0.0, 2.0);
         self.kick = Self::sanitize(audio.beat_env).clamp(0.0, 1.5);
         if let Some(gpu) = self.gpu.as_mut() {
-            gpu.composer
-                .output_mut()
-                .set_exposure(self.params.exposure * 1.6);
             gpu.composer.output_mut().set_grade(
                 self.params.saturation,
                 self.params.contrast,

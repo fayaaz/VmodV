@@ -74,9 +74,10 @@ struct Point10CausticUniforms {
 
   var col = causticRender(pix, res, sp);
   col = col * whiteBalance(sp);
-  // The Composer owns the ACES tone map, exposure and display grade; hand it
-  // the scene's linear HDR. Scaling here would crush the ambient water colour
-  // below the contrast grade's black point.
+  // Use the same tone curve as the portable module, then let the Composer add
+  // bloom and the display grade. Handing raw HDR to ACES blew the canopy out
+  // while the ambient water stayed near black.
+  col = tonemap(col, sp);
   // Bloom is NaN/Inf sensitive: one bad pixel would poison every mip. NaN
   // fails the self-comparison and Inf fails the bound, so both are caught
   // without relying on optional numeric built-ins.
