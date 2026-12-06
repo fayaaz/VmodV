@@ -21,6 +21,7 @@ use std::thread::JoinHandle;
 
 use serde_json::Value;
 
+use modv_render::SubmissionGate;
 use modv_render::wgpu;
 
 use crate::compositor::FrameInfo;
@@ -83,12 +84,20 @@ pub struct PreviewWorker {
 
 impl PreviewWorker {
     /// Start the worker with cloned handles from the main engine.
-    pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Result<Self, String> {
+    ///
+    /// `gate` is the engine's submission gate: the worker holds it while it
+    /// writes/submits preview work so a surface reconfigure on the window
+    /// thread cannot race with it.
+    pub fn new(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        gate: SubmissionGate,
+    ) -> Result<Self, String> {
         let (jobs, job_rx) = channel();
         let (result_tx, results) = channel();
         let thread = std::thread::Builder::new()
             .name("modv-preview".to_string())
-            .spawn(move || run(&device, &queue, &job_rx, &result_tx))
+            .spawn(move || run(&device, &queue, &gate, &job_rx, &result_tx))
             .map_err(|error| format!("could not spawn the preview worker: {error}"))?;
         Ok(Self {
             jobs,
@@ -126,6 +135,7 @@ impl Drop for PreviewWorker {
 fn run(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    gate: &SubmissionGate,
     jobs: &Receiver<Message>,
     results: &Sender<PreviewResult>,
 ) {
@@ -161,8 +171,9 @@ fn run(
                             }
                             previews
                         });
-                        let result = previews
-                            .render_pending(
+                        let result = {
+                            let _submission = gate.acquire();
+                            previews.render_pending(
                                 registry.as_ref(),
                                 &module_name,
                                 width,
@@ -170,8 +181,9 @@ fn run(
                                 &frame,
                                 base.as_ref(),
                             )
-                            .map_err(|error| error.to_string())
-                            .and_then(wait_for_preview);
+                        }
+                        .map_err(|error| error.to_string())
+                        .and_then(wait_for_preview);
                         (width, height, result)
                     }
                     PreviewJobKind::Scene {
@@ -195,13 +207,15 @@ fn run(
                             scene_registry = Some(registry);
                         }
                         let previews = scenes.as_mut().expect("scene previews initialized");
-                        let result = previews
-                            .render_pending(
+                        let result = {
+                            let _submission = gate.acquire();
+                            previews.render_pending(
                                 &scene, &row_names, &scene_id, row_index, width, height, revision,
                                 &frame,
                             )
-                            .map_err(|error| error.to_string())
-                            .and_then(wait_for_preview);
+                        }
+                        .map_err(|error| error.to_string())
+                        .and_then(wait_for_preview);
                         (width, height, result)
                     }
                 };
@@ -247,8 +261,12 @@ mod tests {
         let Some(engine) = crate::gpu_test::gpu_engine() else {
             return;
         };
-        let worker = PreviewWorker::new(engine.device.clone(), engine.queue.clone())
-            .expect("preview worker starts");
+        let worker = PreviewWorker::new(
+            engine.device.clone(),
+            engine.queue.clone(),
+            engine.submission_gate().clone(),
+        )
+        .expect("preview worker starts");
         let registry = Arc::new(ModuleRegistry::builtin());
         assert!(worker.submit(PreviewJob {
             key: "module:Bands".to_string(),

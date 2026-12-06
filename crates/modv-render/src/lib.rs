@@ -5,6 +5,7 @@
 pub mod blend;
 pub mod device;
 pub mod frame_graph;
+pub mod gate;
 #[cfg(test)]
 mod graph_tests;
 pub mod headless;
@@ -17,6 +18,7 @@ pub use device::{Engine, EngineConfig, EngineError};
 pub use frame_graph::{
     Executor, FrameGraph, GraphError, MAIN_TEXTURE_ID, PassNode, TextureId, TextureSurfaces,
 };
+pub use gate::{SubmissionGate, SubmissionGuard};
 pub use stats::{FrameReport, FrameStats};
 pub use texture_pool::{PooledTexture, TexturePool, TexturePoolKey, UsageClass};
 /// Re-export so dependent crates (e.g. `modv-app`) can name the wgpu types

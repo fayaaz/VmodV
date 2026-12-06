@@ -6,12 +6,15 @@ use wgpu::CurrentSurfaceTexture;
 use winit::window::Window;
 
 use crate::device::{Engine, EngineError};
+use crate::gate::SubmissionGate;
 
 /// A configured wgpu surface bound to a winit window.
 pub struct SurfaceTarget {
     /// The surface presenting into the window.
     pub surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    /// Serialises `Surface::configure` against off-thread submissions.
+    gate: SubmissionGate,
 }
 
 /// Create and configure a surface for `window`.
@@ -85,18 +88,29 @@ pub fn create_surface_with_present_mode(
         alpha_mode: caps.alpha_modes[0],
         view_formats: vec![],
     };
-    surface.configure(&engine.device, &config);
-    Ok(SurfaceTarget { surface, config })
+    let gate = engine.submission_gate().clone();
+    {
+        let _reconfigure = gate.acquire();
+        surface.configure(&engine.device, &config);
+    }
+    Ok(SurfaceTarget {
+        surface,
+        config,
+        gate,
+    })
 }
 
 impl SurfaceTarget {
-    /// Reconfigure the surface to a new size. Zero-sized dimensions are ignored.
+    /// Reconfigure the surface to a new size. Zero-sized dimensions and
+    /// unchanged sizes are ignored (a redundant configure can still race with
+    /// an off-thread submission and stall on the GPU-idle wait).
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        if width == 0 || height == 0 {
+        if !needs_resize((self.config.width, self.config.height), (width, height)) {
             return;
         }
         self.config.width = width;
         self.config.height = height;
+        let _reconfigure = self.gate.acquire();
         self.surface.configure(device, &self.config);
     }
 
@@ -122,14 +136,37 @@ impl SurfaceTarget {
     /// Reconfigure the surface with its current configuration, e.g. after an
     /// `Outdated`/`Lost`/`Suboptimal` frame acquisition.
     pub fn reconfigure(&mut self, device: &wgpu::Device) {
+        let _reconfigure = self.gate.acquire();
         self.surface.configure(device, &self.config);
     }
 }
 
+/// Whether a requested size differs from the configured one. Zero-sized
+/// requests are ignored.
+fn needs_resize(current: (u32, u32), requested: (u32, u32)) -> bool {
+    requested.0 != 0 && requested.1 != 0 && requested != current
+}
+
 #[cfg(test)]
 mod tests {
-    use super::resolve_present_mode;
+    use super::{needs_resize, resolve_present_mode};
     use wgpu::PresentMode;
+
+    #[test]
+    fn a_resize_to_the_same_size_is_a_no_op() {
+        assert!(!needs_resize((800, 600), (800, 600)));
+    }
+
+    #[test]
+    fn a_zero_sized_resize_is_ignored() {
+        assert!(!needs_resize((800, 600), (0, 600)));
+        assert!(!needs_resize((800, 600), (800, 0)));
+    }
+
+    #[test]
+    fn a_new_size_reconfigures() {
+        assert!(needs_resize((800, 600), (1024, 768)));
+    }
 
     #[test]
     fn auto_no_vsync_present_mode_is_passed_through_to_wgpu() {

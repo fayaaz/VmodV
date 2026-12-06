@@ -901,6 +901,7 @@ impl VmodvApp {
         let preview_worker = match crate::preview_worker::PreviewWorker::new(
             engine.device.clone(),
             engine.queue.clone(),
+            engine.submission_gate().clone(),
         ) {
             Ok(worker) => {
                 worker.set_media_root(media_root.clone());

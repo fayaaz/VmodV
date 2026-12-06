@@ -86,6 +86,7 @@ pub struct Engine {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     adapter_info: wgpu::AdapterInfo,
+    submission_gate: crate::gate::SubmissionGate,
 }
 
 impl Engine {
@@ -119,12 +120,22 @@ impl Engine {
             instance,
             adapter,
             adapter_info,
+            submission_gate: crate::gate::SubmissionGate::new(),
         })
     }
 
     /// Information about the adapter the device was requested from.
     pub fn adapter_info(&self) -> &wgpu::AdapterInfo {
         &self.adapter_info
+    }
+
+    /// The gate serialising GPU submissions against surface reconfiguration.
+    ///
+    /// Surface code holds it exclusively while calling `Surface::configure`;
+    /// any thread that submits work on the same device (the preview worker)
+    /// must hold it for the duration of that submission.
+    pub fn submission_gate(&self) -> &crate::gate::SubmissionGate {
+        &self.submission_gate
     }
 
     /// The wgpu instance this engine was created from.
