@@ -2903,6 +2903,10 @@ impl Compositor {
                 } else {
                     instance.scene.init(&mut instance.context);
                     instance.initialised = true;
+                    // `init` builds size-dependent resources (the Composer's
+                    // scene/bloom targets and the uniform resolution) from the
+                    // scene's own size, which only `resize` updates.
+                    instance.scene.resize(width, height);
                 }
             }
 
@@ -7376,6 +7380,33 @@ void main() {
                 .get(&point10_texture_id("module-a"))
                 .is_none(),
             "reset drops the scene target"
+        );
+    }
+
+    /// A Composer-backed Point10 scene initialised on its first live frame
+    /// must still get the output size: `init` builds size-dependent resources
+    /// (the composer's scene/bloom targets) from the scene's own size, which
+    /// only `resize` updates.
+    #[test]
+    fn point10_composer_scene_renders_at_the_output_size() {
+        let Some(engine) = try_engine() else {
+            return;
+        };
+        let mut compositor = Compositor::new(&engine.device, &engine.queue);
+        compositor.resize(POINT10_SIZE, POINT10_SIZE);
+
+        let state = point10_state("Point10 Caustic Observatory", json!({}));
+        render_two_frames(&mut compositor, &state);
+
+        let pixels = compositor.read_main_rgba8().expect("main reads back");
+        let mut colours = std::collections::HashSet::new();
+        for pixel in pixels.as_chunks::<4>().0 {
+            colours.insert([pixel[0], pixel[1], pixel[2]]);
+        }
+        assert!(
+            colours.len() > 8,
+            "the composer scene collapsed to {} colour(s): it was initialised at 1x1",
+            colours.len()
         );
     }
 
