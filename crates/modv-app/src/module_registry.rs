@@ -62,9 +62,9 @@
 //! ## Registry parity
 //!
 //! The built-in registry covers the legacy Gallery set: 15 ported 2D modules,
-//! 56 Point10 scenes and 34 shader modules, plus the VmodV-only `Video` 2D
+//! 56 Point10 scenes and 35 shader modules, plus the VmodV-only `Video` 2D
 //! module, the VmodV-only `Caustic Observatory` shader and the 450 `.fs` shaders
-//! of the ISF corpus (556 total). Names match
+//! of the ISF corpus (557 total). Names match
 //! the JS registrations
 //! (`X Drips`, `Texture 2D`, `Grid Stretch`, …) so presets cross over
 //! unchanged. `module_registry_matches_the_legacy_manifest` compares this
@@ -1235,7 +1235,7 @@ impl DefinitionIndex {
 }
 
 impl ModuleRegistry {
-    /// The 34 built-in shader modules, the 16 2D modules (15 ported plus the
+    /// The 35 built-in shader modules, the 16 2D modules (15 ported plus the
     /// VmodV-only `Video`) and the ported Point10 scenes, with no ISF corpus.
     ///
     /// Used by unit tests and the headless benchmark, which must not depend on
@@ -2882,7 +2882,7 @@ mod tests {
         assert_eq!(registry.kind("Bands"), Some(ModuleKind::Shader));
         assert_eq!(registry.kind("Ball"), Some(ModuleKind::TwoD));
         assert_eq!(registry.kind("Not A Module"), None);
-        assert_eq!(registry.shader_modules().len(), 34);
+        assert_eq!(registry.shader_modules().len(), 35);
         assert_eq!(registry.two_d_definitions().len(), 16);
     }
 
@@ -3040,7 +3040,7 @@ mod tests {
         }
 
         // Built-in shader + 2D + Point10 definitions, all unique.
-        assert_eq!(map.len(), 34 + 16 + 56, "built-in shader + 2D + Point10");
+        assert_eq!(map.len(), 35 + 16 + 56, "built-in shader + 2D + Point10");
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["type"], json!("float"));
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["min"], json!(0.01));
     }
@@ -4421,7 +4421,7 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            34 + 16 + 56 + 450 + milkdrop_count,
+            35 + 16 + 56 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
     }
@@ -4497,12 +4497,12 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            34 + 16 + 56 + 450 + milkdrop_count,
+            35 + 16 + 56 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
         assert_eq!(
             manifest["counts"]["total"].as_u64(),
-            Some(556),
+            Some(557),
             "manifest total"
         );
     }

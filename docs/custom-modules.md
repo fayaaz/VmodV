@@ -77,7 +77,7 @@ In `crates/modv-renderers/src/shader/modules/mod.rs`:
 1. `mod <name>;` next to the other declarations.
 2. `modules.push(<name>::module());` in `all_modules()`. Order = Gallery
    order; appending is the safe choice.
-3. Bump `Vec::with_capacity(...)` and `pub const MODULE_COUNT` (currently 34).
+3. Bump `Vec::with_capacity(...)` and `pub const MODULE_COUNT` (currently 35).
 
 ### 3. The uniform contracts
 
@@ -133,14 +133,14 @@ Every one of these pins the current module counts; run them one by one
 
 | Guard | File | What changes |
 | --- | --- | --- |
-| `module_count_is_34` | `shader/modules/mod.rs` | rename/bump to the new count |
+| `module_count_is_35` | `shader/modules/mod.rs` | rename/bump to the new count |
 | `audio_features_match_js_meta` | `shader/modules/mod.rs` | add your module to the `match` with its feature list |
 | `all_shader_modules_parse_and_validate_with_naga` | `shader/modules/mod.rs` | must pass — your WGSL is validated here |
 | `preview_with_output_matches_js_meta`, `modules_register_unique_names` | `shader/modules/mod.rs` | extend the expectations |
-| `registered_module_count_matches_the_parity_baseline`, `module_registry_matches_the_legacy_manifest` | `crates/modv-app/src/module_registry.rs` | bucket count + hardcoded totals (`34 + 16 + 56 + 450`) and `Some(556)` |
-| parity manifest | `tests/fixtures/module-parity.json` | `counts.shader` 34→35, `counts.total` 556→557, append the name to the `shader` array |
-| notices guards | `crates/modv-app/tests/notices.rs` | totals `556`→`557` (Point10-specific `56`s stay) |
-| catalogue counts | `crates/modv-app/src/module_docs.rs` | published total (currently 461 = 556 − 95 dropped ISF transitions) |
+| `registered_module_count_matches_the_parity_baseline`, `module_registry_matches_the_legacy_manifest` | `crates/modv-app/src/module_registry.rs` | bucket count + hardcoded totals (`35 + 16 + 56 + 450`) and `Some(557)` |
+| parity manifest | `tests/fixtures/module-parity.json` | `counts.shader` 35→36, `counts.total` 557→558, append the name to the `shader` array |
+| notices guards | `crates/modv-app/tests/notices.rs` | totals `557`→`558` (Point10-specific `56`s stay) |
+| catalogue counts | `crates/modv-app/src/module_docs.rs` | published total (currently 462 = 557 − 95 dropped ISF transitions) |
 
 Then regenerate the module catalogue docs (`make pages-data` →
 `docs/modules/modules.json` + `previews.json`).

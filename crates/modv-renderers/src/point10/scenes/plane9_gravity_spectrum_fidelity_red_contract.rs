@@ -328,7 +328,7 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         );
     }
 
-    // A — the fixture pins 56/556 and the published catalogue 56/461 (ISF
+    // A — the fixture pins 56/557 and the published catalogue 56/462 (ISF
     // transitions are registered but not catalogued). XML line 6 is the exact
     // 3.0 licence arm, not the 4.0 arm.
     let manifest: serde_json::Value = serde_json::from_str(
@@ -342,8 +342,8 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(556),
-        "A: manifest total count is {:?}, expected 556",
+        manifest["counts"]["total"].as_u64() == Some(557),
+        "A: manifest total count is {:?}, expected 557",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -377,9 +377,9 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
     .expect("parse docs/modules/modules.json");
     check!(
         catalogue["counts"]["point10"].as_u64() == Some(56)
-            && catalogue["counts"]["total"].as_u64() == Some(461)
-            && catalogue["modules"].as_array().map(Vec::len) == Some(461),
-        "A: catalogue counts/modules must be 56/461/461, got {:?} and {:?}",
+            && catalogue["counts"]["total"].as_u64() == Some(462)
+            && catalogue["modules"].as_array().map(Vec::len) == Some(462),
+        "A: catalogue counts/modules must be 56/462/462, got {:?} and {:?}",
         catalogue["counts"],
         catalogue["modules"].as_array().map(Vec::len)
     );

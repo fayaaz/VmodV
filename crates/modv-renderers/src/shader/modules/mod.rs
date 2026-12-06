@@ -1,15 +1,16 @@
 //! The built-in shader module registry — every module the Gallery ships,
 //! ported from `src/renderer/src/application/renderers/shader/modules/`.
 //!
-//! # Count (34)
+//! # Count (35)
 //!
 //! | Flavour | Count | Modules |
 //! |---------|-------|---------|
-//! | direct (own `fs_main`, no `gl_FragColor`/`mainImage`) | 6 | Bands, Fisheye, MattiasCRT, Plasma, Wobble, Caustic Observatory |
+//! | direct (own `fs_main`, no `gl_FragColor`/`mainImage`) | 7 | Bands, Bullet Hell, Fisheye, MattiasCRT, Plasma, Wobble, Caustic Observatory |
 //! | mainImage shim (`mainImage` + wrapper) | 28 | Chromatic Abberation, 22 × Plane9, 5 × Point10 |
 //!
 //! Caustic Observatory is a VmodV-only port of mrdoob's MIT-licensed
-//! Codevember 2026 / 10 "Caustic".
+//! Codevember 2026 / 10 "Caustic". Bullet Hell is a VmodV-only original
+//! danmaku scene.
 //!
 //! # Registration order
 //!
@@ -67,6 +68,7 @@ use std::borrow::Cow;
 use crate::shader::uniforms::ShaderProp;
 
 mod bands;
+mod bullet_hell;
 mod caustic_observatory;
 mod chromatic_abberation;
 mod fisheye;
@@ -108,12 +110,12 @@ pub struct ShaderModule {
     pub props: Vec<ShaderProp>,
 }
 
-/// All 34 built-in shader modules, in registration order.
+/// All 35 built-in shader modules, in registration order.
 ///
 /// Always returns freshly built values (the fragment sources are
 /// `format!`-expanded at call time — cheap, once per activation).
 pub fn all_modules() -> Vec<ShaderModule> {
-    let mut modules = Vec::with_capacity(34);
+    let mut modules = Vec::with_capacity(35);
     modules.push(bands::module());
     modules.push(chromatic_abberation::module());
     modules.push(fisheye::module());
@@ -123,11 +125,12 @@ pub fn all_modules() -> Vec<ShaderModule> {
     modules.extend(point10_effects::modules());
     // VmodV-only additions append after the ported JS order.
     modules.push(caustic_observatory::module());
+    modules.push(bullet_hell::module());
     modules
 }
 
 /// The number of built-in modules; asserted by the tests below.
-pub const MODULE_COUNT: usize = 34;
+pub const MODULE_COUNT: usize = 35;
 
 /// Compose a module's fragment body with its generated `ModuleProps`
 /// declaration (or nothing, for prop-less modules). Keeps the WGSL member
@@ -147,10 +150,10 @@ mod tests {
     use crate::shader::default_shader::validate_wgsl;
 
     #[test]
-    fn module_count_is_34() {
-        // `MODULE_COUNT` is a hand-written constant, so asserting it equals 34
+    fn module_count_is_35() {
+        // `MODULE_COUNT` is a hand-written constant, so asserting it equals 35
         // restates its definition. Compare the registry itself.
-        assert_eq!(all_modules().len(), 34);
+        assert_eq!(all_modules().len(), 35);
     }
 
     #[test]
@@ -409,7 +412,8 @@ mod tests {
                 | "Plane9 Color Distort"
                 | "Point10 RGB Shift"
                 | "Point10 Digital Glitch"
-                | "Caustic Observatory" => &["bass", "mid", "treble"],
+                | "Caustic Observatory"
+                | "Bullet Hell" => &["bass", "mid", "treble"],
                 _ => &[],
             };
             assert_eq!(

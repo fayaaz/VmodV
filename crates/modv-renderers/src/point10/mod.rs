@@ -1348,8 +1348,8 @@ mod tests {
         let repo_root = manifest_dir.join("../..");
         let point10_root = manifest_dir.join("src/point10");
 
-        // D — the parity manifest keeps its historical total of 556; the
-        // published catalogue drops the 95 ISF transitions, leaving 461. Both
+        // D — the parity manifest keeps its historical total of 557; the
+        // published catalogue drops the 95 ISF transitions, leaving 462. Both
         // retain 56 Point10 scenes and are checked as data.
         let manifest: serde_json::Value = serde_json::from_str(
             &fs::read_to_string(repo_root.join("tests/fixtures/module-parity.json"))
@@ -1362,8 +1362,8 @@ mod tests {
             manifest["counts"]["point10"]
         );
         check!(
-            manifest["counts"]["total"].as_u64() == Some(556),
-            "manifest: total is {:?}, expected 556",
+            manifest["counts"]["total"].as_u64() == Some(557),
+            "manifest: total is {:?}, expected 557",
             manifest["counts"]["total"]
         );
         let manifest_names: Vec<&str> = manifest["point10"]
@@ -1397,8 +1397,8 @@ mod tests {
             catalogue["counts"]["point10"]
         );
         check!(
-            catalogue["counts"]["total"].as_u64() == Some(461),
-            "catalogue: total is {:?}, expected 461",
+            catalogue["counts"]["total"].as_u64() == Some(462),
+            "catalogue: total is {:?}, expected 462",
             catalogue["counts"]["total"]
         );
         let catalogue_modules = catalogue["modules"].as_array().expect("catalogue modules");

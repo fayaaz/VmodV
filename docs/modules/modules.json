@@ -2,10 +2,10 @@
   "schema": 1,
   "source": "ModuleRegistry + modv_renderers::isf (see tools/gen-module-docs.sh)",
   "counts": {
-    "total": 461,
+    "total": 462,
     "2d": 16,
     "point10": 56,
-    "shader": 34,
+    "shader": 35,
     "isf": 355
   },
   "modules": [
@@ -4437,6 +4437,81 @@
         "passes": 1
       },
       "passes": 1
+    },
+    {
+      "id": "bullet-hell",
+      "name": "Bullet Hell",
+      "kind": "shader",
+      "category": "2d-scenes",
+      "author": "VmodV",
+      "version": "1.0.0",
+      "description": null,
+      "audioFeatures": [
+        "bass",
+        "mid",
+        "treble"
+      ],
+      "props": [
+        {
+          "name": "u_speed",
+          "label": "Speed",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.1,
+          "max": 4.0,
+          "step": 0.01
+        },
+        {
+          "name": "u_density",
+          "label": "Bullet Density",
+          "type": "float",
+          "default": 0.85,
+          "min": 0.05,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "u_glow",
+          "label": "Glow",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0,
+          "step": 0.01
+        },
+        {
+          "name": "u_hue",
+          "label": "Hue Shift",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        },
+        {
+          "name": "u_audio",
+          "label": "Audio Response",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0,
+          "step": 0.01
+        },
+        {
+          "name": "u_zoom",
+          "label": "Zoom",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.6,
+          "max": 1.6,
+          "step": 0.01
+        }
+      ],
+      "source": null,
+      "preview": {
+        "kind": "shader",
+        "sharedUniformBytes": 160
+      }
     },
     {
       "id": "bump-distortion",

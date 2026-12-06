@@ -1806,8 +1806,8 @@ fn plane9_batch_ten_registry_provenance_catalogue_and_gpu_contract() {
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(556),
-        "manifest: total is {:?}, expected 556",
+        manifest["counts"]["total"].as_u64() == Some(557),
+        "manifest: total is {:?}, expected 557",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -1855,8 +1855,8 @@ fn plane9_batch_ten_registry_provenance_catalogue_and_gpu_contract() {
         generated["counts"]["point10"]
     );
     check!(
-        generated["counts"]["total"].as_u64() == Some(556),
-        "catalogue: total is {:?}, expected 556",
+        generated["counts"]["total"].as_u64() == Some(557),
+        "catalogue: total is {:?}, expected 557",
         generated["counts"]["total"]
     );
     let modules = generated["modules"]
@@ -2108,8 +2108,8 @@ fn plane9_batch_two_seven_registry_provenance_catalogue_and_gpu_contract() {
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(556),
-        "manifest: total is {:?}, expected 556",
+        manifest["counts"]["total"].as_u64() == Some(557),
+        "manifest: total is {:?}, expected 557",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -2162,8 +2162,8 @@ fn plane9_batch_two_seven_registry_provenance_catalogue_and_gpu_contract() {
         generated["counts"]["point10"]
     );
     check!(
-        generated["counts"]["total"].as_u64() == Some(556),
-        "catalogue: total is {:?}, expected 556",
+        generated["counts"]["total"].as_u64() == Some(557),
+        "catalogue: total is {:?}, expected 557",
         generated["counts"]["total"]
     );
     let modules = generated["modules"]
@@ -2369,8 +2369,8 @@ fn plane9_effect_rename_preserves_registry_aliases_metadata_licences_and_catalog
         .collect();
 
     check!(
-        registry.shader_modules().len() == 34,
-        "A: shader bucket has {} modules, expected 34",
+        registry.shader_modules().len() == 35,
+        "A: shader bucket has {} modules, expected 35",
         registry.shader_modules().len()
     );
     check!(
@@ -2831,9 +2831,9 @@ fn plane9_effect_rename_preserves_registry_aliases_metadata_licences_and_catalog
         "G: docs/modules/previews.json does not match split_documents(build_document())"
     );
     check!(
-        generated["counts"]["shader"].as_u64() == Some(34)
+        generated["counts"]["shader"].as_u64() == Some(35)
             && generated["counts"]["isf"].as_u64() == Some(450)
-            && generated["counts"]["total"].as_u64() == Some(556),
+            && generated["counts"]["total"].as_u64() == Some(557),
         "G: generated catalogue shader/ISF/total counts changed"
     );
 
