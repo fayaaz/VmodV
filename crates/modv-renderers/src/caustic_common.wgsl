@@ -297,15 +297,33 @@ fn sphereShadow(p: vec3<f32>, L: vec3<f32>, orbY: f32) -> f32 {
 // ---------------------------------------------------------------------------
 // atmosphere
 // ---------------------------------------------------------------------------
+// `environment.js`: the baked PMREM radiance of the underwater room - broad
+// canopy light above, limestone bounce below and the bright opening lobe.
+fn envRadiance(d: vec3<f32>) -> vec3<f32> {
+  let above = max(d.y, 0.0);
+  let below = max(-d.y, 0.0);
+  return vec3<f32>(0.025, 0.05, 0.06)
+    + vec3<f32>(0.34, 0.46, 0.48) * pow(above, 1.6)
+    + vec3<f32>(0.24, 0.20, 0.14) * pow(below, 0.7)
+    + vec3<f32>(1.8, 1.75, 1.5) * exp((d.y - 1.0) * 18.0);
+}
+
+// Cosine-weighted diffuse irradiance of the same environment for a surface
+// normal. The narrow opening lobe is averaged down instead of taken at peak.
+fn envDiffuse(n: vec3<f32>) -> vec3<f32> {
+  let above = max(n.y, 0.0);
+  let below = max(-n.y, 0.0);
+  return vec3<f32>(0.025, 0.05, 0.06)
+    + vec3<f32>(0.34, 0.46, 0.48) * pow(above, 1.6)
+    + vec3<f32>(0.24, 0.20, 0.14) * pow(below, 0.7)
+    + vec3<f32>(1.8, 1.75, 1.5) * exp((n.y - 1.0) * 18.0) * 0.35;
+}
+
 fn skyAbove(d: vec3<f32>, sp: SceneParams) -> vec3<f32> {
-  let up = clamp(d.y, 0.0, 1.0);
-  var c = mix(vec3<f32>(0.04, 0.22, 0.26), vec3<f32>(0.45, 0.82, 0.88), pow(up, 1.4));
-  let sunDir = normalize(vec3<f32>(0.06, 1.0, 0.04));
-  let s = pow(max(dot(d, sunDir), 0.0), 260.0);
-  c = c + vec3<f32>(1.2, 1.05, 0.85) * s * (4.5 + 2.0 * sp.mid + 1.5 * sp.kick);
-  let glow = exp(-pow((1.0 - up) * 4.5, 2.0));
-  c = c + vec3<f32>(0.16, 0.52, 0.60) * glow * 0.8;
-  return c;
+  // Audio lifts the opening lobe; the geometry of the light stays upstream.
+  return envRadiance(d)
+    + vec3<f32>(0.16, 0.52, 0.60) * exp((d.y - 1.0) * 18.0)
+      * (0.15 * sp.mid + 0.15 * sp.kick);
 }
 
 fn applyFog(col: vec3<f32>, dist: f32) -> vec3<f32> {
@@ -358,17 +376,18 @@ fn shadeStone(
   let L = toLight * inverseSqrt(d2);
   let ndl = max(dot(n, L), 0.0);
   let shadow = sphereShadow(p, L, sp.orbY);
-  let sun = vec3<f32>(1.0, 0.92, 0.78) * (30.0 / (1.0 + 0.16 * d2)) * ndl * shadow;
+  // The upstream overhead point light: #fff0db at intensity 260, decay 2.
+  let sun = vec3<f32>(1.0, 0.941, 0.859) * (260.0 / max(d2, 1.0)) * ndl * shadow;
 
-  let canopy = mix(vec3<f32>(0.03, 0.10, 0.11), vec3<f32>(0.14, 0.36, 0.38), up);
-  let bounce = vec3<f32>(0.16, 0.13, 0.09) * (0.4 + 0.6 * (1.0 - up));
-  var col = alb * (canopy + bounce + sun);
+  // PMREM environment (`environment.js`) instead of a hand-tuned ambient.
+  let ambient = envDiffuse(n);
+  var col = alb * (ambient + sun);
 
   // Caustics on upward faces. The network is brightest where the light is
   // not occluded by the orb; the orb contributes its own focused ring below.
   let cz = causticField(p.xz, sp);
   let causticFade = 1.0 - smoothstep(10.0, 26.0, dist);
-  let causticAmt = max(cz - 0.50, 0.0) * 1.70 * sp.caustics * causticFade
+  let causticAmt = max(cz - 0.45, 0.0) * 3.0 * sp.caustics * causticFade
     * (0.35 + 0.85 * sp.bass + 0.45 * sp.kick);
   let spectral = 0.5 + 0.5 * cos(6.2831853 * (vec3<f32>(0.0, 0.33, 0.67)
     + cz * 0.10 + 0.04 * sin(p.x * 0.7 + sp.time)));
@@ -844,38 +863,47 @@ fn algaeLayer(camUv: vec2<f32>, cam: CameraRay, sceneDist: f32, sp: SceneParams)
 }
 
 // ---------------------------------------------------------------------------
-// suspended particles (`particles.js` + `particle-light-field.js`): five
-// parallax layers of drifting grains whose brightness comes from the light
-// field at their reconstructed depth (shafts plus canopy fill), faded by fog.
+// suspended particles (`particles.js` + `particle-light-field.js`): a 3D hash
+// lattice marched along the view ray, so the grains sit in the water volume
+// with real parallax and occlusion. Each sampled cell's grain is splatted by
+// its perpendicular distance from the ray and lit by the light field there.
 // ---------------------------------------------------------------------------
-fn motes(pix: vec2<f32>, res: vec2<f32>, cam: CameraRay, sp: SceneParams) -> vec3<f32> {
-  var sum = vec3<f32>(0.0);
-  for (var l: i32 = 0; l < 6; l = l + 1) {
-    let fl = f32(l);
-    let scale = 8.0 + fl * 3.5;
-    let drift = vec2<f32>(
-      sin(sp.clock * 0.05 + fl * 1.7) * 0.30,
-      -sp.clock * (0.04 + 0.012 * fl),
-    );
-    let q = pix / res.y * scale + drift;
-    let cell = floor(q);
-    let h = hash21(cell + fl * 17.0);
-    let f = fract(q) - vec2<f32>(0.5);
-    let d = length(f);
-    let tw = 0.5 + 0.5 * sin(sp.clock * 1.4 + h * 40.0);
-    let grain = (1.0 - smoothstep(0.03, 0.12, d)) * step(0.55 - 0.03 * fl, h);
-    // The depth of this parallax layer, so the grain samples the same light
-    // field as the room instead of a flat screen glow.
-    let world = cam.ro + cam.rd * (2.5 + fl * 2.4);
-    let lit = shaftGlow(world, sp) * 2.2
-      + vec3<f32>(0.10, 0.26, 0.30)
-        * (0.35 + 0.65 * clamp(world.y / WATER_Y, 0.0, 1.0));
-    let tint = mix(lit, vec3<f32>(0.55, 0.85, 0.95), 0.35);
-    let fade = exp(-fl * 0.12);
-    sum = sum + tint * grain * tw * fade
-      * (0.50 + 0.50 * sp.treble + 0.30 * sp.kick) * sp.particles;
+fn hash31(p: vec3<f32>) -> f32 {
+  return fract(sin(dot(p, vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453);
+}
+
+fn particleField(ro: vec3<f32>, rd: vec3<f32>, sceneDist: f32, sp: SceneParams) -> vec3<f32> {
+  if (sp.particles <= 0.001) {
+    return vec3<f32>(0.0);
   }
-  return sum;
+  let cell = 0.55;
+  let steps = 18;
+  let end = min(sceneDist, 14.0);
+  let step = end / f32(steps);
+  let drift = vec3<f32>(0.0, sp.clock * 0.04, 0.0);
+  var sum = vec3<f32>(0.0);
+  for (var i: i32 = 0; i < steps; i = i + 1) {
+    let t = (f32(i) + 0.5) * step;
+    let p = ro + rd * t + drift;
+    let c = floor(p / cell);
+    let h = hash31(c);
+    if (h > 0.82) {
+      let jitter = vec3<f32>(hash11(h * 91.7), hash11(h * 37.3), hash11(h * 13.1));
+      let center = (c + jitter) * cell - drift;
+      let oc = center - ro;
+      let along = dot(oc, rd);
+      if (along > 0.2) {
+        let perp = length(oc - rd * along);
+        let size = 0.06 + 0.06 * hash11(h * 7.7);
+        let light = (shaftGlow(center, sp) * 2.0
+          + envDiffuse(vec3<f32>(0.0, 1.0, 0.0)) * 0.35) * 0.6;
+        let fog = exp(-pow(max(along - 4.5, 0.0) * 0.09, 2.0));
+        let tw = 0.6 + 0.4 * sin(sp.clock * 1.4 + h * 40.0);
+        sum = sum + light * tw * exp(-perp * perp / (size * size)) * fog;
+      }
+    }
+  }
+  return sum * sp.particles * (0.7 + 0.3 * sp.treble);
 }
 
 // ---------------------------------------------------------------------------
@@ -1000,7 +1028,7 @@ fn causticRender(pix: vec2<f32>, res: vec2<f32>, sp: SceneParams) -> vec3<f32> {
   col = col + vec3<f32>(0.12, 0.34, 0.38) * halo
     * (0.10 + 0.20 * sp.mid + 0.20 * sp.kick) * sp.glow;
 
-  col = col + motes(pix, res, cam, sp);
+  col = col + particleField(ro, rd, dist, sp);
   let grain = (hash21(pix + floor(sp.time * 60.0)) - 0.5) * 0.012;
   return col + vec3<f32>(grain);
 }

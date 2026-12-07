@@ -278,7 +278,7 @@ mod tests {
             "shaftGlow",
             "shaftVolume",
             "sparkle",
-            "motes",
+            "particleField",
             "sp.reflections",
             "algaeLayer",
             "cameraFor",
