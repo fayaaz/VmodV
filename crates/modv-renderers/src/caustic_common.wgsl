@@ -941,7 +941,7 @@ fn shaftVolume(ro: vec3<f32>, rd: vec3<f32>, sceneDist: f32, sp: SceneParams) ->
     sum = sum + extinction * vec3<f32>(0.20, 0.62, 0.72) * irradiance
       * envelope * pattern * phase * cameraTransmission * step;
   }
-  return sum * 0.9 * sp.shafts * sp.glow * (0.6 + 0.4 * sp.bass);
+  return sum * 2.2 * sp.shafts * sp.glow * (0.6 + 0.4 * sp.bass);
 }
 
 // ---------------------------------------------------------------------------
