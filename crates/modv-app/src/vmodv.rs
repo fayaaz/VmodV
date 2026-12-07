@@ -55,7 +55,7 @@ use crate::media_settings::{CameraMode, MediaSettings, plan_restore, resolve_mod
 use crate::media_watch::{MediaFolder, MediaWatcher};
 use crate::midi::MidiClient;
 use crate::ndi_readback::NdiReadback;
-use crate::pacing::{FramePacer, ShaderClock};
+use crate::pacing::{BeatPhase, FramePacer, ShaderClock};
 use crate::plugin_runtime::{self, PluginRuntime, VmodvStateReader};
 use crate::report::AdapterSummary;
 use crate::scene_transition::SceneTransitionInfo;
@@ -556,6 +556,9 @@ pub struct VmodvApp {
     pacer: FramePacer,
     /// Virtual shader clock, paced to the engine's configured shader FPS.
     shader_clock: ShaderClock,
+    /// Musical beat phase accumulated from the live tempo, for beat-synced
+    /// modules.
+    beat_phase: BeatPhase,
     last_metric: Instant,
     metric_frames: u32,
     fps: f32,
@@ -1041,6 +1044,7 @@ impl VmodvApp {
             last_frame: start,
             pacer: FramePacer::new(start, target_fps),
             shader_clock: ShaderClock::new(shader_fps),
+            beat_phase: BeatPhase::default(),
             last_metric: start,
             metric_frames: 0,
             fps: 0.0,
@@ -1431,6 +1435,7 @@ impl VmodvApp {
                 })
                 .collect(),
             scene_transition,
+            beat_phase: self.beat_phase.beats() as f32,
         }
     }
 
@@ -1524,6 +1529,10 @@ impl VmodvApp {
         // behaviour when shader FPS is kept stable.
         self.shader_clock.set_fps(self.store.shader_fps());
         self.shader_clock.advance(dt.as_secs_f64());
+        // Integrate the beat phase from the live tempo. Integrating (rather
+        // than `time * bpm`) keeps it continuous when the detector refines
+        // the BPM, so beat-synced modules never jump.
+        self.beat_phase.advance(dt.as_secs_f64(), self.store.bpm());
 
         self.tick_engine(dt);
         self.drain_media_actions();

@@ -301,6 +301,12 @@ impl WebApp {
                 )
             }
         };
+        let bpm = self.state.bpm();
+        let bpm = if bpm.is_finite() && bpm > 0.0 {
+            bpm
+        } else {
+            120.0
+        };
         let info = FrameInfo {
             time_seconds: (now - self.start_time) as f32,
             frame_index: self.frames,
@@ -309,6 +315,7 @@ impl WebApp {
             shader_fps: 60.0,
             row_fades: Vec::new(),
             scene_transition: None,
+            beat_phase: (now - self.start_time) as f32 * bpm as f32 / 60.0,
         };
         let base = with_output
             .then(|| self.compositor.main_texture_view())
@@ -718,6 +725,12 @@ impl eframe::App for WebApp {
             }
             let scene_transition = self.state.scene_transition_info();
 
+            let bpm = self.state.bpm();
+            let bpm = if bpm.is_finite() && bpm > 0.0 {
+                bpm
+            } else {
+                120.0
+            };
             let info = FrameInfo {
                 time_seconds: (now - self.start_time) as f32,
                 frame_index: self.frames,
@@ -726,6 +739,7 @@ impl eframe::App for WebApp {
                 shader_fps: 60.0,
                 row_fades: self.state.row_fade_infos(),
                 scene_transition,
+                beat_phase: (now - self.start_time) as f32 * bpm as f32 / 60.0,
             };
             // The same output view draws the compositor's main texture
             // directly, so there is no second renderer to mirror.

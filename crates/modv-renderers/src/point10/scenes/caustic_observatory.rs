@@ -26,6 +26,7 @@ pub const NAME: &str = "Caustic Observatory 3D";
 pub const CAUSTIC_PROPS: &[SceneProp] = &[
     SceneProp::float("speed", "Speed", 1.0, 0.0, 3.0, 0.01),
     SceneProp::float("orbitSpeed", "Orbit Speed", 0.15, 0.0, 1.0, 0.01),
+    SceneProp::boolean("syncBpm", "Sync BPM", false),
     SceneProp::float("view", "View", 0.0, 0.0, 7.0, 1.0),
     SceneProp::float("waves", "Wave Height", 1.0, 0.0, 2.0, 0.01),
     SceneProp::float("caustics", "Caustic Light", 1.0, 0.0, 2.0, 0.01),
@@ -52,6 +53,8 @@ pub struct CausticParams {
     pub speed: f32,
     /// Observatory-view orbit speed.
     pub orbit_speed: f32,
+    /// Beat-sync the orbit to the live tempo (ignores `orbit_speed`).
+    pub sync_bpm: bool,
     /// Camera view index (0 Observatory, 1-4 schools, 5-7 room views).
     pub view: f32,
     /// Water wave height.
@@ -93,6 +96,7 @@ impl Default for CausticParams {
         Self {
             speed: 1.0,
             orbit_speed: 0.15,
+            sync_bpm: false,
             view: 0.0,
             waves: 1.0,
             caustics: 1.0,
@@ -144,8 +148,8 @@ struct CausticUniforms {
     contrast: f32,
     vignette: f32,
     quality: f32,
-    _pad0: f32,
-    _pad1: f32,
+    sync_bpm: f32,
+    beat_phase: f32,
 }
 
 struct CausticGpu {
@@ -163,6 +167,8 @@ pub struct CausticObservatory {
     mid: f32,
     treble: f32,
     kick: f32,
+    /// Accumulated musical beats from the shared beat clock.
+    beat_phase: f32,
     /// The resolved prop bag.
     pub params: CausticParams,
     size: (u32, u32),
@@ -184,6 +190,7 @@ impl CausticObservatory {
             mid: 0.0,
             treble: 0.0,
             kick: 0.0,
+            beat_phase: 0.0,
             params: CausticParams::default(),
             size: (1, 1),
             gpu: None,
@@ -196,6 +203,7 @@ impl CausticObservatory {
             match key {
                 "speed" => self.params.speed = value,
                 "orbitSpeed" => self.params.orbit_speed = value,
+                "syncBpm" => self.params.sync_bpm = value > 0.5,
                 "view" => self.params.view = value,
                 "waves" => self.params.waves = value,
                 "caustics" => self.params.caustics = value,
@@ -251,8 +259,8 @@ impl CausticObservatory {
             contrast: p.contrast,
             vignette: p.vignette,
             quality: p.quality,
-            _pad0: 0.0,
-            _pad1: 0.0,
+            sync_bpm: if p.sync_bpm { 1.0 } else { 0.0 },
+            beat_phase: self.beat_phase,
         }
     }
 
@@ -370,6 +378,7 @@ impl Point10Scene for CausticObservatory {
         self.mid = Self::sanitize(audio.bands[1]).clamp(0.0, 2.0);
         self.treble = Self::sanitize(audio.bands[2]).clamp(0.0, 2.0);
         self.kick = Self::sanitize(audio.beat_env).clamp(0.0, 1.5);
+        self.beat_phase = Self::sanitize(audio.beat_phase).max(0.0);
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.composer.output_mut().set_grade(
                 self.params.saturation,
@@ -442,6 +451,7 @@ mod tests {
             "useAgc",
             "speed",
             "orbitSpeed",
+            "syncBpm",
             "view",
             "waves",
             "caustics",
@@ -462,7 +472,7 @@ mod tests {
         ] {
             assert!(names.contains(&name), "missing prop {name}");
         }
-        assert_eq!(props.len(), 25);
+        assert_eq!(props.len(), 26);
         assert_eq!(
             props
                 .iter()
@@ -493,9 +503,57 @@ mod tests {
     }
 
     #[test]
+    fn sync_bpm_is_a_checkbox_and_reaches_the_uniforms() {
+        let mut scene = CausticObservatory::new();
+        assert!(!scene.params.sync_bpm, "Sync BPM defaults to off");
+        assert_eq!(scene.uniforms().sync_bpm, 0.0);
+
+        scene.apply_props(|key| (key == "syncBpm").then_some(1.0));
+        assert!(scene.params.sync_bpm);
+        assert_eq!(scene.uniforms().sync_bpm, 1.0);
+
+        let prop = scene
+            .props()
+            .into_iter()
+            .find(|prop| prop.name == "syncBpm")
+            .expect("syncBpm prop");
+        assert_eq!(prop.kind, crate::point10::ScenePropKind::Bool);
+        assert_eq!(prop.label, "Sync BPM");
+    }
+
+    #[test]
+    fn sync_bpm_centres_a_column_on_odd_beats() {
+        // Mirror of `cameraFor`'s beat-synced orbit (caustic_common.wgsl): the
+        // camera starts opposite a column and turns half a column per beat.
+        // Twelve columns at TAU/12, so a column is centred when the view
+        // azimuth (orbit + PI) lands on a column.
+        let orbit = |beat: f32| {
+            std::f32::consts::PI - std::f32::consts::TAU / 24.0
+                + beat * std::f32::consts::TAU / 24.0
+        };
+        let column = std::f32::consts::TAU / 12.0;
+        for beat in [1.0_f32, 3.0, 5.0, 23.0] {
+            let view = (orbit(beat) + std::f32::consts::PI) / column;
+            assert!(
+                (view - view.round()).abs() < 1e-4,
+                "beat {beat} must put a column in the middle (got {view} columns)"
+            );
+        }
+        for beat in [2.0_f32, 4.0, 6.0] {
+            let view = (orbit(beat) + std::f32::consts::PI) / column;
+            let fraction = view - view.floor();
+            assert!(
+                (fraction - 0.5).abs() < 1e-4,
+                "beat {beat} must sit between columns (got {view} columns)"
+            );
+        }
+    }
+
+    #[test]
     fn the_uniform_block_matches_the_wgsl_layout() {
-        // `Point10CausticUniforms` in caustic_observatory.wgsl: 26 floats plus
-        // two tail pads, rounded to a 16-byte uniform stride.
+        // `Point10CausticUniforms` in caustic_observatory.wgsl: 28 floats
+        // (the last two are the sync flag and the beat clock), a 112-byte
+        // uniform block.
         assert_eq!(std::mem::size_of::<CausticUniforms>(), 112);
         let uniforms = CausticObservatory::new().uniforms();
         assert_eq!(uniforms.resolution, [1.0, 1.0]);

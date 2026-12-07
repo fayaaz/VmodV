@@ -112,6 +112,8 @@ pub struct ShaderAudioUniforms {
     pub mid: f32,
     /// AGC treble band, 0..1.
     pub treble: f32,
+    /// Accumulated musical beats from the live tempo (`u_beat_phase`).
+    pub beat_phase: f32,
 }
 
 /// A module that was compiled into a pipeline via [`ShaderRenderer::setup_module`],
@@ -534,7 +536,7 @@ impl ShaderRenderer {
             u_bass: audio.bass,
             u_mid: audio.mid,
             u_treble: audio.treble,
-            _pad1: 0.0,
+            u_beat_phase: audio.beat_phase,
         };
 
         let prop_bytes = module.prop_layout.encode(params)?;

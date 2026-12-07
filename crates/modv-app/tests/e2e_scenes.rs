@@ -311,6 +311,7 @@ fn frame_info(time_seconds: f32, frame_index: u64, row_fades: Vec<RowFadeInfo>) 
         shader_fps: 60.0,
         row_fades,
         scene_transition: None,
+        beat_phase: 0.0,
     }
 }
 

@@ -1232,7 +1232,7 @@ impl ModulePreviews {
                 let mut get = |key: &str| preview_scene_prop(props, key);
                 scene.apply_props(&mut get);
                 let levers = ResponsivenessLevers::from_getter(|key| get(key));
-                let payload = interim_band_payload(audio);
+                let payload = interim_band_payload(audio, frame.beat_phase);
 
                 // `timing.js: createFrameClock` — first frame `dt = 0`, then
                 // clamped elapsed seconds.

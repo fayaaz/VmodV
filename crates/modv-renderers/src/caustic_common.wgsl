@@ -391,6 +391,10 @@ struct SceneParams {
   // Camera view index (0 Observatory, 1-4 the schools, 5-7 the room views).
   view: i32,
   orbitSpeed: f32,
+  // Beat sync (0/1): when set, the observatory orbit ignores `orbitSpeed` and
+  // turns half a column per beat from `beatPhase` (12 columns → 24 beats).
+  syncBpm: f32,
+  beatPhase: f32,
   // Effect amounts (0..1): the upstream `algae` and `particles` settings.
   algae: f32,
   particles: f32,
@@ -1190,7 +1194,14 @@ fn cameraFor(uv: vec2<f32>, sp: SceneParams) -> CameraRay {
   if (sp.view == 0) {
     // The opening orbit: the upstream Observatory cut with the prop-driven
     // auto orbit the controls provide.
-    let orbit = sp.clock * sp.orbitSpeed;
+    var orbit = sp.clock * sp.orbitSpeed;
+    if (sp.syncBpm > 0.5) {
+      // Beat sync: half a column per beat, so a column passes the middle on
+      // every other beat (odd beats centred, even beats between columns) and
+      // one revolution takes 24 beats. At beat 1 the camera sits opposite
+      // column 0 (`orbit = PI`).
+      orbit = PI - PI / 12.0 + sp.beatPhase * (PI / 12.0);
+    }
     ro = vec3<f32>(sin(orbit) * 6.6, 3.15, cos(orbit) * 6.6);
     look = vec3<f32>(0.0, sp.orbY - 0.03, 0.0);
     fov = 48.0;

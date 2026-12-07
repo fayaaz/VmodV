@@ -38,6 +38,7 @@ impl Default for RenderInputs {
                 bass: 0.4,
                 mid: 0.3,
                 treble: 0.2,
+                beat_phase: 0.0,
             },
         }
     }
@@ -221,12 +222,14 @@ mod tests {
             bass: 0.05,
             mid: 0.1,
             treble: 0.2,
+            beat_phase: 0.0,
         };
         let loud = ShaderAudioUniforms {
             kick: true,
             bass: 0.85,
             mid: 0.65,
             treble: 0.45,
+            beat_phase: 0.0,
         };
         let bands_quiet = render_module(
             bands,
@@ -702,12 +705,14 @@ fn caustic_observatory_frames_the_bowl_and_reacts_to_audio() {
         bass: 0.02,
         mid: 0.02,
         treble: 0.02,
+        beat_phase: 0.0,
     };
     let loud_audio = ShaderAudioUniforms {
         kick: true,
         bass: 0.95,
         mid: 0.90,
         treble: 0.80,
+        beat_phase: 0.0,
     };
     let quiet = render_caustic_frame(&device, &queue, width, height, 8.0, quiet_audio);
     let loud = render_caustic_frame(&device, &queue, width, height, 8.0, loud_audio);
@@ -866,6 +871,63 @@ fn caustic_observatory_camera_views_are_distinct() {
         }
         previous = Some(frame);
     }
+}
+
+/// Sync BPM takes the orbit off `Orbit Speed` and onto the beat clock: one
+/// column passes the middle every other beat.
+#[test]
+fn caustic_observatory_sync_bpm_drives_the_orbit() {
+    let Some((device, queue)) = crate::test_gpu::gpu() else {
+        eprintln!("skipping Caustic Observatory sync check: no GPU adapter");
+        return;
+    };
+    let (width, height) = (192u32, 108u32);
+    let audio = |beat_phase: f32| ShaderAudioUniforms {
+        beat_phase,
+        ..ShaderAudioUniforms::default()
+    };
+    let render = |beat_phase: f32, sync: f32, orbit: f32| {
+        render_caustic_frame_with_props(
+            &device,
+            &queue,
+            width,
+            height,
+            8.0,
+            audio(beat_phase),
+            &[
+                ("u_syncBpm", sync),
+                ("u_orbitSpeed", orbit),
+                ("u_view", 0.0),
+            ],
+        )
+    };
+
+    // Ticked: Orbit Speed does nothing.
+    let slow = render(5.0, 1.0, 0.0);
+    let fast = render(5.0, 1.0, 0.9);
+    assert_eq!(
+        slow, fast,
+        "Sync BPM must ignore Orbit Speed while it is ticked"
+    );
+
+    // ...and the beat clock turns the orbit instead.
+    let later = render(6.0, 1.0, 0.0);
+    let changed = changed_fraction(&slow, &later, 8);
+    assert!(
+        changed > 0.2,
+        "the beat clock did not move the orbit ({:.1}% changed)",
+        changed * 100.0
+    );
+
+    // Unticked: Orbit Speed still turns the camera.
+    let idle = render(5.0, 0.0, 0.0);
+    let turning = render(5.0, 0.0, 0.9);
+    let changed = changed_fraction(&idle, &turning, 8);
+    assert!(
+        changed > 0.2,
+        "Orbit Speed stopped working without Sync BPM ({:.1}% changed)",
+        changed * 100.0
+    );
 }
 
 /// The display grading props reach the final image.

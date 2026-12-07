@@ -459,6 +459,9 @@ pub struct FrameInfo {
     pub row_fades: Vec<RowFadeInfo>,
     /// Whole-scene shader transition running this frame, if any.
     pub scene_transition: Option<SceneTransitionInfo>,
+    /// Accumulated musical beats from the live tempo, for beat-synced
+    /// modules. Integrated frame by frame so a tempo change never rewinds it.
+    pub beat_phase: f32,
 }
 
 impl Default for FrameInfo {
@@ -471,6 +474,7 @@ impl Default for FrameInfo {
             shader_fps: MILKDROP_FPS,
             row_fades: Vec::new(),
             scene_transition: None,
+            beat_phase: 0.0,
         }
     }
 }
@@ -487,6 +491,7 @@ impl FrameInfo {
             bass: self.audio.bass,
             mid: self.audio.mid,
             treble: self.audio.treble,
+            beat_phase: self.beat_phase,
         }
     }
 }
@@ -2883,7 +2888,7 @@ impl Compositor {
         // while the instance is borrowed.
         let queue = self.queue.clone();
         let time = frame.time_seconds;
-        let payload = interim_band_payload(&frame.audio);
+        let payload = interim_band_payload(&frame.audio, frame.beat_phase);
         let props = &module.props;
 
         {
@@ -5187,7 +5192,7 @@ pub(crate) const MAX_POINT10_FRAME_SECONDS: f32 = 0.1;
 ///
 /// `wave`/`freq_mag` are the renderer's 1024-sample arrays; the byte spectrum
 /// is the frame's 1024 bins (the analyser sends 512 and the store pads).
-pub(crate) fn interim_band_payload(audio: &AudioFrame) -> BandPayload {
+pub(crate) fn interim_band_payload(audio: &AudioFrame, beat_phase: f32) -> BandPayload {
     BandPayload {
         sample_rate: audio.sample_rate,
         lanes: audio.lanes,
@@ -5200,6 +5205,7 @@ pub(crate) fn interim_band_payload(audio: &AudioFrame) -> BandPayload {
             cells: audio.raw_cells,
         },
         byte_frequency_data: audio.byte_frequency_data.to_vec(),
+        beat_phase,
     }
 }
 
@@ -5238,6 +5244,7 @@ mod tests {
             shader_fps: 60.0,
             row_fades: Vec::new(),
             scene_transition: None,
+            beat_phase: 0.0,
         }
     }
 
@@ -9328,9 +9335,10 @@ void main() {
         audio.wave[1023] = 0.5;
         audio.byte_frequency_data[0] = 200;
 
-        let payload = interim_band_payload(&audio);
+        let payload = interim_band_payload(&audio, 7.25);
 
         assert_eq!(payload.sample_rate, 48_000.0);
+        assert_eq!(payload.beat_phase, 7.25);
         assert_eq!(payload.lanes[0], 0.0);
         assert_eq!(payload.lanes[11], 0.11);
         assert_eq!(payload.cells[0], 0.5);
@@ -9352,7 +9360,8 @@ void main() {
 
     #[test]
     fn silent_audio_payload_is_all_zeroes() {
-        let payload = interim_band_payload(&AudioFrame::default());
+        let payload = interim_band_payload(&AudioFrame::default(), 0.0);
+        assert_eq!(payload.beat_phase, 0.0);
         assert!(payload.lanes.iter().all(|value| *value == 0.0));
         assert!(payload.cells.iter().all(|value| *value == 0.0));
         assert!(payload.wave.iter().all(|value| *value == 0.0));

@@ -84,6 +84,46 @@ impl FramePacer {
     }
 }
 
+/// Tempo used when the store has no usable BPM (`beats.bpm || 120`).
+pub const FALLBACK_BPM: f64 = 120.0;
+
+/// Musical beat phase, accumulated frame by frame from the live tempo.
+///
+/// Every module that syncs to the beat needs a phase that keeps running when
+/// the tempo estimate changes: deriving it as `time * bpm / 60` would make the
+/// phase jump every time the detector refines its BPM (a 1 BPM change after a
+/// minute is already half a beat). Integrating `dt * bpm / 60` instead keeps
+/// the phase continuous, so a checkbox can switch an orbit onto the beat grid
+/// without the visual snapping.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BeatPhase {
+    beats: f64,
+}
+
+impl BeatPhase {
+    /// Advance the phase by `seconds` at `bpm`.
+    ///
+    /// Non-finite or non-positive time steps are ignored; an unusable tempo
+    /// falls back to [`FALLBACK_BPM`] so the phase keeps moving before the
+    /// detector reports.
+    pub fn advance(&mut self, seconds: f64, bpm: f64) {
+        if !seconds.is_finite() || seconds <= 0.0 {
+            return;
+        }
+        let bpm = if bpm.is_finite() && bpm > 0.0 {
+            bpm
+        } else {
+            FALLBACK_BPM
+        };
+        self.beats += seconds * bpm / 60.0;
+    }
+
+    /// Accumulated beats since the app started.
+    pub fn beats(&self) -> f64 {
+        self.beats
+    }
+}
+
 /// Default virtual shader clock rate (frames per second).
 pub const DEFAULT_SHADER_FPS: f64 = 60.0;
 
@@ -328,6 +368,49 @@ mod tests {
         let ticks = clock.advance(0.016);
         assert_eq!(ticks, 1);
         assert_eq!(clock.frame_index(), 1);
+    }
+
+    #[test]
+    fn beat_phase_accumulates_from_the_tempo() {
+        let mut phase = BeatPhase::default();
+        assert_eq!(phase.beats(), 0.0);
+        // One second at 120 BPM is two beats.
+        phase.advance(1.0, 120.0);
+        assert!((phase.beats() - 2.0).abs() < 1e-9, "{}", phase.beats());
+        // Half a second at 60 BPM is half a beat.
+        phase.advance(0.5, 60.0);
+        assert!((phase.beats() - 2.5).abs() < 1e-9, "{}", phase.beats());
+    }
+
+    #[test]
+    fn beat_phase_is_continuous_across_tempo_changes() {
+        // The detector refining 120 -> 121 BPM must not re-scale the elapsed
+        // beats; only the next interval uses the new tempo.
+        let mut phase = BeatPhase::default();
+        phase.advance(60.0, 120.0);
+        let before = phase.beats();
+        phase.advance(0.5, 121.0);
+        assert!(
+            (phase.beats() - (before + 0.5 * 121.0 / 60.0)).abs() < 1e-9,
+            "tempo change rewound the phase: {} -> {}",
+            before,
+            phase.beats()
+        );
+    }
+
+    #[test]
+    fn beat_phase_falls_back_and_ignores_bad_steps() {
+        let mut phase = BeatPhase::default();
+        // No tempo yet: the fallback keeps the beat moving.
+        phase.advance(1.0, 0.0);
+        assert!((phase.beats() - 2.0).abs() < 1e-9);
+        phase.advance(1.0, f64::NAN);
+        assert!((phase.beats() - 4.0).abs() < 1e-9);
+        // Bad time steps are ignored.
+        phase.advance(f64::NAN, 120.0);
+        phase.advance(-1.0, 120.0);
+        phase.advance(0.0, 120.0);
+        assert!((phase.beats() - 4.0).abs() < 1e-9);
     }
 
     #[test]

@@ -102,6 +102,9 @@ pub struct BandPayload {
     pub raw: RawBands,
     /// The byte FFT handed to scenes as `audioData`.
     pub byte_frequency_data: Vec<u8>,
+    /// Accumulated musical beats from the live tempo, for beat-synced
+    /// scenes. Passed through undamped.
+    pub beat_phase: f32,
 }
 
 /// AGC-free band values (`audio-bands.js` payload `raw` field).
@@ -131,6 +134,7 @@ impl BandPayload {
             freq_mag: [0.0; AUDIO_SAMPLES],
             raw: RawBands::default(),
             byte_frequency_data: Vec::new(),
+            beat_phase: 0.0,
         }
     }
 
@@ -159,12 +163,19 @@ impl BandPayload {
             freq_mag,
             raw: RawBands { lanes, cells },
             byte_frequency_data,
+            beat_phase: 0.0,
         }
     }
 
     /// Override the AGC-free twin (the analyser's `raw` field).
     pub fn with_raw(mut self, raw: RawBands) -> Self {
         self.raw = raw;
+        self
+    }
+
+    /// Attach the shared beat clock (`beats`) for beat-synced scenes.
+    pub fn with_beat_phase(mut self, beats: f32) -> Self {
+        self.beat_phase = beats;
         self
     }
 }
@@ -318,6 +329,8 @@ pub struct AudioBridge {
     pub grid: [f32; 16],
     /// Kick envelope.
     pub beat_env: f32,
+    /// Accumulated musical beats from the live tempo.
+    pub beat_phase: f32,
     /// 1024 time-domain samples, lever-clamped to `-1..1`.
     pub wave: [f32; AUDIO_SAMPLES],
     /// Byte form of `wave`, `((v + 1) / 2) * 255` — `dataArray`.
@@ -351,6 +364,7 @@ impl AudioBridge {
             lanes: [0.0; 12],
             grid: [0.0; 16],
             beat_env: 0.0,
+            beat_phase: 0.0,
             wave: [0.0; AUDIO_SAMPLES],
             data_array: [0; AUDIO_SAMPLES],
             freq_mag: [0.0; AUDIO_SAMPLES],
@@ -447,6 +461,7 @@ impl AudioBridge {
         // the AGC payload even when `useAgc` is off (`audioBridge.js:155`).
         let beat = clamp01(payload.beat * band_gain[0]);
         self.beat_env += (beat - self.beat_env) * k;
+        self.beat_phase = payload.beat_phase;
 
         let wave_gain = levers.gain.min(1.0);
         for (index, &sample) in payload.wave.iter().enumerate() {
@@ -779,7 +794,20 @@ mod tests {
                 cells: [0.25; 16],
             },
             byte_frequency_data: Vec::new(),
+            beat_phase: 0.0,
         }
+    }
+
+    #[test]
+    fn carries_the_beat_phase_through_the_bridge() {
+        // The shared beat clock is not an audio band: it must pass through
+        // undamped so a scene can sync an orbit to it.
+        let mut bridge = AudioBridge::new();
+        assert_eq!(bridge.beat_phase, 0.0);
+        let mut payload = make_payload();
+        payload.beat_phase = 12.5;
+        bridge.update(0.1, Some(&payload), &default_levers());
+        assert_eq!(bridge.beat_phase, 12.5);
     }
 
     #[test]

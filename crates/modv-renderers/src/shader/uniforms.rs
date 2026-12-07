@@ -84,14 +84,14 @@
 //! 144     u_bass                     4
 //! 148     u_mid                      4
 //! 152     u_treble                   4
-//! 156     _pad1                      4
+//! 156     u_beat_phase               4    accumulated beats
 //! 160     total
 //! ```
 //!
 //! The WGSL [`SHARED_UNIFORM_WGSL`] struct members sit at exactly these
 //! offsets (WGSL `vec4` is 16-byte aligned, `vec3` is 16-byte aligned with a
 //! 12-byte span, everything else is 4-byte aligned — no implicit padding
-//! anywhere except the explicit `_pad0`/`_pad1` members).
+//! anywhere except the explicit `_pad0` member).
 
 #![forbid(unsafe_code)]
 
@@ -154,8 +154,8 @@ pub struct ShaderUniforms {
     pub u_mid: f32,
     /// AGC-normalised treble band (0..1). `u_treble`.
     pub u_treble: f32,
-    /// Padding to the 16-byte slot boundary. Carries no data.
-    pub _pad1: f32,
+    /// Accumulated musical beats from the live tempo. `u_beat_phase`.
+    pub u_beat_phase: f32,
 }
 
 impl ShaderUniforms {
@@ -220,7 +220,7 @@ struct ShaderUniforms {
   u_bass: f32,
   u_mid: f32,
   u_treble: f32,
-  _pad1: f32,
+  u_beat_phase: f32,
 }
 
 @group(0) @binding(0) var<uniform> u: ShaderUniforms;
@@ -549,6 +549,34 @@ mod tests {
             })
             .expect("ShaderUniforms struct must exist in the WGSL module");
         assert_eq!(struct_type as usize, SHADER_UNIFORMS_BYTES);
+    }
+
+    #[test]
+    fn beat_phase_occupies_the_last_uniform_slot() {
+        // The beat clock replaced the trailing pad, so the block stays 160 B.
+        assert_eq!(std::mem::offset_of!(ShaderUniforms, u_beat_phase), 156);
+
+        let module = naga::front::wgsl::parse_str(SHARED_UNIFORM_WGSL)
+            .expect("SHARED_UNIFORM_WGSL must parse");
+        let struct_type = module
+            .types
+            .iter()
+            .find_map(|(_, ty)| match &ty.inner {
+                naga::TypeInner::Struct { members, span }
+                    if ty.name.as_deref() == Some("ShaderUniforms") =>
+                {
+                    Some((members, *span))
+                }
+                _ => None,
+            })
+            .expect("ShaderUniforms struct must exist in the WGSL module");
+        let (members, span) = struct_type;
+        let member = members
+            .iter()
+            .find(|member| member.name.as_deref() == Some("u_beat_phase"))
+            .expect("the WGSL mirror must declare u_beat_phase");
+        assert_eq!(member.offset, 156);
+        assert_eq!(span as usize, SHADER_UNIFORMS_BYTES);
     }
 
     #[test]

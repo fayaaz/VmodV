@@ -4776,6 +4776,15 @@
           "step": 0.01
         },
         {
+          "name": "u_syncBpm",
+          "label": "Sync BPM",
+          "type": "bool",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 1.0
+        },
+        {
           "name": "u_view",
           "label": "View",
           "type": "float",
@@ -5019,6 +5028,14 @@
           "label": "Orbit Speed",
           "type": "float",
           "default": 0.15000000596046448,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "syncBpm",
+          "label": "Sync BPM",
+          "type": "bool",
+          "default": 0.0,
           "min": 0.0,
           "max": 1.0
         },

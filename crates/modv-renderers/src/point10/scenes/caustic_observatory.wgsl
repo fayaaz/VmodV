@@ -29,8 +29,8 @@ struct Point10CausticUniforms {
   contrast: f32,
   vignette: f32,
   quality: f32,
-  _pad0: f32,
-  _pad1: f32,
+  sync_bpm: f32,
+  beat_phase: f32,
 }
 
 @group(0) @binding(0) var<uniform> pc: Point10CausticUniforms;
@@ -62,6 +62,8 @@ struct Point10CausticUniforms {
   sp.quality = clamp(pc.quality, 0.4, 2.0);
   sp.view = i32(round(clamp(pc.view, 0.0, 7.0)));
   sp.orbitSpeed = pc.orbit_speed;
+  sp.syncBpm = pc.sync_bpm;
+  sp.beatPhase = pc.beat_phase;
   sp.algae = clamp(pc.algae, 0.0, 1.0);
   sp.particles = clamp(pc.particles, 0.0, 1.0);
   sp.exposure = clamp(pc.exposure, 0.05, 4.0);

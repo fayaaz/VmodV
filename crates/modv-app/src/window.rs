@@ -874,6 +874,15 @@ impl WindowedApp {
             compositor.clear_transition_capture();
         }
 
+        // The engine shell has no frame-by-frame beat accumulator; derive the
+        // phase from the clock so beat-synced modules still animate here.
+        let bpm = self.store.bpm();
+        let bpm = if bpm.is_finite() && bpm > 0.0 {
+            bpm
+        } else {
+            crate::pacing::FALLBACK_BPM
+        };
+        let beat_phase = self.start.elapsed().as_secs_f32() * bpm as f32 / 60.0;
         let frame_info = FrameInfo {
             time_seconds: self.start.elapsed().as_secs_f32(),
             frame_index: self.frames_done,
@@ -900,6 +909,7 @@ impl WindowedApp {
                 })
                 .collect(),
             scene_transition,
+            beat_phase,
         };
 
         // 2. Render the state into the compositor's main texture.
