@@ -406,19 +406,32 @@ fn wormhole_renders() {
     );
 }
 
-/// The e2e transparency contract (point10WormholeTransparency.spec.js:95-98):
-/// the point cloud is sparse, so the space between points must leave the
-/// magenta backdrop untouched instead of becoming an opaque bloom veil. The
-/// thresholds are the spec's 5%.
+/// Plane9 Wormhole now clears to opaque black instead of the JS preset's
+/// transparent backdrop: the sparse point cloud sits on a solid black frame and
+/// no pixel lets the layers below through. This is a deliberate divergence from
+/// `point10WormholeTransparency.spec.js`.
 #[test]
-fn wormhole_keeps_the_background_transparent() {
+fn wormhole_renders_on_an_opaque_black_background() {
     let mut scene = crate::point10::scenes::wormhole::Wormhole::new();
+    assert_eq!(scene.clear_alpha(), 1.0);
     let Some(pixels) =
         render_owned_chain_n_frames_with(&mut scene, TRANSPARENCY_SIZE, &loud_payload(), 10)
     else {
         return;
     };
-    assert_transparent_composition(&pixels, 0.05, 0.05);
+
+    let total = pixels.len() / 4;
+    let transparent = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|pixel| pixel[3] != 255)
+        .count();
+    assert_eq!(
+        transparent, 0,
+        "expected an opaque background, but {transparent} of {total} px were not opaque"
+    );
+    assert!(any_lit(&pixels), "Wormhole produced an empty frame");
 }
 
 /// ItIsComingForYou's sprites are 50-60 px, so a 64 px frame is almost all
@@ -707,29 +720,27 @@ fn boxy_renders() {
     );
 }
 
-/// Boxy defines `preserveBloomAlpha` (`Boxy.js:73-86`) and blooms with
-/// `threshold: 0`, so *every* pixel receives bloom. Without the preserve-alpha
-/// combine the additive bloom alpha turns the transparent clear into an opaque
-/// veil and the module's layer alpha is lost. This asserts the layer alpha
-/// survives: the cleared background must still be alpha 0 while the cubes are
-/// opaque.
+/// Boxy now clears to opaque black instead of the transparent backdrop the JS
+/// preset used (`preserveBloomAlpha` existed to protect that transparency).
+/// This asserts the whole frame stays opaque while the cubes still draw: a
+/// deliberate divergence from `point10BoxyTransparency.spec.js`.
 #[test]
-fn boxy_keeps_the_background_transparent() {
+fn boxy_renders_on_an_opaque_black_background() {
     let mut scene = crate::point10::scenes::boxy::Boxy::new();
-    assert_eq!(scene.clear_alpha(), 0.0);
+    assert_eq!(scene.clear_alpha(), 1.0);
 
     let Some(pixels) = render_owned_chain_two_frames(&mut scene, SIZE) else {
         return;
     };
 
     let (transparent, opaque, total) = alpha_counts(&pixels);
-    assert!(
-        transparent > 0,
-        "expected an alpha-0 background, but every pixel was drawn ({total} px)"
+    assert_eq!(
+        transparent, 0,
+        "expected an opaque background, but {transparent} of {total} px stayed transparent"
     );
     assert!(
         opaque > 0,
-        "expected opaque cubes, but none reached alpha 255"
+        "expected the cubes to draw, but no pixel reached alpha 255"
     );
 }
 

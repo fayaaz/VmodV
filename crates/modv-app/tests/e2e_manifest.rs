@@ -19,8 +19,8 @@ use serde_json::Value;
 
 const MANIFEST: &str = include_str!("../../../tests/e2e-rust/parity.json");
 const EXPECTED_TESTS: usize = 146;
-const EXPECTED_COVERED: usize = 136;
-const EXPECTED_WAIVED: usize = 10;
+const EXPECTED_COVERED: usize = 134;
+const EXPECTED_WAIVED: usize = 12;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

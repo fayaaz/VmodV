@@ -55,9 +55,10 @@ editing defaults:
 - Audio links and tweens should smooth the visual response. Beat-synced effects
   need restrained alpha/period values rather than hard full-frame flashes.
 - Deliberately background-free Point10 visuals must composite over lower rows.
-  Water Ripple, Wormhole, Attractor Particles and the Chromatic Line/Wave
-  variants follow this rule; full-frame artwork such as Square Tunnel, Light
-  Tunnel and The Cave can remain opaque.
+  Water Ripple, Attractor Particles and the Chromatic Line/Wave variants follow
+  this rule; full-frame artwork such as Square Tunnel, Light Tunnel and The Cave
+  can remain opaque. Plane9 Wormhole and Plane9 Boxy clear to opaque black, so
+  they always sit on their own solid backdrop.
 - Do not use webcams in seeded defaults. Users choose their own capture devices.
 
 ## Historical defaults batches

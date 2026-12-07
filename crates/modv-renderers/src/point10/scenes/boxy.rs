@@ -28,8 +28,8 @@
 //!   origin looking down -z;
 //! * the render chain (`:346-369`): RenderPass → `preserveBloomAlpha`'d
 //!   Plane9 `Bloom` node (`Radius 5, Threshold 0, ThresholdSmoothness 0.5,
-//!   Intensity 1, Antiflicker false`) → OutputPass, `NoToneMapping`, clear
-//!   alpha 0;
+//!   Intensity 1, Antiflicker false`) → OutputPass, `NoToneMapping`, opaque
+//!   black clear (`CLEAR_ALPHA = 1`);
 //! * the prop binder (`sceneProps.js:363-368`): `scrollScale = scrollSpeed`,
 //!   `glowScale = glow`, `roughnessFloor = roughness`.
 //!
@@ -38,9 +38,8 @@
 //! Boxy *defines* the helper (`:73-86`), and every Point10 scene that blooms
 //! with `threshold: 0` imports it (Wormhole, ColorCube). The additive bloom
 //! combine also adds the bloom RGB into the destination alpha; with
-//! `threshold: 0` every pixel receives bloom, so the transparent clear would
-//! become an opaque veil and the module's layer alpha would be lost. The helper
-//! rewrites the bloom blend to
+//! `threshold: 0` every pixel receives bloom, so the helper rewrites the bloom
+//! blend to
 //!
 //! ```text
 //! colour: Add, src = ONE,       dst = ONE      // bloom RGB is added
@@ -49,9 +48,11 @@
 //!
 //! and the port is [`Composer::set_preserve_bloom_alpha(true)`](crate::point10::postfx::Composer::set_preserve_bloom_alpha),
 //! whose combine entry point is `fs_preserve_alpha` (`base.rgb + bloom.rgb`,
-//! `base.a`). `scene_tests::boxy_keeps_the_background_transparent` renders two
-//! frames and asserts both an alpha-0 background and opaque cubes, so the
-//! module's layer alpha is covered by a lavapipe test.
+//! `base.a`). With the port's opaque black clear that keeps the whole frame
+//! opaque instead of letting the additive bloom alpha overshoot.
+//! `scene_tests::boxy_renders_on_an_opaque_black_background` renders two frames
+//! and asserts an opaque background with drawn cubes, so the contract is
+//! covered by a lavapipe test.
 //!
 //! # Replaced three.js machinery
 //!
@@ -126,8 +127,11 @@ pub const BLOOM_THRESHOLD: f32 = 0.0;
 /// Plane9 `Bloom` node `ThresholdSmoothness`.
 pub const BLOOM_SMOOTHNESS: f32 = 0.5;
 
-/// `CLEAR_ALPHA` — Boxy composites transparently over whatever is behind it.
-pub const CLEAR_ALPHA: f64 = 0.0;
+/// Destination alpha the scene clears to.
+///
+/// The JS preset clears transparent and relies on `preserveBloomAlpha`; this
+/// port deliberately presents an opaque black backdrop instead.
+pub const CLEAR_ALPHA: f64 = 1.0;
 
 /// `ROUGHNESS_FLOOR` (`Expression1`'s `In2 = (0.3, 0, 0)`).
 pub const ROUGHNESS_FLOOR: f32 = 0.3;
@@ -297,7 +301,8 @@ impl Boxy {
         self.in2
     }
 
-    /// The destination alpha the scene clears to (`CLEAR_ALPHA = 0`).
+    /// The destination alpha the scene clears to (`CLEAR_ALPHA = 1`, opaque
+    /// black).
     pub fn clear_alpha(&self) -> f64 {
         CLEAR_ALPHA
     }
@@ -644,7 +649,7 @@ impl Point10Scene for Boxy {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -851,8 +856,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
   }
   c = simple_fog(c, length(in.view_dir), 0.3);
   c = c * p9_smoothstep(0.0, 1.0, -in.w_pos.z);
-  // `vec4(c, 1.0)` in the JS; the clear alpha 0 is what keeps the background
-  // transparent, and `preserveBloomAlpha` keeps it that way through the bloom.
+  // `vec4(c, 1.0)` in the JS; the opaque black clear keeps the space between
+  // cubes black, and `preserveBloomAlpha` holds that alpha through the bloom.
   return vec4<f32>(c, 1.0);
 }
 "#;
@@ -918,9 +923,11 @@ mod tests {
     }
 
     #[test]
-    fn clears_to_a_fully_transparent_background() {
-        assert_eq!(CLEAR_ALPHA, 0.0);
-        assert_eq!(Boxy::new().clear_alpha(), 0.0);
+    fn clears_to_an_opaque_black_background() {
+        // Deliberate divergence from the JS preset: the scene presents an
+        // opaque black backdrop instead of a transparent one.
+        assert_eq!(CLEAR_ALPHA, 1.0);
+        assert_eq!(Boxy::new().clear_alpha(), 1.0);
     }
 
     #[test]

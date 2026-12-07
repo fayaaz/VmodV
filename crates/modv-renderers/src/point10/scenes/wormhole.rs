@@ -18,12 +18,13 @@
 //!   spiral `nv.xy`, `nv.z = fract(d + gIn1.z * 0.5 + gIn3.x) * 20 - 20`,
 //!   `pos = (nv.xy * 2, nv.z * 1.5)`, `gl_PointSize = 5`, the HSV-ramp colour
 //!   `* 0.25` and the three alpha fades;
-//! * the additive `ONE/ONE` blending with `transparent: true` and the
-//!   transparent clear (`CLEAR_ALPHA = 0`, `:48-53`);
+//! * the additive `ONE/ONE` blending with `transparent: true` and the JS clear
+//!   (`CLEAR_ALPHA = 0`, `:48-53`) — the port clears to opaque black instead
+//!   (see the Deviations section);
 //! * `gl_FragColor = (saturate(mask * vDiffuse.rgb) * vDiffuse.a,
 //!   saturate(mask * vDiffuse.a))` with `mask = smoothstep(1.0, 0.9,
-//!   length(p))` (`:125-141`) — the point's own alpha reaches the frame, so the
-//!   empty space around the points stays transparent;
+//!   length(p))` (`:125-141`) — the point's own alpha reaches the frame, but
+//!   the opaque clear keeps the empty space around the points black;
 //! * the camera (`CAMERA = { fov: 60, near: 0.01, far: 50 }`, position at the
 //!   origin looking down -z) and the preset bloom (`strength: 0.1, radius:
 //!   0.85, threshold: 0`) with ACES tone mapping (`:178-201`);
@@ -45,13 +46,13 @@
 //! alpha:  Add, srcAlpha = ZERO,  dstAlpha = ONE    // destination alpha wins
 //! ```
 //!
-//! Bloom `threshold: 0` means every pixel receives bloom; without this the
-//! additive alpha would turn the transparent clear into an opaque veil and the
-//! module would stop compositing over the layers below. In Rust the composite
-//! is [`crate::point10::postfx::Composer`]'s combine pass, so the port calls
+//! Bloom `threshold: 0` means every pixel receives bloom; the helper keeps the
+//! destination alpha instead of letting the additive bloom alpha push it past
+//! one. The port still calls
 //! [`Composer::set_preserve_bloom_alpha(true)`](crate::point10::postfx::Composer::set_preserve_bloom_alpha)
-//! which selects the `fs_preserve_alpha` entry point (`base.rgb + bloom.rgb`,
-//! `base.a`). The arithmetic is identical to the JS blend state.
+//! for parity, which selects the `fs_preserve_alpha` entry point
+//! (`base.rgb + bloom.rgb`, `base.a`); with the opaque clear that keeps the
+//! whole frame opaque. The arithmetic is identical to the JS blend state.
 //!
 //! # Replaced three.js machinery
 //!
@@ -65,6 +66,9 @@
 //!
 //! # Deviations
 //!
+//! * **Opaque background.** The JS clears transparent (`:48-53`) so the sparse
+//!   cloud composites over the layers below; this port clears to opaque black
+//!   (`CLEAR_ALPHA = 1`) so the tunnel always sits on a solid black backdrop.
 //! * `gl_PointSize` is in device pixels and the JS never attenuates it, so the
 //!   billboards are a constant 5 px — same as the point sprites.
 //! * WebGL clamps `gl_PointSize` to the implementation's point-size range;
@@ -93,9 +97,12 @@ pub const POINT_SIZE: f32 = 5.0;
 pub const POINT_DIST: f32 = 300.0;
 /// `Wormhole.js: export const SPEED = 0.5`.
 pub const SPEED: f32 = 0.5;
-/// `Wormhole.js: export const CLEAR_ALPHA = 0` — the point cloud is sparse, so
-/// empty space stays transparent and the scene composites over the layers below.
-pub const CLEAR_ALPHA: f64 = 0.0;
+/// Destination alpha the scene clears to.
+///
+/// The JS preset clears transparent (`Wormhole.js:48-53`
+/// `setClearColor(0x000000, 0)`); this port deliberately presents an opaque
+/// black backdrop instead so the tunnel never composites onto the layers below.
+pub const CLEAR_ALPHA: f64 = 1.0;
 
 /// `Wormhole.js: export const BLOOM.strength`.
 pub const BLOOM_STRENGTH: f32 = 0.1;
@@ -259,8 +266,8 @@ impl Wormhole {
 
     /// The destination alpha the scene clears to.
     ///
-    /// `applyWormholeClear(renderer)` (`:50-53`) is `setClearColor(0x000000, 0)`;
-    /// the Rust equivalent is the render pass's `LoadOp::Clear` alpha.
+    /// `applyWormholeClear(renderer)` (`:50-53`) is `setClearColor(0x000000, 0)`
+    /// in the JS; the port clears to opaque black (`CLEAR_ALPHA = 1`) instead.
     pub fn clear_alpha(&self) -> f64 {
         CLEAR_ALPHA
     }
@@ -433,7 +440,7 @@ impl Point10Scene for Wormhole {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -631,10 +638,11 @@ mod tests {
     }
 
     #[test]
-    fn clears_to_a_fully_transparent_background() {
-        // `applyWormholeClear(renderer) -> setClearColor(0x000000, 0)`
-        assert_eq!(CLEAR_ALPHA, 0.0);
-        assert_eq!(Wormhole::new().clear_alpha(), 0.0);
+    fn clears_to_an_opaque_black_background() {
+        // Deliberate divergence from `applyWormholeClear(renderer)`: the scene
+        // presents an opaque black backdrop instead of a transparent one.
+        assert_eq!(CLEAR_ALPHA, 1.0);
+        assert_eq!(Wormhole::new().clear_alpha(), 1.0);
     }
 
     #[test]

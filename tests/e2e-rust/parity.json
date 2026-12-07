@@ -569,12 +569,8 @@
       "tests": [
         {
           "name": "Point10 Boxy renders on a transparent background",
-          "status": "covered",
-          "rust": [
-            "crates/modv-renderers/src/point10/scene_tests.rs:boxy_keeps_the_background_transparent",
-            "crates/modv-render/src/graph_tests.rs:normal_source_over_alpha"
-          ],
-          "notes": ""
+          "status": "waived",
+          "notes": "Deliberate divergence: Plane9 Boxy now clears to opaque black so the cubes always sit on a solid backdrop instead of compositing over the rows below. The opaque-black contract is asserted by crates/modv-renderers/src/point10/scene_tests.rs:boxy_renders_on_an_opaque_black_background (and crates/modv-render/src/graph_tests.rs:normal_source_over_alpha still covers source-over alpha blending)."
         }
       ]
     },
@@ -608,7 +604,7 @@
           "rust": [
             "crates/modv-app/src/module_registry.rs:module_registry_matches_the_legacy_manifest",
             "crates/modv-app/src/module_registry.rs:registered_module_count_matches_the_parity_baseline",
-            "crates/modv-renderers/src/shader/modules/mod.rs:module_count_is_34"
+            "crates/modv-renderers/src/shader/modules/mod.rs:module_count_is_35"
           ],
           "notes": ""
         }
@@ -738,11 +734,8 @@
       "tests": [
         {
           "name": "Point10 Wormhole renders on a transparent background",
-          "status": "covered",
-          "rust": [
-            "crates/modv-renderers/src/point10/scene_tests.rs:wormhole_keeps_the_background_transparent"
-          ],
-          "notes": ""
+          "status": "waived",
+          "notes": "Deliberate divergence: Plane9 Wormhole now clears to opaque black, so the sparse point cloud no longer leaves a transparent backdrop. The opaque-black contract is asserted by crates/modv-renderers/src/point10/scene_tests.rs:wormhole_renders_on_an_opaque_black_background."
         }
       ]
     },
