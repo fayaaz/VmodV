@@ -1171,7 +1171,6 @@ fn plane9_rename_preserves_aliases_loading_parity_and_licences() {
         "Hollow Cube Layers",
         "Hollow Cube Blur",
         "Glyph Rain",
-        "Caustic Observatory",
     ];
 
     let mut failures = Vec::new();

@@ -4945,6 +4945,224 @@
       }
     },
     {
+      "id": "caustic-observatory-3d",
+      "name": "Caustic Observatory 3D",
+      "kind": "point10",
+      "category": "3d-scenes",
+      "author": "Point10",
+      "version": "1.0.0",
+      "description": null,
+      "audioFeatures": [
+        "bass",
+        "mid",
+        "treble"
+      ],
+      "props": [
+        {
+          "name": "gain",
+          "label": "Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "smoothing",
+          "label": "Smoothing",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "bassGain",
+          "label": "Bass Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "midGain",
+          "label": "Mid Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "trebleGain",
+          "label": "Treble Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "useAgc",
+          "label": "Auto Gain (AGC)",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "speed",
+          "label": "Speed",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "orbitSpeed",
+          "label": "Orbit Speed",
+          "type": "float",
+          "default": 0.15000000596046448,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "view",
+          "label": "View",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 7.0
+        },
+        {
+          "name": "waves",
+          "label": "Wave Height",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "caustics",
+          "label": "Caustic Light",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "glow",
+          "label": "Bowl Glow",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "dispersion",
+          "label": "Dispersion",
+          "type": "float",
+          "default": 0.800000011920929,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "glassThickness",
+          "label": "Glass Thickness",
+          "type": "float",
+          "default": 0.1599999964237213,
+          "min": 0.019999999552965164,
+          "max": 0.5
+        },
+        {
+          "name": "reflections",
+          "label": "Stone Sheen",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "shafts",
+          "label": "Light Shafts",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "algae",
+          "label": "Algae",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "particles",
+          "label": "Particles",
+          "type": "float",
+          "default": 0.800000011920929,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "exposure",
+          "label": "Exposure",
+          "type": "float",
+          "default": 1.5,
+          "min": 0.10000000149011612,
+          "max": 3.0
+        },
+        {
+          "name": "temperature",
+          "label": "Temperature",
+          "type": "float",
+          "default": 0.25,
+          "min": -1.0,
+          "max": 1.0
+        },
+        {
+          "name": "tint",
+          "label": "Tint",
+          "type": "float",
+          "default": 0.0,
+          "min": -1.0,
+          "max": 1.0
+        },
+        {
+          "name": "saturation",
+          "label": "Saturation",
+          "type": "float",
+          "default": 1.149999976158142,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "contrast",
+          "label": "Contrast",
+          "type": "float",
+          "default": 1.5,
+          "min": 0.5,
+          "max": 2.0
+        },
+        {
+          "name": "vignette",
+          "label": "Vignette",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "quality",
+          "label": "Quality",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.4000000059604645,
+          "max": 2.0
+        }
+      ],
+      "source": null,
+      "preview": null
+    },
+    {
       "id": "channel-slide",
       "name": "Channel Slide",
       "kind": "isf",
@@ -23593,224 +23811,6 @@
         "kind": "shader",
         "sharedUniformBytes": 160
       }
-    },
-    {
-      "id": "point10-caustic-observatory",
-      "name": "Point10 Caustic Observatory",
-      "kind": "point10",
-      "category": "3d-scenes",
-      "author": "Point10",
-      "version": "1.0.0",
-      "description": null,
-      "audioFeatures": [
-        "bass",
-        "mid",
-        "treble"
-      ],
-      "props": [
-        {
-          "name": "gain",
-          "label": "Gain",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.0,
-          "max": 4.0
-        },
-        {
-          "name": "smoothing",
-          "label": "Smoothing",
-          "type": "float",
-          "default": 0.0,
-          "min": 0.0,
-          "max": 1.0
-        },
-        {
-          "name": "bassGain",
-          "label": "Bass Gain",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.0,
-          "max": 4.0
-        },
-        {
-          "name": "midGain",
-          "label": "Mid Gain",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.0,
-          "max": 4.0
-        },
-        {
-          "name": "trebleGain",
-          "label": "Treble Gain",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.0,
-          "max": 4.0
-        },
-        {
-          "name": "useAgc",
-          "label": "Auto Gain (AGC)",
-          "type": "bool",
-          "default": 1.0,
-          "min": 0.0,
-          "max": 1.0
-        },
-        {
-          "name": "speed",
-          "label": "Speed",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.0,
-          "max": 3.0
-        },
-        {
-          "name": "orbitSpeed",
-          "label": "Orbit Speed",
-          "type": "float",
-          "default": 0.15000000596046448,
-          "min": 0.0,
-          "max": 1.0
-        },
-        {
-          "name": "view",
-          "label": "View",
-          "type": "float",
-          "default": 0.0,
-          "min": 0.0,
-          "max": 7.0
-        },
-        {
-          "name": "waves",
-          "label": "Wave Height",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.0,
-          "max": 2.0
-        },
-        {
-          "name": "caustics",
-          "label": "Caustic Light",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.0,
-          "max": 2.0
-        },
-        {
-          "name": "glow",
-          "label": "Bowl Glow",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.0,
-          "max": 3.0
-        },
-        {
-          "name": "dispersion",
-          "label": "Dispersion",
-          "type": "float",
-          "default": 0.800000011920929,
-          "min": 0.0,
-          "max": 2.0
-        },
-        {
-          "name": "glassThickness",
-          "label": "Glass Thickness",
-          "type": "float",
-          "default": 0.1599999964237213,
-          "min": 0.019999999552965164,
-          "max": 0.5
-        },
-        {
-          "name": "reflections",
-          "label": "Stone Sheen",
-          "type": "float",
-          "default": 0.5,
-          "min": 0.0,
-          "max": 1.0
-        },
-        {
-          "name": "shafts",
-          "label": "Light Shafts",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.0,
-          "max": 2.0
-        },
-        {
-          "name": "algae",
-          "label": "Algae",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.0,
-          "max": 1.0
-        },
-        {
-          "name": "particles",
-          "label": "Particles",
-          "type": "float",
-          "default": 0.800000011920929,
-          "min": 0.0,
-          "max": 1.0
-        },
-        {
-          "name": "exposure",
-          "label": "Exposure",
-          "type": "float",
-          "default": 1.5,
-          "min": 0.10000000149011612,
-          "max": 3.0
-        },
-        {
-          "name": "temperature",
-          "label": "Temperature",
-          "type": "float",
-          "default": 0.25,
-          "min": -1.0,
-          "max": 1.0
-        },
-        {
-          "name": "tint",
-          "label": "Tint",
-          "type": "float",
-          "default": 0.0,
-          "min": -1.0,
-          "max": 1.0
-        },
-        {
-          "name": "saturation",
-          "label": "Saturation",
-          "type": "float",
-          "default": 1.149999976158142,
-          "min": 0.0,
-          "max": 2.0
-        },
-        {
-          "name": "contrast",
-          "label": "Contrast",
-          "type": "float",
-          "default": 1.5,
-          "min": 0.5,
-          "max": 2.0
-        },
-        {
-          "name": "vignette",
-          "label": "Vignette",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.0,
-          "max": 2.0
-        },
-        {
-          "name": "quality",
-          "label": "Quality",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.4000000059604645,
-          "max": 2.0
-        }
-      ],
-      "source": null,
-      "preview": null
     },
     {
       "id": "point10-chromatic-line",

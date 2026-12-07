@@ -1,4 +1,4 @@
-// Point10 Caustic Observatory entry point. The scene body is shared with the
+// Caustic Observatory 3D entry point. The scene body is shared with the
 // portable `Caustic Observatory` shader (caustic_common.wgsl, concatenated in
 // front of this file); this file only declares the scene's own uniform block
 // and hands linear HDR to the Composer (UnrealBloom + ACES + sRGB).

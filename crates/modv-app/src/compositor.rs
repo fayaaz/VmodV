@@ -7395,7 +7395,7 @@ void main() {
         let mut compositor = Compositor::new(&engine.device, &engine.queue);
         compositor.resize(POINT10_SIZE, POINT10_SIZE);
 
-        let state = point10_state("Point10 Caustic Observatory", json!({}));
+        let state = point10_state("Caustic Observatory 3D", json!({}));
         render_two_frames(&mut compositor, &state);
 
         let pixels = compositor.read_main_rgba8().expect("main reads back");

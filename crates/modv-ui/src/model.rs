@@ -4380,7 +4380,7 @@ mod tests {
             check(name, "MIT", &[ncsa]);
         }
         check("Point10 Glyph Rain", "MIT", &[ncsa]);
-        check("Point10 Caustic Observatory", "MIT", &[ncsa]);
+        check("Caustic Observatory 3D", "MIT", &[ncsa]);
 
         // Original visuals made for Point10 (VmodV's MIT licence).
         for name in [

@@ -444,7 +444,7 @@ pub enum Point10SceneKind {
     GravitySpectrum(GravitySpectrum),
     /// `Point10 Glyph Rain` (`scenes/glyph_rain.rs`) — VmodV-only effect.
     GlyphRain(GlyphRain),
-    /// `Point10 Caustic Observatory` (`scenes/caustic_observatory.rs`).
+    /// `Caustic Observatory 3D` (`scenes/caustic_observatory.rs`).
     CausticObservatory(CausticObservatory),
 }
 
@@ -536,7 +536,7 @@ impl Point10SceneKind {
             "Plane9 Waves of Sin" => Self::WavesOfSin(WavesOfSin::new()),
             "Plane9 Gravity Spectrum" => Self::GravitySpectrum(GravitySpectrum::new()),
             "Point10 Glyph Rain" => Self::GlyphRain(GlyphRain::new()),
-            "Point10 Caustic Observatory" => Self::CausticObservatory(CausticObservatory::new()),
+            "Caustic Observatory 3D" => Self::CausticObservatory(CausticObservatory::new()),
             _ => return None,
         })
     }
@@ -3127,7 +3127,7 @@ mod tests {
                 "Plane9 Cloud Flight",
                 "Plane9 Spiky",
                 "Plane9 Evil Box",
-                "Point10 Caustic Observatory",
+                "Caustic Observatory 3D",
                 "Plane9 Music Waves",
                 "Plane9 Hypno Toad",
                 "Plane9 Cell Culture",
@@ -3185,6 +3185,7 @@ mod tests {
         assert_eq!(category("Point10 Spiral Particles"), "3d-scenes");
         assert_eq!(category("Point10 Sun"), "3d-scenes");
         assert_eq!(category("Point10 Earth"), "3d-scenes");
+        assert_eq!(category("Caustic Observatory 3D"), "3d-scenes");
     }
 
     #[test]

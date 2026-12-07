@@ -306,13 +306,23 @@ fn canonical_alias_in<'a>(name: &str, canonical_names: &'a [&'a str]) -> Option<
     })
 }
 
+/// Registry renames outside the Plane9 batch: the Caustic Observatory scene
+/// was first registered as `Point10 Caustic Observatory` before it became a
+/// native VmodV scene. Saved Scenes and presets still carry the old string.
+pub const RENAMED_SCENE_ALIASES: &[(&str, &str)] =
+    &[("Point10 Caustic Observatory", "Caustic Observatory 3D")];
+
 /// Resolve a historical `Point10 <Name>` registry reference to its canonical
 /// `Plane9 <Name>` name.
 ///
 /// Returns `None` when `name` is not one of the Plane9 roster (either already
 /// canonical, or a Point10 scene that kept its name).
 pub fn canonical_scene_name(name: &str) -> Option<&'static str> {
-    canonical_alias_in(name, PLANE9_SCENE_NAMES)
+    RENAMED_SCENE_ALIASES
+        .iter()
+        .find(|(legacy, _)| *legacy == name)
+        .map(|(_, canonical)| *canonical)
+        .or_else(|| canonical_alias_in(name, PLANE9_SCENE_NAMES))
 }
 
 /// The canonical registry name for `name`, resolving legacy aliases.
@@ -1056,7 +1066,7 @@ mod tests {
         assert_eq!(scenes[46].name(), "Plane9 Cloud Flight");
         assert_eq!(scenes[47].name(), "Plane9 Spiky");
         assert_eq!(scenes[48].name(), "Plane9 Evil Box");
-        assert_eq!(scenes[49].name(), "Point10 Caustic Observatory");
+        assert_eq!(scenes[49].name(), "Caustic Observatory 3D");
         assert_eq!(scenes[50].name(), "Plane9 Music Waves");
         assert_eq!(scenes[51].name(), "Plane9 Hypno Toad");
         assert_eq!(scenes[52].name(), "Plane9 Cell Culture");
@@ -1096,6 +1106,25 @@ mod tests {
             assert_eq!(meta.module_type, "2d");
             assert_eq!(meta.audio_features, &["bass", "mid", "treble"]);
         }
+    }
+
+    #[test]
+    fn caustic_observatory_alias_resolves_to_the_native_name() {
+        assert_eq!(
+            canonical_scene_name("Point10 Caustic Observatory"),
+            Some("Caustic Observatory 3D")
+        );
+        assert_eq!(
+            resolve_scene_name("Point10 Caustic Observatory"),
+            "Caustic Observatory 3D"
+        );
+        assert_eq!(canonical_scene_name("Caustic Observatory 3D"), None);
+        assert!(
+            all_scenes()
+                .iter()
+                .any(|scene| scene.name() == "Caustic Observatory 3D"),
+            "the native Caustic Observatory scene must be registered"
+        );
     }
 
     #[test]

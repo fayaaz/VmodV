@@ -349,7 +349,7 @@ fn dump_caustic_observatory_point10_frame() {
     payload.lanes[1] = 0.3;
     payload.lanes[2] = 0.2;
     let Some(bytes) = render_owned_chain_two_frames_with(&mut scene, width, &payload) else {
-        eprintln!("skipping Point10 Caustic Observatory frame: no GPU adapter");
+        eprintln!("skipping Caustic Observatory 3D frame: no GPU adapter");
         return;
     };
     std::fs::create_dir_all(&directory).expect("the output directory is created");

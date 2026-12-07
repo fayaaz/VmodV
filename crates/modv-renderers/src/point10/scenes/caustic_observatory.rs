@@ -1,4 +1,4 @@
-//! Point10 Caustic Observatory — the multi-pass, HDR version of mrdoob's
+//! Caustic Observatory 3D — the multi-pass, HDR version of mrdoob's
 //! MIT-licensed Codevember 2026 / 10 "Caustic".
 //!
 //! The portable shader module ([`crate::shader::modules`]) carries the same
@@ -20,7 +20,7 @@ use crate::point10::{
 };
 
 /// Registry name.
-pub const NAME: &str = "Point10 Caustic Observatory";
+pub const NAME: &str = "Caustic Observatory 3D";
 
 /// The scene's own controls, after the six responsiveness levers.
 pub const CAUSTIC_PROPS: &[SceneProp] = &[
@@ -156,7 +156,7 @@ struct CausticGpu {
     composer: Composer,
 }
 
-/// The Point10 Caustic Observatory scene.
+/// The Caustic Observatory 3D scene.
 pub struct CausticObservatory {
     time: f32,
     bass: f32,
