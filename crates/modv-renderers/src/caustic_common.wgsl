@@ -729,9 +729,13 @@ fn skyAbove(d: vec3<f32>, sp: SceneParams) -> vec3<f32> {
 }
 
 fn applyFog(col: vec3<f32>, dist: f32) -> vec3<f32> {
-  let fogCol = vec3<f32>(0.035, 0.17, 0.21);
-  let f = 1.0 - exp(-pow(max(dist - 4.5, 0.0) * 0.09, 2.0));
-  return mix(col, fogCol, f * 0.85);
+  // `post-processing.js`: water absorption along the sightline, then an
+  // exponential-squared blend to the fog colour (haze 1.5, start 4.5).
+  let haze = 1.5;
+  let fogColor = vec3<f32>(0.161, 0.337, 0.380); // #295661
+  let absorb = exp(-vec3<f32>(0.018, 0.008, 0.004) * dist * haze);
+  let transmission = exp(-pow(max(dist - 4.5, 0.0) * haze * 0.06, 2.0));
+  return mix(fogColor, col * absorb, transmission);
 }
 
 // ---------------------------------------------------------------------------
@@ -1350,33 +1354,56 @@ fn shaftVolume(ro: vec3<f32>, rd: vec3<f32>, sceneDist: f32, sp: SceneParams) ->
   if (sp.shafts <= 0.001) {
     return vec3<f32>(0.0);
   }
-  // Midpoint integration of the upstream volume: cone envelope around the
-  // aperture, caustic-pattern modulation, point-light falloff, Henyey-Greenstein
-  // phase and per-channel extinction.
-  let steps = 16;
-  let end = min(sceneDist, 30.0);
-  let step = end / f32(steps);
+  // `light-shafts.js`: a directly lit water volume under the aperture.
+  // Strength 0.64, width 4 and haze 1.5 are the upstream defaults.
+  let width = 4.0;
+  let haze = 1.5;
+  let tint = vec3<f32>(0.396, 0.867, 0.922); // #65ddeb
+  let sunColor = vec3<f32>(1.0, 0.941, 0.859); // #fff0db
+  // The scatter takes the sun's luminance through the shaft tint.
+  let scatteredColor = tint * dot(sunColor, LUMA) / max(dot(tint, LUMA), 0.0001);
+
+  // Intersect the volume box: xz in +/-4.5*width, y in [0.6, WATER_Y].
+  let clampedDir = max(abs(rd), vec3<f32>(0.00001));
+  let safe = select(-clampedDir, clampedDir, rd >= vec3<f32>(0.0));
+  let low = (vec3<f32>(-4.5 * width, 0.6, -4.5 * width) - ro) / safe;
+  let high = (vec3<f32>(4.5 * width, WATER_Y, 4.5 * width) - ro) / safe;
+  let entry = min(low, high);
+  let exit = max(low, high);
+  let start = max(max(entry.x, entry.y), max(entry.z, 0.0));
+  let finish = min(min(exit.x, exit.y), min(exit.z, min(sceneDist, 30.0)));
+  let steps = 32;
+  let step = max(finish - start, 0.0) / f32(steps);
+  if (step <= 0.0) {
+    return vec3<f32>(0.0);
+  }
   var sum = vec3<f32>(0.0);
   for (var i: i32 = 0; i < steps; i = i + 1) {
-    let travel = (f32(i) + 0.5) * step;
+    let travel = start + (f32(i) + 0.5) * step;
     let p = ro + rd * travel;
-    let below = max(WATER_Y - p.y, 0.0);
-    let spread = (below * 0.3 + 1.0) * 3.6;
+    let below = WATER_Y - p.y;
+    let spread = (below * 0.3 + 1.0) * width;
     let aperture = p.xz / spread;
     let envelope = exp(-dot(aperture, aperture) * 1.6);
-    let pattern = clamp(causticField(p.xz * 0.7, sp) * 0.5, 0.08, 2.5);
-    let toLight = vec3<f32>(0.0, 8.5, 0.0) - p;
-    let lightDistance = length(toLight);
-    let L = toLight / max(lightDistance, 0.001);
-    let cosine = dot(rd, -L);
+    // The water photon map lookup, in cone space (the mip-6 caustic cell).
+    let pattern = clamp(
+      (causticField(aperture * 3.9, sp) - 0.17) * 5.0,
+      0.0,
+      2.5,
+    ) + 0.08;
+    let fromLight = p - vec3<f32>(0.0, 8.5, 0.0);
+    let lightDistance = length(fromLight);
+    let L = -fromLight / max(lightDistance, 0.0001);
+    let visibility = sphereShadow(p, L, sp.orbY);
+    let cosine = dot(rd, L);
     let phase = pow(1.2025 - cosine * 0.9, -1.5) * 0.8;
-    let extinction = exp(-vec3<f32>(0.08, 0.025, 0.015) * below);
-    let cameraTransmission = exp(-pow(max(travel - 4.5, 0.0) * 0.09, 2.0));
+    let extinction = exp(-vec3<f32>(0.08, 0.025, 0.015) * below * haze);
+    let cameraTransmission = exp(-pow(max(travel - 4.5, 0.0) * haze * 0.06, 2.0));
     let irradiance = 260.0 / max(lightDistance * lightDistance * 12.566, 1.0);
-    sum = sum + extinction * vec3<f32>(0.20, 0.62, 0.72) * irradiance
-      * envelope * pattern * phase * cameraTransmission * step;
+    sum = sum + extinction * scatteredColor * irradiance * envelope * pattern
+      * visibility * phase * cameraTransmission * haze * 0.18 * step;
   }
-  return sum * 2.2 * sp.shafts * sp.glow * (0.6 + 0.4 * sp.bass);
+  return sum * 0.64 * sp.shafts;
 }
 
 // ---------------------------------------------------------------------------
