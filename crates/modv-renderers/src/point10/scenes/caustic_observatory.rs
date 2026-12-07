@@ -419,7 +419,8 @@ impl Point10Scene for CausticObservatory {
     }
 
     fn meta(&self) -> SceneMeta {
-        SceneMeta::for_scene(NAME, "3d-scenes")
+        // The upstream experiment is mrdoob's Codevember 2026 / 10 "Caustic".
+        SceneMeta::for_scene_with_author(NAME, "mrdoob", "3d-scenes")
     }
 }
 

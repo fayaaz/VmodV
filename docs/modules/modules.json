@@ -4949,7 +4949,7 @@
       "name": "Caustic Observatory 3D",
       "kind": "point10",
       "category": "3d-scenes",
-      "author": "Point10",
+      "author": "mrdoob",
       "version": "1.0.0",
       "description": null,
       "audioFeatures": [

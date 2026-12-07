@@ -645,8 +645,8 @@ pub struct SceneMeta {
     /// Display + registration name, e.g. `"Point10 Particle Field"` or
     /// `"Plane9 Light Tunnel"`.
     pub name: &'static str,
-    /// Module author: `"Point10"`, or [`PLANE9_AUTHOR`] for the thirty-five
-    /// Plane9 preset ports.
+    /// Module author: `"Point10"`, [`PLANE9_AUTHOR`] for the thirty-five
+    /// Plane9 preset ports, or `"mrdoob"` for the Caustic Observatory port.
     pub author: &'static str,
     /// Module version (`"1.0.0"`).
     pub version: &'static str,
@@ -674,6 +674,21 @@ impl SceneMeta {
     pub const fn for_scene(name: &'static str, category: &'static str) -> Self {
         Self {
             name,
+            category,
+            ..Self::DEFAULT
+        }
+    }
+
+    /// Meta for a registered scene name with an explicit Gallery category and
+    /// author credit.
+    pub const fn for_scene_with_author(
+        name: &'static str,
+        author: &'static str,
+        category: &'static str,
+    ) -> Self {
+        Self {
+            name,
+            author,
             category,
             ..Self::DEFAULT
         }
@@ -1098,6 +1113,8 @@ mod tests {
             assert_eq!(meta.name, scene.name());
             let expected_author = if scene.name().starts_with(PLANE9_PREFIX) {
                 PLANE9_AUTHOR
+            } else if scene.name() == "Caustic Observatory 3D" {
+                "mrdoob"
             } else {
                 "Point10"
             };
@@ -1125,6 +1142,11 @@ mod tests {
                 .any(|scene| scene.name() == "Caustic Observatory 3D"),
             "the native Caustic Observatory scene must be registered"
         );
+        let caustic = all_scenes()
+            .into_iter()
+            .find(|scene| scene.name() == "Caustic Observatory 3D")
+            .expect("registered");
+        assert_eq!(caustic.meta().author, "mrdoob");
     }
 
     #[test]
