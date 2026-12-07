@@ -55,6 +55,305 @@ fn fbm21(p: vec2<f32>) -> f32 {
   return v;
 }
 
+// ---------------------------------------------------------------------------
+// `stone-texture.js`: the packed concrete map. The upstream bakes a 2048^2
+// DataTexture (mottling in R, wear in G, aggregate height in B, six-octave
+// fractal wear in A); here the same hashes, octaves and seeds are evaluated
+// procedurally at the sample point. The integer hash is the upstream one.
+// ---------------------------------------------------------------------------
+fn stoneHash(x: i32, y: i32, seed: i32) -> f32 {
+  var n: u32 = (bitcast<u32>(x + seed * 17) * 374761393u)
+    ^ (bitcast<u32>(y + seed * 31) * 668265263u);
+  n = (n ^ (n >> 13u)) * 1274126177u;
+  return f32(n ^ (n >> 16u)) / 4294967296.0;
+}
+
+fn stoneSmooth(x: f32) -> f32 {
+  return x * x * (3.0 - 2.0 * x);
+}
+
+fn stoneNoise(u: f32, v: f32, cells: i32, seed: i32) -> f32 {
+  let x = u * f32(cells);
+  let y = v * f32(cells);
+  let ix = i32(floor(x));
+  let iy = i32(floor(y));
+  let fx = stoneSmooth(x - f32(ix));
+  let fy = stoneSmooth(y - f32(iy));
+  let a = stoneHash(ix % cells, iy % cells, seed);
+  let b = stoneHash((ix + 1) % cells, iy % cells, seed);
+  let c = stoneHash(ix % cells, (iy + 1) % cells, seed);
+  let d = stoneHash((ix + 1) % cells, (iy + 1) % cells, seed);
+  return (a + (b - a) * fx) * (1.0 - fy) + (c + (d - c) * fx) * fy;
+}
+
+// The texture is mipped upstream; fading each octave once its cell size drops
+// below the pixel footprint reproduces that filtering without a texture.
+fn stoneOctave(value: f32, cells: i32, lod: f32) -> f32 {
+  return mix(0.5, value, 1.0 - smoothstep(0.35, 0.75, f32(cells) * lod));
+}
+
+fn fractalWear(u: f32, v: f32, lod: f32) -> f32 {
+  var value = 0.0;
+  var weight = 0.0;
+  var amplitude = 1.0;
+  var cells = 6;
+  for (var octave: i32 = 0; octave < 6; octave = octave + 1) {
+    value = value
+      + stoneOctave(stoneNoise(u, v, cells, 53 + octave * 19), cells, lod)
+        * amplitude;
+    weight = weight + amplitude;
+    amplitude = amplitude * 0.6;
+    cells = cells * 2;
+  }
+  return value / weight;
+}
+
+fn stonePacked(uv: vec2<f32>, lod: f32) -> vec4<f32> {
+  // RepeatWrapping, as the upstream texture.
+  let u = fract(uv.x);
+  let v = fract(uv.y);
+  let cloud = stoneOctave(stoneNoise(u, v, 4, 11), 4, lod) * 0.55
+    + stoneOctave(stoneNoise(u, v, 9, 13), 9, lod) * 0.3
+    + stoneOctave(stoneNoise(u, v, 21, 17), 21, lod) * 0.15;
+  let wear = stoneOctave(stoneNoise(u, v, 6, 23), 6, lod) * 0.65
+    + stoneOctave(stoneNoise(u, v, 17, 29), 17, lod) * 0.35;
+  let aggregate = stoneOctave(stoneNoise(u, v, 55, 31), 55, lod);
+  let fine = stoneOctave(stoneNoise(u, v, 143, 37), 143, lod);
+  let pores = stoneSmooth(clamp(
+    (stoneOctave(stoneNoise(u, v, 353, 41), 353, lod) - 0.58) / 0.3,
+    0.0,
+    1.0,
+  ));
+  return vec4<f32>(
+    clamp(0.56 + (cloud - 0.5) * 0.7 + (aggregate - 0.5) * 0.22 - pores * 0.3, 0.0, 1.0),
+    clamp(0.5 + (wear - 0.5) * 2.0, 0.0, 1.0),
+    clamp(0.5 + (aggregate - 0.5) * 0.42 + (fine - 0.5) * 0.2 - pores * 0.22, 0.0, 1.0),
+    fractalWear(u, v, lod),
+  );
+}
+
+// `room.js`: the map is sampled triplanar at world * 0.85, weighted by the
+// absolute normal on each axis.
+fn stoneField(p: vec3<f32>, n: vec3<f32>, lod: f32) -> vec4<f32> {
+  let q = p * 0.85;
+  let w = abs(n);
+  let sum = max(w.x + w.y + w.z, 0.0001);
+  return (stonePacked(q.xz, lod) * w.y
+    + stonePacked(q.xy, lod) * w.z
+    + stonePacked(q.zy, lod) * w.x) / sum;
+}
+
+// The material's bumpMap(field.b, 0.016..0.024). Sampling the two offsets in
+// the dominant projection keeps the relief without a second full triplanar
+// evaluation.
+fn stoneBumpGradient(p: vec3<f32>, n: vec3<f32>, lod: f32) -> vec2<f32> {
+  let q = p * 0.85;
+  var uv = q.xz;
+  if (abs(n.x) > abs(n.y) && abs(n.x) > abs(n.z)) {
+    uv = q.zy;
+  } else if (abs(n.z) > abs(n.y)) {
+    uv = q.xy;
+  }
+  let e = 0.008;
+  let h0 = stonePacked(uv, lod).b;
+  let hx = stonePacked(uv + vec2<f32>(e, 0.0), lod).b;
+  let hy = stonePacked(uv + vec2<f32>(0.0, e), lod).b;
+  return vec2<f32>(hx - h0, hy - h0) / e;
+}
+
+// ---------------------------------------------------------------------------
+// `mx_noise_float` from three's MaterialX node library (Perlin noise with the
+// Bob Jenkins integer hash and quintic fade), ported to WGSL. The stone uses it
+// for the broad mottling and for the moss patchAmt field.
+// ---------------------------------------------------------------------------
+fn mxRotl32(x: u32, k: u32) -> u32 {
+  return (x << k) | (x >> (32u - k));
+}
+
+fn mxBjmix(aIn: u32, bIn: u32, cIn: u32) -> vec3<u32> {
+  var a = aIn;
+  var b = bIn;
+  var c = cIn;
+  a = a - c;
+  a = a ^ mxRotl32(c, 4u);
+  c = c + b;
+  b = b - a;
+  b = b ^ mxRotl32(a, 6u);
+  a = a + c;
+  c = c - b;
+  c = c ^ mxRotl32(b, 8u);
+  b = b + a;
+  a = a - c;
+  a = a ^ mxRotl32(c, 16u);
+  c = c + b;
+  b = b - a;
+  b = b ^ mxRotl32(a, 19u);
+  a = a + c;
+  c = c - b;
+  c = c ^ mxRotl32(b, 4u);
+  b = b + a;
+  return vec3<u32>(a, b, c);
+}
+
+fn mxBjfinal(aIn: u32, bIn: u32, cIn: u32) -> u32 {
+  var a = aIn;
+  var b = bIn;
+  var c = cIn;
+  c = c ^ b;
+  c = c - mxRotl32(b, 14u);
+  a = a ^ c;
+  a = a - mxRotl32(c, 11u);
+  b = b ^ a;
+  b = b - mxRotl32(a, 25u);
+  c = c ^ b;
+  c = c - mxRotl32(b, 16u);
+  a = a ^ c;
+  a = a - mxRotl32(c, 4u);
+  b = b ^ a;
+  b = b - mxRotl32(a, 14u);
+  c = c ^ b;
+  c = c - mxRotl32(b, 24u);
+  return c;
+}
+
+fn mxHashInt3(x: i32, y: i32, z: i32) -> u32 {
+  let seed = 0xdeadbeefu + (3u << 2u) + 13u;
+  return mxBjfinal(seed + bitcast<u32>(x), seed + bitcast<u32>(y), seed + bitcast<u32>(z));
+}
+
+fn mxFade(t: f32) -> f32 {
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+fn mxGradient3(hash: u32, x: f32, y: f32, z: f32) -> f32 {
+  let h = hash & 15u;
+  let u = select(y, x, h < 8u);
+  let inner = select(z, x, h == 12u || h == 14u);
+  let v = select(inner, y, h < 4u);
+  let negU = select(u, -u, (h & 1u) != 0u);
+  let negV = select(v, -v, (h & 2u) != 0u);
+  return negU + negV;
+}
+
+fn mxTrilerp(
+  v0: f32, v1: f32, v2: f32, v3: f32,
+  v4: f32, v5: f32, v6: f32, v7: f32,
+  s: f32, t: f32, r: f32,
+) -> f32 {
+  let s1 = 1.0 - s;
+  let t1 = 1.0 - t;
+  let r1 = 1.0 - r;
+  return r1 * (t1 * (v0 * s1 + v1 * s) + t * (v2 * s1 + v3 * s))
+    + r * (t1 * (v4 * s1 + v5 * s) + t * (v6 * s1 + v7 * s));
+}
+
+fn mxPerlin3(p: vec3<f32>) -> f32 {
+  let X = i32(floor(p.x));
+  let Y = i32(floor(p.y));
+  let Z = i32(floor(p.z));
+  let fx = p.x - f32(X);
+  let fy = p.y - f32(Y);
+  let fz = p.z - f32(Z);
+  let u = mxFade(fx);
+  let v = mxFade(fy);
+  let w = mxFade(fz);
+  let n = mxTrilerp(
+    mxGradient3(mxHashInt3(X, Y, Z), fx, fy, fz),
+    mxGradient3(mxHashInt3(X + 1, Y, Z), fx - 1.0, fy, fz),
+    mxGradient3(mxHashInt3(X, Y + 1, Z), fx, fy - 1.0, fz),
+    mxGradient3(mxHashInt3(X + 1, Y + 1, Z), fx - 1.0, fy - 1.0, fz),
+    mxGradient3(mxHashInt3(X, Y, Z + 1), fx, fy, fz - 1.0),
+    mxGradient3(mxHashInt3(X + 1, Y, Z + 1), fx - 1.0, fy, fz - 1.0),
+    mxGradient3(mxHashInt3(X, Y + 1, Z + 1), fx, fy - 1.0, fz - 1.0),
+    mxGradient3(mxHashInt3(X + 1, Y + 1, Z + 1), fx - 1.0, fy - 1.0, fz - 1.0),
+    u, v, w,
+  );
+  return n * 0.9820;
+}
+
+fn mxNoiseFloat(p: vec3<f32>, amplitude: f32, pivot: f32) -> f32 {
+  return mxPerlin3(p) * amplitude + pivot;
+}
+
+// `architecture.js: floorHeight`, the exact upstream terrace heights (the
+// moss mask measures feet and seams against them).
+fn terraceFloorHeight(radius: f32) -> f32 {
+  if (radius >= TER_START) {
+    return min(floor((radius - TER_START) / TER_STEP) + 1.0, 16.0) * TER_RISE;
+  }
+  if (radius < 3.55) {
+    return 0.2;
+  }
+  if (radius < 3.8) {
+    return 0.12;
+  }
+  if (radius < 4.05) {
+    return 0.06;
+  }
+  return 0.0;
+}
+
+// `moss.js: createRootCover`, grown from the algae sites. The upstream map is
+// built from randomised instance positions; this uses the deterministic site
+// layout the algae field plants at.
+fn mossRoots(xz: vec2<f32>) -> f32 {
+  var cover = 0.0;
+  for (var i: i32 = 0; i < 12; i = i + 1) {
+    let angle = PI * 0.25 + f32(i % 4) * PI * 0.5;
+    let d = length(xz - vec2<f32>(sin(angle), cos(angle)) * RING_R) / 0.28;
+    cover = max(cover, pow(max(0.0, 1.0 - d * d), 2.0));
+  }
+  for (var i: i32 = 0; i < 16; i = i + 1) {
+    var angle = f32(i) * 2.399963;
+    let radius = 6.25 + f32(i % 4) * 1.3;
+    if (cos(angle) > 0.65) {
+      angle = angle + PI * 0.5;
+    }
+    let d = length(xz - vec2<f32>(sin(angle), cos(angle)) * radius) / 0.20;
+    cover = max(cover, pow(max(0.0, 1.0 - d * d), 2.0));
+  }
+  return cover;
+}
+
+struct Moss {
+  mask: f32,
+  grain: f32,
+  patchAmt: f32,
+}
+
+// `moss.js: createMoss`: seams between treads, feet at the base of uprights,
+// roots around the plants, all modulated by the packed wear fields.
+fn stoneMoss(p: vec3<f32>, n: vec3<f32>, field: vec4<f32>) -> Moss {
+  let radius = length(p.xz);
+  let terrace = (radius - TER_START) / TER_STEP;
+  let fraction = fract(terrace);
+  let stairEdge = max(min(fraction, 1.0 - fraction), max(terrace - 15.0, 0.0))
+    * TER_STEP;
+  let platformEdge = min(
+    min(abs(radius - 3.55), abs(radius - 3.8)),
+    min(abs(radius - 4.05), abs(radius - PLINTH_R)),
+  );
+  let edge = select(platformEdge, stairEdge, radius > TER_START);
+  let patchAmt = mxNoiseFloat(p * 0.9, 0.5, 0.5) * 0.65 + field.a * 0.35;
+  let grain = field.b * 0.65 + field.g * 0.35;
+  let width = patchAmt * 0.14 + 0.015;
+  let seam = 1.0 - smoothstep(0.004, width, edge);
+  let floorY = terraceFloorHeight(radius);
+  let upright = 1.0 - smoothstep(0.35, 0.8, abs(n.y));
+  let foot = (1.0 - smoothstep(0.015, 0.34, max(p.y - floorY, 0.0))) * upright;
+  let rooted = mossRoots(p.xz)
+    * (1.0 - smoothstep(0.06, 0.32, abs(p.y - floorY)));
+  let mask = clamp(
+    max(
+      max(seam * (1.0 - upright), foot) * smoothstep(0.43, 0.61, patchAmt),
+      rooted * smoothstep(0.25, 0.6, patchAmt),
+    ) * smoothstep(0.2, 0.63, grain),
+    0.0,
+    1.0,
+  );
+  return Moss(mask, grain, patchAmt);
+}
+
 // Vertical capped cylinder, `h` is the half height.
 fn sdCylY(p: vec3<f32>, r: f32, h: f32) -> f32 {
   let d = vec2<f32>(length(p.xz) - r, abs(p.y) - h);
@@ -189,11 +488,13 @@ fn calcStoneNormal(p: vec3<f32>) -> vec3<f32> {
 // one clock and one audio response
 // ---------------------------------------------------------------------------
 // The upstream `baseWaves` + `rippleSample` (`optics.js`): ten waves on a
-// periodic grid whose directions and frequencies tile a 3 m water patch, plus
+// periodic grid whose directions and frequencies tile a 3 m water patchAmt, plus
 // the orb's radial ripple packets. The gradient is what the surface normal and
 // the caustics read.
-fn waveGrad(p: vec2<f32>, sp: SceneParams) -> vec2<f32> {
-  var g = vec2<f32>(0.0, 0.0);
+// ---------------------------------------------------------------------------
+fn baseWaveField(p: vec2<f32>, sp: SceneParams) -> vec3<f32> {
+  // xy is the slope, z the surface height above still water.
+  var field = vec3<f32>(0.0);
   let waterExtent = 3.0;
   let tau = 6.2831853;
   for (var i: i32 = 0; i < 10; i = i + 1) {
@@ -206,17 +507,21 @@ fn waveGrad(p: vec2<f32>, sp: SceneParams) -> vec2<f32> {
     let k = sqrt(x * x + z * z);
     let dir = vec2<f32>(x / k, z / k);
     let phase = dot(p, dir) * k + sp.time * sqrt(9.8 * k) * 0.32 + fi * 7.13;
-    g = g + dir * (cos(phase) * a * k * sp.waves);
+    field = field + vec3<f32>(dir * (cos(phase) * a * k), sin(phase) * a) * sp.waves;
   }
-  // Ripple packets: the orb's surface contacts, one every float cycle, with
-  // the upstream envelope/derivative. Three packets overlap at a time.
+  return field;
+}
+
+fn rippleSample(p: vec2<f32>, sp: SceneParams) -> vec4<f32> {
+  // xy slope, z height, w radial curvature. The orb's surface-contact
+  // packets are spawned once per float cycle; three overlap at a time.
+  var field = vec4<f32>(0.0);
   let contact = firstSurfaceContact();
   let cycles = floor((sp.clock - contact) / BOWL_PERIOD);
-  let r = length(p);
+  let distance = sqrt(dot(p, p) + 0.01);
   for (var n: i32 = 0; n < 3; n = n + 1) {
     let age = sp.clock - (contact + (cycles - f32(n)) * BOWL_PERIOD);
     if (age >= 0.0 && age < 14.0) {
-      let distance = sqrt(r * r + 0.01);
       let front = distance - age * 0.85;
       let widthSquared = pow(age * 0.1 + 0.48, 2.0);
       let envelope = exp(-front * front / widthSquared - age * 0.17)
@@ -224,10 +529,107 @@ fn waveGrad(p: vec2<f32>, sp: SceneParams) -> vec2<f32> {
       let phase = (distance - age * 1.1) * 16.0;
       let decay = -2.0 * front / widthSquared - 0.175 / (distance * 0.35 + 1.0);
       let derivative = (cos(phase) * 16.0 + decay * sin(phase)) * envelope;
-      g = g + (p / distance) * derivative * sp.waves;
+      let decayDerivative = -2.0 / widthSquared
+        + 0.06125 / pow(distance * 0.35 + 1.0, 2.0);
+      let secondDerivative = ((decay * decay + decayDerivative - 256.0)
+        * sin(phase) + decay * 32.0 * cos(phase)) * envelope;
+      let radial = dot(p, p) / (distance * distance);
+      field = field + vec4<f32>(
+        p / distance * derivative,
+        sin(phase) * envelope,
+        secondDerivative * radial + derivative * (2.0 - radial) / distance,
+      );
     }
   }
-  return g;
+  return field;
+}
+
+// `optics.js: render` - bound the inverse-lookup warp by the strongest
+// curvature of the active ripple packets.
+fn rippleProjection(sp: SceneParams) -> f32 {
+  var curvature = 0.0;
+  let contact = firstSurfaceContact();
+  let cycles = floor((sp.clock - contact) / BOWL_PERIOD);
+  for (var n: i32 = 0; n < 3; n = n + 1) {
+    let age = sp.clock - (contact + (cycles - f32(n)) * BOWL_PERIOD);
+    if (age < 0.0 || age >= 14.0) {
+      continue;
+    }
+    let width = 0.48 + age * 0.1;
+    let height = abs(0.20 + 0.20 * sp.kick) * 0.45 * exp(-age * 0.17);
+    curvature = curvature + height * (256.0
+      + 32.0 * (1.41421356 / width + 0.175)
+      + 2.0 / (width * width) + 0.5 / width + 0.1);
+  }
+  return 1.25 / (1.0 + curvature * 1.25 / 0.45);
+}
+
+fn waveGrad(p: vec2<f32>, sp: SceneParams) -> vec2<f32> {
+  return baseWaveField(p, sp).xy + rippleSample(p, sp).xy;
+}
+
+// `optics.js` SPECTRUM: seven quadrature samples from red to violet. Each
+// channel's weights sum to one, so white light keeps its energy.
+fn spectrumColor(band: i32) -> vec3<f32> {
+  switch (band) {
+    case 0: { return vec3<f32>(0.40, 0.00, 0.00); }
+    case 1: { return vec3<f32>(0.32, 0.09, 0.00); }
+    case 2: { return vec3<f32>(0.20, 0.36, 0.00); }
+    case 3: { return vec3<f32>(0.00, 0.40, 0.03); }
+    case 4: { return vec3<f32>(0.00, 0.15, 0.32); }
+    case 5: { return vec3<f32>(0.00, 0.00, 0.40); }
+    default: { return vec3<f32>(0.08, 0.00, 0.25); }
+  }
+}
+
+// Where a photon leaving `source` on the water surface lands on the floor.
+fn causticTarget(wave: vec3<f32>, source: vec2<f32>, eta: f32) -> vec3<f32> {
+  let normal = normalize(vec3<f32>(-wave.x, 1.0, -wave.y));
+  let origin = vec3<f32>(source.x, WATER_Y + wave.z, source.y);
+  let ray = refract(vec3<f32>(0.0, -1.0, 0.0), normal, 1.0 / eta);
+  // The photon sheet projects onto the floor plane y = 0.
+  return origin + ray * ((0.0 - origin.y) / min(ray.y, -0.01));
+}
+
+// The caustic irradiance the upstream photon map stores: the ratio between the
+// source patchAmt area and the refracted target area (its Jacobian determinant),
+// accumulated over the seven spectral bands. Flat water gives the unit
+// irradiance because every band's weights sum to one.
+fn causticIrradiance(p: vec3<f32>, sp: SceneParams) -> vec3<f32> {
+  let toLight = normalize(p - vec3<f32>(0.0, 8.5, 0.0));
+  let meanRay = refract(toLight, vec3<f32>(0.0, 1.0, 0.0), 1.0 / 1.333);
+  let ripple = rippleSample(p.xz, sp);
+  // Inverse lookup into the target-space map, including the ripple warp.
+  let q = p.xz - meanRay.xz / meanRay.y * p.y
+    - ripple.xy * rippleProjection(sp);
+
+  // Wave height and slope are shared by every spectral ray, exactly as in the
+  // upstream photon sheet.
+  let eps = 0.02;
+  let w0 = baseWaveField(q, sp);
+  let wx = baseWaveField(q + vec2<f32>(eps, 0.0), sp);
+  let wz = baseWaveField(q + vec2<f32>(0.0, eps), sp);
+
+  var irradiance = vec3<f32>(0.0);
+  for (var band: i32 = 0; band < 7; band = band + 1) {
+    let spectralOffset = (f32(band) - 3.0) / 3.0;
+    // Exaggerated spectral spread survives the reconstruction footprint and
+    // leaves coloured fringes around otherwise white caustic cores.
+    let waterIOR = 1.333 + sp.dispersion * spectralOffset * 0.055;
+    let t0 = causticTarget(w0, q, waterIOR);
+    let tx = causticTarget(wx, q + vec2<f32>(eps, 0.0), waterIOR);
+    let tz = causticTarget(wz, q + vec2<f32>(0.0, eps), waterIOR);
+    let jx = (tx - t0).xz / eps;
+    let jz = (tz - t0).xz / eps;
+    let area = abs(jx.x * jz.y - jx.y * jz.x);
+    // `energy = before / after` clamped to 28, the upstream reconstruction.
+    let energy = min(1.0 / max(area, 1e-4), 28.0);
+    irradiance = irradiance + spectrumColor(band) * energy;
+  }
+  // Curvature focuses or spreads the light as the ripple passes.
+  let convergence = ripple.w * max(WATER_Y - p.y, 0.0) * -0.12;
+  let focusing = convergence / (abs(convergence) + 1.0) * 0.85 + 1.0;
+  return max(irradiance * focusing, vec3<f32>(0.0));
 }
 
 // Refracted-light web. Three warped, self-crossing sine sheets produce broad
@@ -345,55 +747,78 @@ fn shadeStone(
   sp: SceneParams,
 ) -> vec3<f32> {
   let up = clamp(n.y, 0.0, 1.0);
-  let r = length(p.xz);
-  // Smooth limestone mottling (`stone-texture.js` relief, approximated).
-  let mottle = 0.78 + 0.34 * fbm21(p.xz * 2.4);
-  var alb = vec3<f32>(0.68, 0.58, 0.43) * mottle;
+  // `room.js`: the triplanar packed concrete field plus the MaterialX
+  // mottling, over the upstream warm stone colour.
+  let lod = max(dist, 0.0) * 0.0012;
+  let field = stoneField(p, n, lod);
+  let mottling = mxNoiseFloat(p * 0.55, 0.12, 0.54);
+  var alb = vec3<f32>(0.941, 0.875, 0.773) * (field.r * 0.4 + mottling);
 
-  // Concentric seams on the treads.
-  let seam = smoothstep(0.0, 0.05, abs(fract(r * 2.3 + 0.5) - 0.5));
-  alb = alb * mix(1.0, 0.78, (1.0 - seam) * up);
+  // The polished floor material covers the horizontal caps only; risers and
+  // columns keep the diffuse limestone. It lays 1.5 m tiles with a thin seam.
+  let polished = abs(n.y) > 0.7 && (mat < 0.5 || mat > 2.5);
+  if (polished) {
+    let tiles = p.xz / 1.5;
+    let parity = floor(tiles.y) - 2.0 * floor(floor(tiles.y) * 0.5);
+    let edge = abs(vec2<f32>(fract(tiles.x + parity * 0.5), fract(tiles.y))
+      - vec2<f32>(0.5));
+    alb = alb * (1.0 - smoothstep(0.493, 0.499, max(edge.x, edge.y)) * 0.2);
+  }
 
-  // Moss gathers near the waterline, in the vertical joints and around the
-  // column bases (`moss.js` follows the seams and the algae roots).
-  let mossBand = smoothstep(3.2, 5.0, p.y);
-  let mossCrev = 1.0 - smoothstep(0.25, 0.90, up);
-  let mossNoise = 0.55 + 0.45 * fbm21(p.xz * 3.7 + vec2<f32>(1.7, 4.3));
-  let columnBase = exp(-pow((r - RING_R) * 1.3, 2.0)) * smoothstep(0.2, 1.1, p.y);
-  let moss = clamp(mossBand * (0.35 + 0.65 * mossCrev) * mossNoise + columnBase * 0.55, 0.0, 1.0);
-  alb = mix(alb, vec3<f32>(0.15, 0.28, 0.11), moss * 0.8);
+  // `moss.js`: seams, feet and roots, mixed over the stone by the moss mask.
+  let moss = stoneMoss(p, n, field);
+  let mossColor = mix(
+    vec3<f32>(0.137, 0.278, 0.102),
+    vec3<f32>(0.482, 0.529, 0.231),
+    moss.grain * 0.7 + moss.patchAmt * 0.3,
+  );
+  alb = mix(alb, mossColor, moss.mask);
 
-  // Vertical flutes on the distant columns.
-  if (mat > 1.5 && mat < 2.5) {
-    let c = nearestColumn(p);
-    let local = atan2(p.x - c.x, p.z - c.y);
-    alb = mix(alb, vec3<f32>(0.72, 0.68, 0.58), 0.45);
-    alb = alb * (0.82 + 0.18 * cos(local * 16.0));
+  // Roughness only drives the specular lobe here: polished caps are wetter,
+  // moss is matte, the limestone in between follows the packed wear.
+  var roughness = 0.6 + field.g * 0.16;
+  if (polished) {
+    roughness = clamp(
+      mxNoiseFloat(p * 0.7, 0.08, 0.34)
+        + mxNoiseFloat(p * 3.1, 0.025, 0.0),
+      0.22,
+      0.46,
+    );
+  }
+  roughness = mix(roughness, 0.94, moss.mask);
+
+  // The packed aggregate height as the material's bump map. It only bends the
+  // shading normal; the moss mask and the geometry keep the true normal.
+  let bump = stoneBumpGradient(p, n, lod);
+  var shadingNormal = n;
+  if (abs(n.y) >= abs(n.x) && abs(n.y) >= abs(n.z)) {
+    shadingNormal = normalize(n - vec3<f32>(bump.x, 0.0, bump.y) * 0.024);
+  } else if (abs(n.x) > abs(n.z)) {
+    shadingNormal = normalize(n - vec3<f32>(0.0, bump.y, bump.x) * 0.024);
+  } else {
+    shadingNormal = normalize(n - vec3<f32>(bump.x, bump.y, 0.0) * 0.024);
   }
 
   let toLight = vec3<f32>(0.0, 8.5, 0.0) - p;
   let d2 = dot(toLight, toLight);
   let L = toLight * inverseSqrt(d2);
-  let ndl = max(dot(n, L), 0.0);
+  let ndl = max(dot(shadingNormal, L), 0.0);
   let shadow = sphereShadow(p, L, sp.orbY);
   // The upstream overhead point light: #fff0db at intensity 260, decay 2.
   let sun = vec3<f32>(1.0, 0.941, 0.859) * (260.0 / max(d2, 1.0)) * ndl * shadow;
 
   // PMREM environment (`environment.js`) instead of a hand-tuned ambient.
   let ambient = envDiffuse(n);
-  var col = alb * (ambient + sun);
 
-  // Caustics on upward faces. The network is brightest where the light is
-  // not occluded by the orb; the orb contributes its own focused ring below.
-  let cz = causticField(p.xz, sp);
-  let causticFade = 1.0 - smoothstep(10.0, 26.0, dist);
-  let causticAmt = max(cz - 0.45, 0.0) * 3.0 * sp.caustics * causticFade
-    * (0.35 + 0.85 * sp.bass + 0.45 * sp.kick);
-  let spectral = 0.5 + 0.5 * cos(6.2831853 * (vec3<f32>(0.0, 0.33, 0.67)
-    + cz * 0.10 + 0.04 * sin(p.x * 0.7 + sp.time)));
-  let causticCol = mix(vec3<f32>(0.55, 0.92, 1.0), spectral, 0.18 + 0.22 * sp.dispersion);
-  col = col + causticCol * causticAmt * up * smoothstep(0.0, 0.5, shadow);
+  // `caustic-lighting.js`: the photon-map irradiance modulates the direct
+  // sunlight (`mix(vec3(1), irradiance, strength)`), it is not added on top.
+  let irradiance = causticIrradiance(p, sp);
+  let direct = sun
+    * max(mix(vec3<f32>(1.0), irradiance, sp.caustics), vec3<f32>(0.0));
+  var col = alb * (ambient + direct);
 
+  // The orb redirects the light entering it into its own receiver map; its
+  // focused ring still lifts the plinth under the sphere.
   let br = length(p.xz);
   let focus = exp(-pow((br - 1.25) * 2.1, 2.0)) + 0.55 * exp(-pow(br * 1.7, 2.0));
   col = col + mix(vec3<f32>(0.45, 0.85, 1.0), vec3<f32>(1.0, 0.78, 0.48), 0.3)
@@ -405,14 +830,15 @@ fn shadeStone(
   if (dot(hv, hv) > 0.000001) {
     H = normalize(hv);
   }
-  let spec = pow(max(dot(n, H), 0.0), 64.0) * (0.4 + 0.6 * sp.mid) * shadow;
-  col = col + vec3<f32>(1.0, 0.9, 0.75) * spec * 0.5;
+  let shininess = mix(140.0, 10.0, roughness);
+  let spec = pow(max(dot(shadingNormal, H), 0.0), shininess) * (0.4 + 0.6 * sp.mid) * shadow;
+  col = col + vec3<f32>(1.0, 0.9, 0.75) * spec * mix(0.7, 0.2, roughness);
 
   let sheen = smoothstep(4.4, 5.2, p.y) * pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 3.0);
   col = col + vec3<f32>(0.25, 0.55, 0.60) * sheen * 0.35;
   // Polished-stone sheen. A cheap Fresnel environment reflection (no second
   // trace, so it cannot recurse) gives the treads the wet, mirror-like finish.
-  let fresStone = 0.04 + 0.96 * pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 5.0);
+  let fresStone = 0.04 + 0.96 * pow(1.0 - clamp(dot(shadingNormal, V), 0.0, 1.0), 5.0);
   let reflDir = reflect(rd, n);
   let envRefl = mix(
     vec3<f32>(0.02, 0.10, 0.12),
@@ -483,7 +909,16 @@ fn shadeWater(p: vec3<f32>, rd: vec3<f32>, dist: f32, sp: SceneParams) -> vec3<f
       outDir = normalize(refr);
     }
   }
-  let sky = skyAbove(outDir, sp);
+  var sky = skyAbove(outDir, sp);
+  // `optics.js`: the water IOR is dispersed across the spectral bands
+  // (1.333 +/- 0.055 * dispersion); the RGB quadrature keeps the fringe.
+  let etaR = 1.333 - 0.055 * sp.dispersion;
+  let etaB = 1.333 + 0.055 * sp.dispersion;
+  let refrR = refract(rd, -nUp, etaR);
+  let refrB = refract(rd, -nUp, etaB);
+  if (dot(refrR, refrR) > 0.000001 && dot(refrB, refrB) > 0.000001) {
+    sky = vec3<f32>(skyAbove(normalize(refrR), sp).r, sky.g, skyAbove(normalize(refrB), sp).b);
+  }
   var col = mix(sky, reflected, fres);
 
   // The canopy opening (`water.js`): exp(-1.6 r²) over a 3.6 m square, a cyan
@@ -623,7 +1058,7 @@ fn shadeBowl(p: vec3<f32>, n: vec3<f32>, rd: vec3<f32>, dist: f32, sp: ScenePara
   var inner: vec3<f32>;
   let ior = 1.50;
   if (sp.dispersion > 0.02) {
-    let spread = 0.012 * sp.dispersion;
+    let spread = 0.006 * sp.dispersion;
     let red = glassTransmission(p, rd, ior - spread, sp);
     let green = glassTransmission(p, rd, ior, sp);
     let blue = glassTransmission(p, rd, ior + spread, sp);
