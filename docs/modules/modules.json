@@ -2,9 +2,9 @@
   "schema": 1,
   "source": "ModuleRegistry + modv_renderers::isf (see tools/gen-module-docs.sh)",
   "counts": {
-    "total": 463,
+    "total": 464,
     "2d": 16,
-    "point10": 57,
+    "point10": 58,
     "shader": 35,
     "isf": 355
   },
@@ -5535,14 +5535,6 @@
           "type": "float",
           "default": 1.0,
           "min": 0.0,
-          "max": 2.0
-        },
-        {
-          "name": "quality",
-          "label": "Quality",
-          "type": "float",
-          "default": 1.0,
-          "min": 0.4000000059604645,
           "max": 2.0
         }
       ],
@@ -32503,6 +32495,192 @@
         "passes": 1
       },
       "passes": 1
+    },
+    {
+      "id": "spore-grove",
+      "name": "Spore Grove",
+      "kind": "point10",
+      "category": "3d-scenes",
+      "author": "mrdoob",
+      "version": "1.0.0",
+      "description": null,
+      "audioFeatures": [
+        "bass",
+        "mid",
+        "treble"
+      ],
+      "props": [
+        {
+          "name": "gain",
+          "label": "Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "smoothing",
+          "label": "Smoothing",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "bassGain",
+          "label": "Bass Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "midGain",
+          "label": "Mid Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "trebleGain",
+          "label": "Treble Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "useAgc",
+          "label": "Auto Gain (AGC)",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "speed",
+          "label": "Speed",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "orbitSpeed",
+          "label": "Orbit Speed",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "orbit",
+          "label": "Camera Orbit",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "pause",
+          "label": "Pause",
+          "type": "bool",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "wind",
+          "label": "Air Current",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "brightness",
+          "label": "Spore Light",
+          "type": "float",
+          "default": 4.0,
+          "min": 0.10000000149011612,
+          "max": 6.0
+        },
+        {
+          "name": "sss",
+          "label": "Subsurface",
+          "type": "float",
+          "default": 2.5,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "glow",
+          "label": "Glow",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "exposure",
+          "label": "Exposure",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.20000000298023224,
+          "max": 2.0
+        },
+        {
+          "name": "saturation",
+          "label": "Saturation",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "contrast",
+          "label": "Contrast",
+          "type": "float",
+          "default": 1.149999976158142,
+          "min": 0.5,
+          "max": 1.5
+        },
+        {
+          "name": "warmth",
+          "label": "Warmth",
+          "type": "float",
+          "default": 1.0,
+          "min": -1.0,
+          "max": 1.0
+        },
+        {
+          "name": "tint",
+          "label": "Tint",
+          "type": "float",
+          "default": 0.4300000071525574,
+          "min": -1.0,
+          "max": 1.0
+        },
+        {
+          "name": "adaptive",
+          "label": "Auto Density",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "particles",
+          "label": "Particles",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        }
+      ],
+      "source": null,
+      "preview": null
     },
     {
       "id": "st-lsfgdh",

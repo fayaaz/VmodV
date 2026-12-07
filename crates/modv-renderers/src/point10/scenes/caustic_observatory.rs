@@ -43,7 +43,6 @@ pub const CAUSTIC_PROPS: &[SceneProp] = &[
     SceneProp::float("saturation", "Saturation", 1.15, 0.0, 2.0, 0.01),
     SceneProp::float("contrast", "Contrast", 1.5, 0.5, 2.0, 0.01),
     SceneProp::float("vignette", "Vignette", 1.0, 0.0, 2.0, 0.01),
-    SceneProp::float("quality", "Quality", 1.0, 0.4, 2.0, 0.05),
 ];
 
 /// The resolved scene controls.
@@ -220,7 +219,6 @@ impl CausticObservatory {
                 "saturation" => self.params.saturation = value,
                 "contrast" => self.params.contrast = value,
                 "vignette" => self.params.vignette = value,
-                "quality" => self.params.quality = value,
                 _ => {}
             }
         }
@@ -468,11 +466,10 @@ mod tests {
             "saturation",
             "contrast",
             "vignette",
-            "quality",
         ] {
             assert!(names.contains(&name), "missing prop {name}");
         }
-        assert_eq!(props.len(), 26);
+        assert_eq!(props.len(), 25);
         assert_eq!(
             props
                 .iter()

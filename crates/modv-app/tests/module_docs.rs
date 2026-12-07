@@ -352,9 +352,9 @@ fn published_catalogue_excludes_transition_modules() {
             .all(|module| module["category"] != "transition"),
         "the published catalogue must not list transition modules"
     );
-    assert_eq!(metadata["counts"]["total"], 463);
+    assert_eq!(metadata["counts"]["total"], 464);
     assert_eq!(metadata["counts"]["2d"], 16);
-    assert_eq!(metadata["counts"]["point10"], 57);
+    assert_eq!(metadata["counts"]["point10"], 58);
     assert_eq!(metadata["counts"]["shader"], 35);
     assert_eq!(metadata["counts"]["isf"], 355);
     assert_eq!(previews.as_object().unwrap().len(), 390);

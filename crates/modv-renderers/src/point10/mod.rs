@@ -992,6 +992,8 @@ pub fn all_scenes() -> Vec<Box<dyn Point10Scene>> {
         Box::new(scenes::evil_box::EvilBox::new()),
         // VmodV-only multi-pass port of Codevember 2026 / 10 "Caustic".
         Box::new(scenes::caustic_observatory::CausticObservatory::new()),
+        // VmodV-only multi-pass port of Codevember 2026 / 16 "Spore".
+        Box::new(scenes::spore_grove::SporeGrove::new()),
         // The sixth Plane9 XML batch (instanced wave preset).
         Box::new(scenes::music_waves::MusicWaves::new()),
         // The seventh Plane9 XML batch (single-pass instanced spirograph).
@@ -1022,7 +1024,7 @@ mod tests {
     #[test]
     fn registry_has_the_port_order_scenes() {
         let scenes = all_scenes();
-        assert_eq!(scenes.len(), 57);
+        assert_eq!(scenes.len(), 58);
 
         assert_eq!(scenes[0].name(), "Point10 Chromatic Line");
         assert_eq!(scenes[1].name(), "Point10 Chromatic Wave");
@@ -1084,13 +1086,14 @@ mod tests {
         assert_eq!(scenes[47].name(), "Plane9 Spiky");
         assert_eq!(scenes[48].name(), "Plane9 Evil Box");
         assert_eq!(scenes[49].name(), "Caustic Observatory 3D");
-        assert_eq!(scenes[50].name(), "Plane9 Music Waves");
-        assert_eq!(scenes[51].name(), "Plane9 Hypno Toad");
-        assert_eq!(scenes[52].name(), "Plane9 Cell Culture");
-        assert_eq!(scenes[53].name(), "Point10 Glyph Rain");
-        assert_eq!(scenes[54].name(), "Plane9 Waves of Sin");
-        assert_eq!(scenes[55].name(), "Plane9 Gravity Spectrum");
-        assert_eq!(scenes[56].name(), "Bumpy Metaballs");
+        assert_eq!(scenes[50].name(), "Spore Grove");
+        assert_eq!(scenes[51].name(), "Plane9 Music Waves");
+        assert_eq!(scenes[52].name(), "Plane9 Hypno Toad");
+        assert_eq!(scenes[53].name(), "Plane9 Cell Culture");
+        assert_eq!(scenes[54].name(), "Point10 Glyph Rain");
+        assert_eq!(scenes[55].name(), "Plane9 Waves of Sin");
+        assert_eq!(scenes[56].name(), "Plane9 Gravity Spectrum");
+        assert_eq!(scenes[57].name(), "Bumpy Metaballs");
         assert!(
             scenes
                 .iter()

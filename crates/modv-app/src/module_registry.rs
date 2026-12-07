@@ -172,6 +172,7 @@ use modv_renderers::point10::scenes::smoke_room::SmokeRoom;
 use modv_renderers::point10::scenes::sound_cube::SoundCube;
 use modv_renderers::point10::scenes::spiky::Spiky;
 use modv_renderers::point10::scenes::spiral_particles::SpiralParticles;
+use modv_renderers::point10::scenes::spore_grove::SporeGrove;
 use modv_renderers::point10::scenes::square_tunnel::SquareTunnel;
 use modv_renderers::point10::scenes::stargate_event_horizon::StargateEventHorizon;
 use modv_renderers::point10::scenes::sun::Sun;
@@ -449,6 +450,9 @@ pub enum Point10SceneKind {
     CausticObservatory(CausticObservatory),
     /// `Bumpy Metaballs` (`scenes/bumpy/mod.rs`).
     BumpyMetaballs(BumpyMetaballs),
+    /// `Spore Grove` (`scenes/spore_grove.rs`) — VmodV-only multi-pass port of
+    /// Codevember 2026 / 16 "Spore".
+    SporeGrove(SporeGrove),
 }
 
 impl Point10SceneKind {
@@ -541,6 +545,7 @@ impl Point10SceneKind {
             "Point10 Glyph Rain" => Self::GlyphRain(GlyphRain::new()),
             "Caustic Observatory 3D" => Self::CausticObservatory(CausticObservatory::new()),
             "Bumpy Metaballs" => Self::BumpyMetaballs(BumpyMetaballs::new()),
+            "Spore Grove" => Self::SporeGrove(SporeGrove::new()),
             _ => return None,
         })
     }
@@ -610,6 +615,7 @@ impl Point10SceneKind {
             Self::GlyphRain(scene) => scene.apply_props(|key| get(key)),
             Self::CausticObservatory(scene) => scene.apply_props(|key| get(key)),
             Self::BumpyMetaballs(scene) => scene.apply_props(|key| get(key)),
+            Self::SporeGrove(scene) => scene.apply_props(|key| get(key)),
         }
     }
 }
@@ -699,6 +705,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GlyphRain(scene) => scene.name(),
             Self::CausticObservatory(scene) => scene.name(),
             Self::BumpyMetaballs(scene) => scene.name(),
+            Self::SporeGrove(scene) => scene.name(),
         }
     }
 
@@ -761,6 +768,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GlyphRain(scene) => scene.init(ctx),
             Self::CausticObservatory(scene) => scene.init(ctx),
             Self::BumpyMetaballs(scene) => scene.init(ctx),
+            Self::SporeGrove(scene) => scene.init(ctx),
         }
     }
 
@@ -823,6 +831,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GlyphRain(scene) => scene.resize(width, height),
             Self::CausticObservatory(scene) => scene.resize(width, height),
             Self::BumpyMetaballs(scene) => scene.resize(width, height),
+            Self::SporeGrove(scene) => scene.resize(width, height),
         }
     }
 
@@ -885,6 +894,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GlyphRain(scene) => scene.update(dt, audio),
             Self::CausticObservatory(scene) => scene.update(dt, audio),
             Self::BumpyMetaballs(scene) => scene.update(dt, audio),
+            Self::SporeGrove(scene) => scene.update(dt, audio),
         }
     }
 
@@ -951,6 +961,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GlyphRain(scene) => scene.render(encoder, target),
             Self::CausticObservatory(scene) => scene.render(encoder, target),
             Self::BumpyMetaballs(scene) => scene.render(encoder, target),
+            Self::SporeGrove(scene) => scene.render(encoder, target),
         }
     }
 
@@ -1013,6 +1024,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GlyphRain(scene) => scene.dispose(),
             Self::CausticObservatory(scene) => scene.dispose(),
             Self::BumpyMetaballs(scene) => scene.dispose(),
+            Self::SporeGrove(scene) => scene.dispose(),
         }
     }
 
@@ -1075,6 +1087,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GlyphRain(scene) => scene.props(),
             Self::CausticObservatory(scene) => scene.props(),
             Self::BumpyMetaballs(scene) => scene.props(),
+            Self::SporeGrove(scene) => scene.props(),
         }
     }
 
@@ -1137,6 +1150,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GlyphRain(scene) => scene.meta(),
             Self::CausticObservatory(scene) => scene.meta(),
             Self::BumpyMetaballs(scene) => scene.meta(),
+            Self::SporeGrove(scene) => scene.meta(),
         }
     }
 }
@@ -3141,6 +3155,7 @@ mod tests {
                 "Plane9 Spiky",
                 "Plane9 Evil Box",
                 "Caustic Observatory 3D",
+                "Spore Grove",
                 "Plane9 Music Waves",
                 "Plane9 Hypno Toad",
                 "Plane9 Cell Culture",
@@ -3154,11 +3169,15 @@ mod tests {
         for definition in registry.point10_definitions() {
             let expected_author = match definition.meta.name {
                 name if name.starts_with("Plane9 ") => "Plane9 (Joakim Dahl)",
-                "Caustic Observatory 3D" => "mrdoob",
+                "Caustic Observatory 3D" | "Spore Grove" => "mrdoob",
                 "Bumpy Metaballs" => "thespite",
                 _ => "Point10",
             };
-            assert_eq!(definition.meta.author, expected_author);
+            assert_eq!(
+                definition.meta.author, expected_author,
+                "author for {}",
+                definition.meta.name
+            );
             assert_eq!(definition.meta.version, "1.0.0");
             // The JS wrappers register as `2d` modules so Scene documents and
             // presets keep resolving them (`adapter.js:857-866`).
@@ -4647,6 +4666,29 @@ void main() { gl_FragColor = vec4(1.0); }
                 .collect::<Vec<_>>(),
             vec!["global", "full", "balanced", "performance"]
         );
+    }
+
+    /// Scenes with their own detail knob must not shadow the synthetic
+    /// Quality prop, which defaults to `global` like every other module.
+    #[test]
+    fn scenes_with_detail_controls_still_default_quality_to_global() {
+        let registry = ModuleRegistry::builtin();
+        for name in ["Spore Grove", "Caustic Observatory 3D"] {
+            let defaults = registry.default_props(name).expect("registered");
+            assert_eq!(
+                defaults["quality"],
+                json!("global"),
+                "{name} must follow the global Quality setting by default"
+            );
+            assert_eq!(
+                registry
+                    .prop_schema(name, "quality")
+                    .expect("quality prop")
+                    .default,
+                Some(json!("global")),
+                "{name} reports the synthetic enum schema"
+            );
+        }
     }
 }
 
