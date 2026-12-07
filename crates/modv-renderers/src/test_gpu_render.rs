@@ -283,7 +283,7 @@ mod tests {
         let modules = crate::shader::all_modules();
         assert_eq!(
             modules.len(),
-            34,
+            35,
             "the registry size this test sweeps changed"
         );
         let direct = [

@@ -322,10 +322,11 @@ renders a finite frame.
 
 ## Point10 scenes
 
-The 56 scenes registered in the Point10 bucket do **not** share one
-provenance: 54 are Point10/Plane9/three.js derivatives or first-party Point10
+The 57 scenes registered in the Point10 bucket do **not** share one
+provenance: 55 are Point10/Plane9/three.js derivatives or first-party Point10
 visuals, one (the VmodV-only Glyph Rain effect above) is a PlayCanvas port and
-one (the VmodV-only Caustic Observatory above) is an MIT mrdoob port.
+one (the VmodV-only Caustic Observatory above) is an MIT mrdoob port. Bumpy
+Metaballs is a VmodV-only MIT port of Jaume Sánchez's three.js sketch.
 Only the thirty-five Plane9 (Joakim Dahl) presets are share-alike; they register as
 `Plane9 <Name>` (the historical `Point10 <Name>` names remain load aliases for
 the twelve renamed ports).
@@ -344,6 +345,7 @@ its upstream CodePen states no licence.
 | --- | --- | --- | --- |
 | Glyph Rain | `crates/modv-renderers/src/point10/scenes/glyph_rain.rs` | PlayCanvas engine "Glyph Rain" example (MIT, PlayCanvas Ltd.); splats come from the inherited Group canvas, not the demo's CC BY 4.0 `SA3D_R&D_XP47` scan, which is not bundled | MIT (see the MIT-licensed visual ports table above) |
 | Caustic Observatory 3D | `crates/modv-renderers/src/point10/scenes/caustic_observatory.rs` + `caustic_observatory.wgsl` | Codevember 2026 / 10 "Caustic" (MIT, mrdoob); keeps the algae and particles, omits the fish, exposes the eight camera views as a prop, and drives the light/water from audio | MIT (see the MIT-licensed visual ports table above) |
+| Bumpy Metaballs | `crates/modv-renderers/src/point10/scenes/bumpy/` | Bumpy Metaballs 2026 (MIT, Jaume Sánchez / thespite, https://github.com/spite/bumpy-metaballs-2026); the bundled HDR environments, normal maps and Suzanne model come from that repository | MIT |
 
 ### Plane9 ports (Joakim Dahl — CC BY-NC-SA)
 

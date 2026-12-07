@@ -2,9 +2,9 @@
   "schema": 1,
   "source": "ModuleRegistry + modv_renderers::isf (see tools/gen-module-docs.sh)",
   "counts": {
-    "total": 462,
+    "total": 463,
     "2d": 16,
-    "point10": 56,
+    "point10": 57,
     "shader": 35,
     "isf": 355
   },
@@ -4570,6 +4570,376 @@
         "passes": 1
       },
       "passes": 1
+    },
+    {
+      "id": "bumpy-metaballs",
+      "name": "Bumpy Metaballs",
+      "kind": "point10",
+      "category": "3d-scenes",
+      "author": "thespite",
+      "version": "1.0.0",
+      "description": null,
+      "audioFeatures": [
+        "bass",
+        "mid",
+        "treble"
+      ],
+      "props": [
+        {
+          "name": "gain",
+          "label": "Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "smoothing",
+          "label": "Smoothing",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "bassGain",
+          "label": "Bass Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "midGain",
+          "label": "Mid Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "trebleGain",
+          "label": "Treble Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "useAgc",
+          "label": "Auto Gain (AGC)",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "look",
+          "label": "Look",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 49.0
+        },
+        {
+          "name": "resolution",
+          "label": "Resolution",
+          "type": "float",
+          "default": 50.0,
+          "min": 20.0,
+          "max": 80.0
+        },
+        {
+          "name": "coreResolution",
+          "label": "Core Resolution",
+          "type": "float",
+          "default": 50.0,
+          "min": 20.0,
+          "max": 80.0
+        },
+        {
+          "name": "blobs",
+          "label": "Blobs",
+          "type": "float",
+          "default": 20.0,
+          "min": 1.0,
+          "max": 64.0
+        },
+        {
+          "name": "motion",
+          "label": "Motion",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "isolation",
+          "label": "Isolation",
+          "type": "float",
+          "default": 80.0,
+          "min": 20.0,
+          "max": 200.0
+        },
+        {
+          "name": "coreIsolation",
+          "label": "Core Isolation",
+          "type": "float",
+          "default": 170.0,
+          "min": 20.0,
+          "max": 300.0
+        },
+        {
+          "name": "shape",
+          "label": "Shape",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 21.0
+        },
+        {
+          "name": "shapeSize",
+          "label": "Shape Size",
+          "type": "float",
+          "default": 0.20000000298023224,
+          "min": 0.0,
+          "max": 0.5
+        },
+        {
+          "name": "shapeThickness",
+          "label": "Shape Thickness",
+          "type": "float",
+          "default": 0.054999999701976776,
+          "min": 0.0,
+          "max": 0.20000000298023224
+        },
+        {
+          "name": "shapeRounding",
+          "label": "Shape Rounding",
+          "type": "float",
+          "default": 0.14000000059604645,
+          "min": 0.0,
+          "max": 0.20000000298023224
+        },
+        {
+          "name": "shapeHeight",
+          "label": "Shape Height",
+          "type": "float",
+          "default": 0.2800000011920929,
+          "min": 0.0,
+          "max": 0.800000011920929
+        },
+        {
+          "name": "shapeWidth",
+          "label": "Shape Width",
+          "type": "float",
+          "default": 0.10000000149011612,
+          "min": 0.0,
+          "max": 0.20000000298023224
+        },
+        {
+          "name": "shapeAngle",
+          "label": "Shape Angle",
+          "type": "float",
+          "default": 252.0,
+          "min": 0.0,
+          "max": 360.0
+        },
+        {
+          "name": "twist",
+          "label": "Twist",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "twistRadius",
+          "label": "Twist Radius",
+          "type": "float",
+          "default": 0.2800000011920929,
+          "min": 0.05000000074505806,
+          "max": 0.5
+        },
+        {
+          "name": "axisTwistX",
+          "label": "Axis Twist X",
+          "type": "float",
+          "default": 0.0,
+          "min": -360.0,
+          "max": 360.0
+        },
+        {
+          "name": "axisTwistY",
+          "label": "Axis Twist Y",
+          "type": "float",
+          "default": 0.0,
+          "min": -360.0,
+          "max": 360.0
+        },
+        {
+          "name": "axisTwistZ",
+          "label": "Axis Twist Z",
+          "type": "float",
+          "default": 0.0,
+          "min": -360.0,
+          "max": 360.0
+        },
+        {
+          "name": "smoothing",
+          "label": "Smoothing",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 0.5
+        },
+        {
+          "name": "speed",
+          "label": "Speed",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "blobsOn",
+          "label": "Blobs On",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "orbit",
+          "label": "Orbit",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "transmission",
+          "label": "Transmission",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "environment",
+          "label": "Environment",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 5.0
+        },
+        {
+          "name": "envIntensity",
+          "label": "Environment Intensity",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "roughness",
+          "label": "Roughness",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "metalness",
+          "label": "Metalness",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "exposure",
+          "label": "Exposure",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.20000000298023224,
+          "max": 3.0
+        },
+        {
+          "name": "bloom",
+          "label": "Bloom",
+          "type": "float",
+          "default": 0.3499999940395355,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "aberration",
+          "label": "Aberration",
+          "type": "float",
+          "default": 6.0,
+          "min": 0.0,
+          "max": 30.0
+        },
+        {
+          "name": "vignette",
+          "label": "Vignette",
+          "type": "float",
+          "default": 0.3499999940395355,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "grain",
+          "label": "Grain",
+          "type": "float",
+          "default": 0.05000000074505806,
+          "min": 0.0,
+          "max": 0.20000000298023224
+        },
+        {
+          "name": "aoStrength",
+          "label": "AO Strength",
+          "type": "float",
+          "default": 3.0,
+          "min": 0.0,
+          "max": 10.0
+        },
+        {
+          "name": "aoRadius",
+          "label": "AO Radius",
+          "type": "float",
+          "default": 40.0,
+          "min": 4.0,
+          "max": 160.0
+        },
+        {
+          "name": "farWall",
+          "label": "Far Wall",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "coreOcclusion",
+          "label": "Core Occlusion",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "fxaa",
+          "label": "FXAA",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        }
+      ],
+      "source": null,
+      "preview": null
     },
     {
       "id": "cant-find-my-way-out",

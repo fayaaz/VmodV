@@ -62,9 +62,9 @@
 //! ## Registry parity
 //!
 //! The built-in registry covers the legacy Gallery set: 15 ported 2D modules,
-//! 56 Point10 scenes and 35 shader modules, plus the VmodV-only `Video` 2D
+//! 57 Point10 scenes and 35 shader modules, plus the VmodV-only `Video` 2D
 //! module, the VmodV-only `Caustic Observatory` shader and the 450 `.fs` shaders
-//! of the ISF corpus (557 total). Names match
+//! of the ISF corpus (558 total). Names match
 //! the JS registrations
 //! (`X Drips`, `Texture 2D`, `Grid Stretch`, …) so presets cross over
 //! unchanged. `module_registry_matches_the_legacy_manifest` compares this
@@ -139,6 +139,7 @@ use modv_renderers::point10::scenes::around_plus::AroundPlus;
 use modv_renderers::point10::scenes::attractor_particles::AttractorParticles;
 use modv_renderers::point10::scenes::blob_fade::BlobFade;
 use modv_renderers::point10::scenes::boxy::Boxy;
+use modv_renderers::point10::scenes::bumpy::BumpyMetaballs;
 use modv_renderers::point10::scenes::caustic_observatory::CausticObservatory;
 use modv_renderers::point10::scenes::cell_culture::CellCulture;
 use modv_renderers::point10::scenes::circle_crossover::CircleCrossover;
@@ -446,6 +447,8 @@ pub enum Point10SceneKind {
     GlyphRain(GlyphRain),
     /// `Caustic Observatory 3D` (`scenes/caustic_observatory.rs`).
     CausticObservatory(CausticObservatory),
+    /// `Bumpy Metaballs` (`scenes/bumpy/mod.rs`).
+    BumpyMetaballs(BumpyMetaballs),
 }
 
 impl Point10SceneKind {
@@ -537,6 +540,7 @@ impl Point10SceneKind {
             "Plane9 Gravity Spectrum" => Self::GravitySpectrum(GravitySpectrum::new()),
             "Point10 Glyph Rain" => Self::GlyphRain(GlyphRain::new()),
             "Caustic Observatory 3D" => Self::CausticObservatory(CausticObservatory::new()),
+            "Bumpy Metaballs" => Self::BumpyMetaballs(BumpyMetaballs::new()),
             _ => return None,
         })
     }
@@ -605,6 +609,7 @@ impl Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.apply_props(|key| get(key)),
             Self::GlyphRain(scene) => scene.apply_props(|key| get(key)),
             Self::CausticObservatory(scene) => scene.apply_props(|key| get(key)),
+            Self::BumpyMetaballs(scene) => scene.apply_props(|key| get(key)),
         }
     }
 }
@@ -693,6 +698,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.name(),
             Self::GlyphRain(scene) => scene.name(),
             Self::CausticObservatory(scene) => scene.name(),
+            Self::BumpyMetaballs(scene) => scene.name(),
         }
     }
 
@@ -754,6 +760,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.init(ctx),
             Self::GlyphRain(scene) => scene.init(ctx),
             Self::CausticObservatory(scene) => scene.init(ctx),
+            Self::BumpyMetaballs(scene) => scene.init(ctx),
         }
     }
 
@@ -815,6 +822,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.resize(width, height),
             Self::GlyphRain(scene) => scene.resize(width, height),
             Self::CausticObservatory(scene) => scene.resize(width, height),
+            Self::BumpyMetaballs(scene) => scene.resize(width, height),
         }
     }
 
@@ -876,6 +884,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.update(dt, audio),
             Self::GlyphRain(scene) => scene.update(dt, audio),
             Self::CausticObservatory(scene) => scene.update(dt, audio),
+            Self::BumpyMetaballs(scene) => scene.update(dt, audio),
         }
     }
 
@@ -941,6 +950,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.render(encoder, target),
             Self::GlyphRain(scene) => scene.render(encoder, target),
             Self::CausticObservatory(scene) => scene.render(encoder, target),
+            Self::BumpyMetaballs(scene) => scene.render(encoder, target),
         }
     }
 
@@ -1002,6 +1012,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.dispose(),
             Self::GlyphRain(scene) => scene.dispose(),
             Self::CausticObservatory(scene) => scene.dispose(),
+            Self::BumpyMetaballs(scene) => scene.dispose(),
         }
     }
 
@@ -1063,6 +1074,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.props(),
             Self::GlyphRain(scene) => scene.props(),
             Self::CausticObservatory(scene) => scene.props(),
+            Self::BumpyMetaballs(scene) => scene.props(),
         }
     }
 
@@ -1124,6 +1136,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.meta(),
             Self::GlyphRain(scene) => scene.meta(),
             Self::CausticObservatory(scene) => scene.meta(),
+            Self::BumpyMetaballs(scene) => scene.meta(),
         }
     }
 }
@@ -3040,7 +3053,7 @@ mod tests {
         }
 
         // Built-in shader + 2D + Point10 definitions, all unique.
-        assert_eq!(map.len(), 35 + 16 + 56, "built-in shader + 2D + Point10");
+        assert_eq!(map.len(), 35 + 16 + 57, "built-in shader + 2D + Point10");
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["type"], json!("float"));
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["min"], json!(0.01));
     }
@@ -3062,7 +3075,7 @@ mod tests {
         assert_eq!(registry.kind("Point10 Not A Scene"), None);
         assert_eq!(
             registry.point10_definitions().len(),
-            56,
+            57,
             "Point10 scene definitions"
         );
     }
@@ -3134,14 +3147,16 @@ mod tests {
                 "Point10 Glyph Rain",
                 "Plane9 Waves of Sin",
                 "Plane9 Gravity Spectrum",
+                "Bumpy Metaballs",
             ]
         );
 
         for definition in registry.point10_definitions() {
-            let expected_author = if definition.meta.name.starts_with("Plane9 ") {
-                "Plane9 (Joakim Dahl)"
-            } else {
-                "Point10"
+            let expected_author = match definition.meta.name {
+                name if name.starts_with("Plane9 ") => "Plane9 (Joakim Dahl)",
+                "Caustic Observatory 3D" => "mrdoob",
+                "Bumpy Metaballs" => "thespite",
+                _ => "Point10",
             };
             assert_eq!(definition.meta.author, expected_author);
             assert_eq!(definition.meta.version, "1.0.0");
@@ -4422,7 +4437,7 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 16 + 56 + 450 + milkdrop_count,
+            35 + 16 + 57 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
     }
@@ -4498,12 +4513,12 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 16 + 56 + 450 + milkdrop_count,
+            35 + 16 + 57 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
         assert_eq!(
             manifest["counts"]["total"].as_u64(),
-            Some(557),
+            Some(558),
             "manifest total"
         );
     }

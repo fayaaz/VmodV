@@ -2594,8 +2594,11 @@ pub fn module_license(meta: &ModuleMetaView) -> &'static str {
                 "MIT (CodePen Water Ripple Effect with Audio / Filip Zrnzevic; see THIRD_PARTY_NOTICES.md)"
             }
             "Glyph Rain" => "MIT (PlayCanvas glyph-rain example; see THIRD_PARTY_NOTICES.md)",
-            "Caustic Observatory" => {
+            "Caustic Observatory" | "Caustic Observatory 3D" => {
                 "MIT (mrdoob Codevember 2026 / 10 Caustic; see THIRD_PARTY_NOTICES.md)"
+            }
+            "Bumpy Metaballs" => {
+                "MIT (Jaume Sanchez / thespite Bumpy Metaballs 2026; see THIRD_PARTY_NOTICES.md)"
             }
             // Visuals written for Point10; VmodV's own code is MIT.
             "Latent Backrooms" | "Particle Field" | "Spiral Particles" | "Waveform" => {
@@ -2618,6 +2621,14 @@ pub fn module_license(meta: &ModuleMetaView) -> &'static str {
         // under their plain file-stem names, so they must be matched here
         // rather than inside the Point10/Plane9 prefix block above.
         "Wireframe" => "MIT (E. T. Carter / shader.gallery; see THIRD_PARTY_NOTICES.md)",
+        // These keep unprefixed registry names, so they are matched here and
+        // not inside the Point10/Plane9 prefix block above.
+        "Caustic Observatory 3D" => {
+            "MIT (mrdoob Codevember 2026 / 10 Caustic; see THIRD_PARTY_NOTICES.md)"
+        }
+        "Bumpy Metaballs" => {
+            "MIT (Jaume Sanchez / thespite Bumpy Metaballs 2026; see THIRD_PARTY_NOTICES.md)"
+        }
         "Skrrt"
         | "REC"
         | "neptune.exe"
@@ -4381,6 +4392,7 @@ mod tests {
         }
         check("Point10 Glyph Rain", "MIT", &[ncsa]);
         check("Caustic Observatory 3D", "MIT", &[ncsa]);
+        check("Bumpy Metaballs", "MIT", &[ncsa]);
 
         // Original visuals made for Point10 (VmodV's MIT licence).
         for name in [
@@ -4394,7 +4406,7 @@ mod tests {
 
         assert_eq!(
             checked.len(),
-            56,
+            57,
             "every registered Point10 scene must have a provenance label"
         );
     }

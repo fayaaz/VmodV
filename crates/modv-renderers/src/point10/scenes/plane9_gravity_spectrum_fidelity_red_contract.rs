@@ -242,8 +242,8 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
 
     // A — XML 2-6: append the tenth Plane9/Dahl scene after Waves of Sin.
     check!(
-        scenes.len() == 56,
-        "A: expected 56 Point10 scenes, got {}",
+        scenes.len() == 57,
+        "A: expected 57 Point10 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -255,10 +255,13 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         "A: all_scenes roster order is not deterministic"
     );
     check!(
-        names.last() == Some(&SCENE_NAME)
-            && names.get(names.len().saturating_sub(2)) == Some(&"Plane9 Waves of Sin"),
+        names
+            .iter()
+            .position(|name| *name == SCENE_NAME)
+            .zip(names.iter().position(|name| *name == "Plane9 Waves of Sin"))
+            .is_some_and(|(scene, waves)| scene == waves + 1),
         "A: Gravity Spectrum must append after Plane9 Waves of Sin; tail={:?}",
-        &names[names.len().saturating_sub(2)..]
+        &names[names.len().saturating_sub(3)..]
     );
     check!(
         PLANE9_SCENE_NAMES.len() == 36,
@@ -328,7 +331,7 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         );
     }
 
-    // A — the fixture pins 56/557 and the published catalogue 56/462 (ISF
+    // A — the fixture pins 57/558 and the published catalogue 57/463 (ISF
     // transitions are registered but not catalogued). XML line 6 is the exact
     // 3.0 licence arm, not the 4.0 arm.
     let manifest: serde_json::Value = serde_json::from_str(
@@ -337,13 +340,13 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
     )
     .expect("parse module-parity.json");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(56),
-        "A: manifest point10 count is {:?}, expected 56",
+        manifest["counts"]["point10"].as_u64() == Some(57),
+        "A: manifest point10 count is {:?}, expected 57",
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(557),
-        "A: manifest total count is {:?}, expected 557",
+        manifest["counts"]["total"].as_u64() == Some(558),
+        "A: manifest total count is {:?}, expected 558",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -356,18 +359,24 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         })
         .unwrap_or_default();
     check!(
-        manifest_names.len() == 56
+        manifest_names.len() == 57
             && manifest_names
                 .iter()
                 .filter(|name| **name == SCENE_NAME)
                 .count()
                 == 1
-            && manifest_names.last() == Some(&SCENE_NAME)
-            && manifest_names.get(manifest_names.len().saturating_sub(2))
-                == Some(&"Plane9 Waves of Sin"),
-        "A: manifest must append {SCENE_NAME} once after Plane9 Waves of Sin at 56 names; got {} names and tail {:?}",
+            && manifest_names
+                .iter()
+                .position(|name| *name == SCENE_NAME)
+                .zip(
+                    manifest_names
+                        .iter()
+                        .position(|name| *name == "Plane9 Waves of Sin")
+                )
+                .is_some_and(|(scene, waves)| scene == waves + 1),
+        "A: manifest must append {SCENE_NAME} once after Plane9 Waves of Sin at 57 names; got {} names and tail {:?}",
         manifest_names.len(),
-        &manifest_names[manifest_names.len().saturating_sub(2)..]
+        &manifest_names[manifest_names.len().saturating_sub(3)..]
     );
 
     let catalogue: serde_json::Value = serde_json::from_str(
@@ -376,10 +385,10 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
     )
     .expect("parse docs/modules/modules.json");
     check!(
-        catalogue["counts"]["point10"].as_u64() == Some(56)
-            && catalogue["counts"]["total"].as_u64() == Some(462)
-            && catalogue["modules"].as_array().map(Vec::len) == Some(462),
-        "A: catalogue counts/modules must be 56/462/462, got {:?} and {:?}",
+        catalogue["counts"]["point10"].as_u64() == Some(57)
+            && catalogue["counts"]["total"].as_u64() == Some(463)
+            && catalogue["modules"].as_array().map(Vec::len) == Some(463),
+        "A: catalogue counts/modules must be 57/463/463, got {:?} and {:?}",
         catalogue["counts"],
         catalogue["modules"].as_array().map(Vec::len)
     );
@@ -474,7 +483,7 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         "A: UI provenance test is missing Point10 Gravity Spectrum"
     );
     check!(
-        compact_contains(&ui_model, "checked.len(),56,"),
+        compact_contains(&ui_model, "checked.len(),57,"),
         "A: UI licence provenance count must move from 53 to 54"
     );
 
@@ -509,7 +518,7 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         fs::read_to_string(repo_root.join("crates/modv-app/src/module_registry.rs"))
             .expect("read app module registry with tests");
     check!(
-        compact_contains(&app_registry_with_tests, "point10_definitions().len(),56,"),
+        compact_contains(&app_registry_with_tests, "point10_definitions().len(),57,"),
         "A: app registry Point10 definition count must move from 53 to 54"
     );
     let wrapper_order = fn_body(
@@ -524,13 +533,16 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
             .is_some_and(|waves| { gravity_position.is_some_and(|gravity| waves < gravity) }),
         "A: wrapper-order list must append Plane9 Gravity Spectrum after Plane9 Waves of Sin"
     );
-    if let Some(gravity) = gravity_position {
-        let tail = &wrapper_order[gravity + "\"Plane9 Gravity Spectrum\"".len()..];
+    if gravity_position.is_some() {
+        let anchor = wrapper_order
+            .find("\"Bumpy Metaballs\"")
+            .expect("Bumpy Metaballs is in the wrapper order");
+        let tail = &wrapper_order[anchor + "\"Bumpy Metaballs\"".len()..];
         let tail = tail.trim_start();
         let tail = tail.strip_prefix(',').unwrap_or(tail).trim_start();
         check!(
             tail.starts_with(']'),
-            "A: Plane9 Gravity Spectrum must be the wrapper-order list tail"
+            "A: Bumpy Metaballs must be the wrapper-order list tail"
         );
     }
 
