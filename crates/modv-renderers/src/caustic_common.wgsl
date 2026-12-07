@@ -164,39 +164,45 @@ fn calcStoneNormal(p: vec3<f32>) -> vec3<f32> {
 // water field: analytic gradient, so the surface normal and the caustics share
 // one clock and one audio response
 // ---------------------------------------------------------------------------
+// The upstream `baseWaves` + `rippleSample` (`optics.js`): ten waves on a
+// periodic grid whose directions and frequencies tile a 3 m water patch, plus
+// the orb's radial ripple packets. The gradient is what the surface normal and
+// the caustics read.
 fn waveGrad(p: vec2<f32>, sp: SceneParams) -> vec2<f32> {
   var g = vec2<f32>(0.0, 0.0);
-  let amp = 0.045 * sp.waves * (1.0 + 0.70 * sp.bass + 0.25 * sp.kick);
-  for (var i: i32 = 0; i < 6; i = i + 1) {
+  let waterExtent = 3.0;
+  let tau = 6.2831853;
+  for (var i: i32 = 0; i < 10; i = i + 1) {
     let fi = f32(i);
-    let ang = fi * 2.399963 + 0.7;
-    let dir = vec2<f32>(cos(ang), sin(ang));
-    let k = 1.7 + fi * 0.62;
-    let w = sqrt(9.8 * k) * 0.33;
-    let phase = dot(p, dir) * k + sp.time * w + fi * 7.13;
-    g = g + dir * (cos(phase) * amp * k);
+    let angle = fi * 2.399963 + 0.3;
+    let frequency = 4.3 * pow(1.22, fi) * waterExtent / tau;
+    let a = 0.01 * pow(0.79, fi);
+    let x = round(cos(angle) * frequency) * tau / waterExtent;
+    let z = round(sin(angle) * frequency) * tau / waterExtent;
+    let k = sqrt(x * x + z * z);
+    let dir = vec2<f32>(x / k, z / k);
+    let phase = dot(p, dir) * k + sp.time * sqrt(9.8 * k) * 0.32 + fi * 7.13;
+    g = g + dir * (cos(phase) * a * k * sp.waves);
   }
-  // A slow ring radiating from the bowl, lifted by the kick.
-  let r = length(p);
-  let ringAmp = 0.0035 * sp.waves * (0.35 + 0.90 * sp.kick);
-  let ring = cos(r * 4.2 - sp.time * 1.9);
-  g = g + (p / max(r, 0.001)) * (ring * ringAmp * 4.2);
-  // Ripple packets: the orb's surface contacts send rings outward every
-  // 20 s cycle (two packets are alive at a time), and the kick lifts them.
+  // Ripple packets: the orb's surface contacts, one every float cycle, with
+  // the upstream envelope/derivative. Three packets overlap at a time.
   let contact = firstSurfaceContact();
-  let cycleAge = fract((sp.clock - contact) / BOWL_PERIOD + 1.0) * BOWL_PERIOD;
-  var ripple = 0.0;
-  for (var k: i32 = 0; k < 2; k = k + 1) {
-    let age = cycleAge + f32(k) * BOWL_PERIOD * 0.5;
-    let ringR = age * 1.9;
-    let rr = r - ringR;
-    ripple = ripple + cos(rr * 4.6) * exp(-abs(rr) * 0.55)
-      * exp(-age * 0.20);
+  let cycles = floor((sp.clock - contact) / BOWL_PERIOD);
+  let r = length(p);
+  for (var n: i32 = 0; n < 3; n = n + 1) {
+    let age = sp.clock - (contact + (cycles - f32(n)) * BOWL_PERIOD);
+    if (age >= 0.0 && age < 14.0) {
+      let distance = sqrt(r * r + 0.01);
+      let front = distance - age * 0.85;
+      let widthSquared = pow(age * 0.1 + 0.48, 2.0);
+      let envelope = exp(-front * front / widthSquared - age * 0.17)
+        * (0.20 + 0.20 * sp.kick) * 0.45 / sqrt(distance * 0.35 + 1.0);
+      let phase = (distance - age * 1.1) * 16.0;
+      let decay = -2.0 * front / widthSquared - 0.175 / (distance * 0.35 + 1.0);
+      let derivative = (cos(phase) * 16.0 + decay * sin(phase)) * envelope;
+      g = g + (p / distance) * derivative * sp.waves;
+    }
   }
-  g = g + (p / max(r, 0.001)) * ripple * (0.006 + 0.020 * sp.kick) * sp.waves;
-  // Fine treble shimmer.
-  g = g + vec2<f32>(sin(p.y * 5.3 + sp.time * 2.1), cos(p.x * 4.7 - sp.time * 1.7))
-        * (0.0012 * sp.treble);
   return g;
 }
 
@@ -389,9 +395,13 @@ fn reflectedUnder(p: vec3<f32>, rd: vec3<f32>, sp: SceneParams) -> vec3<f32> {
   if (m.hit) {
     let hp = p + rd * m.t;
     let c = shadeStone(hp, calcStoneNormal(hp), rd, m.t, m.mat, sp);
-    return c * exp(-m.t * vec3<f32>(0.06, 0.02, 0.015));
+    // `water.js` WATER_ABSORPTION: red is absorbed fastest, so the mirrored
+    // room turns saturated teal with distance, and the scatter fills the rest.
+    let extinction = exp(-m.t * vec3<f32>(0.30, 0.08, 0.05));
+    return c * extinction
+      + vec3<f32>(0.005, 0.105, 0.170) * (vec3<f32>(1.0) - extinction);
   }
-  return vec3<f32>(0.01, 0.05, 0.06);
+  return vec3<f32>(0.005, 0.105, 0.170);
 }
 
 // ---------------------------------------------------------------------------
@@ -414,10 +424,9 @@ fn shadeWater(p: vec3<f32>, rd: vec3<f32>, dist: f32, sp: SceneParams) -> vec3<f
   }
 
   let refl = reflect(rd, nUp);
-  // The mirror shows the lit room, but heavily damped and smoothed toward the
-  // water's own teal: the underside of a rippling surface is a soft
-  // reflection, not a second caustic projector.
-  let reflected = mix(vec3<f32>(0.030, 0.16, 0.19), reflectedUnder(p, refl, sp), 0.24);
+  // The mirror shows the lit room: the underside of the rippling surface is
+  // mostly the room reflected back, with a teal bias of its own.
+  let reflected = mix(vec3<f32>(0.030, 0.16, 0.19), reflectedUnder(p, refl, sp), 0.50);
   var outDir = refl;
   if (!tir) {
     let refr = refract(rd, -nUp, eta);
@@ -428,12 +437,13 @@ fn shadeWater(p: vec3<f32>, rd: vec3<f32>, dist: f32, sp: SceneParams) -> vec3<f
   let sky = skyAbove(outDir, sp);
   var col = mix(sky, reflected, fres);
 
-  // The canopy opening: a white core inside a wide cyan halo, centred on the
-  // aperture the overhead lamp burns through the surface.
-  let ap = exp(-dot(p.xz, p.xz) * 0.07);
-  let core = pow(ap, 4.0);
+  // The canopy opening (`water.js`): exp(-1.6 r²) over a 3.6 m square, a cyan
+  // shoulder with a narrow white core (the upstream aperture to the eighth).
+  let aperture = p.xz / 3.6;
+  let ap = exp(-dot(aperture, aperture) * 1.6);
+  let core = pow(ap, 8.0);
   let glow = (0.90 + 0.40 * sp.mid + 0.45 * sp.kick) * sp.glow;
-  col = col + vec3<f32>(0.40, 0.95, 1.05) * ap * glow * 1.35;
+  col = col + vec3<f32>(0.15, 0.81, 0.93) * ap * glow;
   col = col + vec3<f32>(3.8, 3.7, 3.2) * core
     * (0.9 + 0.8 * sp.bass + 0.8 * sp.kick) * sp.glow;
 
@@ -804,25 +814,36 @@ fn algaeLayer(camUv: vec2<f32>, cam: CameraRay, sceneDist: f32, sp: SceneParams)
 }
 
 // ---------------------------------------------------------------------------
-// suspended particles (`particles.js`): three parallax layers of drifting
-// grains, lit by the shaft field and faded by fog.
+// suspended particles (`particles.js` + `particle-light-field.js`): five
+// parallax layers of drifting grains whose brightness comes from the light
+// field at their reconstructed depth (shafts plus canopy fill), faded by fog.
 // ---------------------------------------------------------------------------
-fn motes(pix: vec2<f32>, res: vec2<f32>, uv: vec2<f32>, sp: SceneParams) -> vec3<f32> {
+fn motes(pix: vec2<f32>, res: vec2<f32>, cam: CameraRay, sp: SceneParams) -> vec3<f32> {
   var sum = vec3<f32>(0.0);
-  for (var l: i32 = 0; l < 3; l = l + 1) {
+  for (var l: i32 = 0; l < 5; l = l + 1) {
     let fl = f32(l);
-    let scale = 9.0 + fl * 4.5;
-    let q = pix / res.y * scale + vec2<f32>(0.0, -sp.clock * (0.05 + 0.025 * fl));
+    let scale = 8.0 + fl * 4.0;
+    let drift = vec2<f32>(
+      sin(sp.clock * 0.05 + fl * 1.7) * 0.30,
+      -sp.clock * (0.04 + 0.012 * fl),
+    );
+    let q = pix / res.y * scale + drift;
     let cell = floor(q);
     let h = hash21(cell + fl * 17.0);
     let f = fract(q) - vec2<f32>(0.5);
     let d = length(f);
-    let tw = 0.5 + 0.5 * sin(sp.clock * 1.7 + h * 40.0);
-    let grain = (1.0 - smoothstep(0.02, 0.10, d)) * step(0.86 - 0.06 * fl, h);
-    let opening = exp(-dot(uv * vec2<f32>(0.35, 0.60), uv * vec2<f32>(0.35, 0.60)));
-    sum = sum + vec3<f32>(0.55, 0.85, 0.95) * grain * tw
-      * (0.10 + 0.45 * sp.treble + 0.25 * sp.kick)
-      * (0.35 + 0.65 * opening) * (1.0 - 0.25 * fl) * sp.particles;
+    let tw = 0.5 + 0.5 * sin(sp.clock * 1.4 + h * 40.0);
+    let grain = (1.0 - smoothstep(0.02, 0.09, d)) * step(0.80 - 0.03 * fl, h);
+    // The depth of this parallax layer, so the grain samples the same light
+    // field as the room instead of a flat screen glow.
+    let world = cam.ro + cam.rd * (2.5 + fl * 2.4);
+    let lit = shaftGlow(world, sp) * 2.2
+      + vec3<f32>(0.10, 0.26, 0.30)
+        * (0.35 + 0.65 * clamp(world.y / WATER_Y, 0.0, 1.0));
+    let tint = mix(lit, vec3<f32>(0.55, 0.85, 0.95), 0.35);
+    let fade = exp(-fl * 0.18);
+    sum = sum + tint * grain * tw * fade
+      * (0.22 + 0.30 * sp.treble + 0.18 * sp.kick) * sp.particles;
   }
   return sum;
 }
@@ -868,7 +889,9 @@ fn gradeTonal(col: vec3<f32>, uv01: vec2<f32>, sp: SceneParams) -> vec3<f32> {
 }
 
 fn tonemap(col: vec3<f32>, sp: SceneParams) -> vec3<f32> {
-  return 1.0 - exp(-max(col, vec3<f32>(0.0)) * sp.exposure * 1.2);
+  // Calibrated against the upstream NeutralToneMapping at exposure 1.5: the
+  // exponential knee keeps the canopy's structure instead of clipping it.
+  return 1.0 - exp(-max(col, vec3<f32>(0.0)) * sp.exposure * 0.6);
 }
 
 // ---------------------------------------------------------------------------
@@ -929,7 +952,7 @@ fn causticRender(pix: vec2<f32>, res: vec2<f32>, sp: SceneParams) -> vec3<f32> {
   col = col + vec3<f32>(0.12, 0.34, 0.38) * halo
     * (0.10 + 0.20 * sp.mid + 0.20 * sp.kick) * sp.glow;
 
-  col = col + motes(pix, res, uv, sp);
+  col = col + motes(pix, res, cam, sp);
   let grain = (hash21(pix + floor(sp.time * 60.0)) - 0.5) * 0.012;
   return col + vec3<f32>(grain);
 }
