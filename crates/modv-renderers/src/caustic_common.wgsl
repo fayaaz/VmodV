@@ -164,7 +164,7 @@ fn stoneBumpGradient(p: vec3<f32>, n: vec3<f32>, lod: f32) -> vec2<f32> {
 // ---------------------------------------------------------------------------
 // `mx_noise_float` from three's MaterialX node library (Perlin noise with the
 // Bob Jenkins integer hash and quintic fade), ported to WGSL. The stone uses it
-// for the broad mottling and for the moss patchAmt field.
+// for the broad mottling and for the moss patch field.
 // ---------------------------------------------------------------------------
 fn mxRotl32(x: u32, k: u32) -> u32 {
   return (x << k) | (x >> (32u - k));
@@ -488,7 +488,7 @@ fn calcStoneNormal(p: vec3<f32>) -> vec3<f32> {
 // one clock and one audio response
 // ---------------------------------------------------------------------------
 // The upstream `baseWaves` + `rippleSample` (`optics.js`): ten waves on a
-// periodic grid whose directions and frequencies tile a 3 m water patchAmt, plus
+// periodic grid whose directions and frequencies tile a 3 m water patch, plus
 // the orb's radial ripple packets. The gradient is what the surface normal and
 // the caustics read.
 // ---------------------------------------------------------------------------
@@ -591,8 +591,14 @@ fn causticTarget(wave: vec3<f32>, source: vec2<f32>, eta: f32) -> vec3<f32> {
   return origin + ray * ((0.0 - origin.y) / min(ray.y, -0.01));
 }
 
+// The full water surface the visible caustics read: the base waves plus the
+// orb's ripple packets, so a contact ring refracts onto the floor as it passes.
+fn causticWaveField(p: vec2<f32>, sp: SceneParams) -> vec3<f32> {
+  return baseWaveField(p, sp) + rippleSample(p, sp).xyz;
+}
+
 // The caustic irradiance the upstream photon map stores: the ratio between the
-// source patchAmt area and the refracted target area (its Jacobian determinant),
+// source patch area and the refracted target area (its Jacobian determinant),
 // accumulated over the seven spectral bands. Flat water gives the unit
 // irradiance because every band's weights sum to one.
 fn causticIrradiance(p: vec3<f32>, sp: SceneParams) -> vec3<f32> {
@@ -603,12 +609,11 @@ fn causticIrradiance(p: vec3<f32>, sp: SceneParams) -> vec3<f32> {
   let q = p.xz - meanRay.xz / meanRay.y * p.y
     - ripple.xy * rippleProjection(sp);
 
-  // Wave height and slope are shared by every spectral ray, exactly as in the
-  // upstream photon sheet.
+  // Wave height and slope are shared by every spectral ray.
   let eps = 0.02;
-  let w0 = baseWaveField(q, sp);
-  let wx = baseWaveField(q + vec2<f32>(eps, 0.0), sp);
-  let wz = baseWaveField(q + vec2<f32>(0.0, eps), sp);
+  let w0 = causticWaveField(q, sp);
+  let wx = causticWaveField(q + vec2<f32>(eps, 0.0), sp);
+  let wz = causticWaveField(q + vec2<f32>(0.0, eps), sp);
 
   var irradiance = vec3<f32>(0.0);
   for (var band: i32 = 0; band < 7; band = band + 1) {
