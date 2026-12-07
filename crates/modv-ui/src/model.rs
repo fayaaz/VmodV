@@ -2602,6 +2602,9 @@ pub fn module_license(meta: &ModuleMetaView) -> &'static str {
                 "MIT (Jaume Sanchez / thespite Bumpy Metaballs 2026; see THIRD_PARTY_NOTICES.md)"
             }
             "Spore Grove" => "MIT (mrdoob Codevember 2026 / 16 Spore; see THIRD_PARTY_NOTICES.md)",
+            "Tesseract" => {
+                "MIT (mrdoob Codevember 2026 / 08 Tesseract; see THIRD_PARTY_NOTICES.md)"
+            }
             // Visuals written for Point10; VmodV's own code is MIT.
             "Latent Backrooms" | "Particle Field" | "Spiral Particles" | "Waveform" => {
                 "MIT (first-party Point10 visual; see THIRD_PARTY_NOTICES.md)"
@@ -2616,6 +2619,7 @@ pub fn module_license(meta: &ModuleMetaView) -> &'static str {
             "MIT (mrdoob Codevember 2026 / 10 Caustic; see THIRD_PARTY_NOTICES.md)"
         }
         "Spore Grove" => "MIT (mrdoob Codevember 2026 / 16 Spore; see THIRD_PARTY_NOTICES.md)",
+        "Tesseract" => "MIT (mrdoob Codevember 2026 / 08 Tesseract; see THIRD_PARTY_NOTICES.md)",
         "Boxinator"
         | "CollapsingArchitecture"
         | "FractilianParabolicCircleInversion"
@@ -4398,6 +4402,7 @@ mod tests {
         check("Caustic Observatory 3D", "MIT", &[ncsa]);
         check("Bumpy Metaballs", "MIT", &[ncsa]);
         check("Spore Grove", "MIT", &[ncsa]);
+        check("Tesseract", "MIT", &[ncsa]);
 
         // Original visuals made for Point10 (VmodV's MIT licence).
         for name in [
@@ -4411,7 +4416,7 @@ mod tests {
 
         assert_eq!(
             checked.len(),
-            58,
+            59,
             "every registered Point10 scene must have a provenance label"
         );
     }

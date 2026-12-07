@@ -25,6 +25,8 @@ are loaded from and what that means when redistributing a build.
 | --- | --- | --- | --- |
 | `crates/modv-renderers/src/caustic_common.wgsl` + `shader/modules/caustic_observatory.rs` | [Codevember 2026 / 10 "Caustic"](https://mrdoob.github.io/codevember-2026/10/) ([source](https://github.com/mrdoob/codevember-2026)) | mrdoob | MIT |
 | `crates/modv-renderers/src/point10/scenes/caustic_observatory.rs` + `caustic_observatory.wgsl` | [Codevember 2026 / 10 "Caustic"](https://mrdoob.github.io/codevember-2026/10/) ([source](https://github.com/mrdoob/codevember-2026)) | mrdoob | MIT |
+| `crates/modv-renderers/src/point10/scenes/tesseract/` (all files) | [Codevember 2026 / 08 "Tesseract"](https://mrdoob.github.io/codevember-2026/08/) ([source](https://github.com/mrdoob/codevember-2026)) | mrdoob | MIT |
+| `crates/modv-renderers/src/point10/scenes/tesseract/ltc.bin` | [three.js `RectAreaLightTexturesLib`](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/lights/RectAreaLightTexturesLib.js), from [selfshadow/ltc_code](https://github.com/selfshadow/ltc_code) | three.js authors / Eric Heitz, Jonathan Dupuy, Stephen Hill, David Neubelt | MIT / BSD-style (see below) |
 | `crates/modv-renderers/src/point10/scenes/spore_grove.rs` + `spore_grove.wgsl` + `spore_grove_data.rs` + `spore_grove_mesh.rs` + `spore_grove_particles.wgsl` + `spore_grove_sprites.wgsl` | [Codevember 2026 / 16 "Spore"](https://mrdoob.github.io/codevember-2026/16/) ([source](https://github.com/mrdoob/codevember-2026)) | mrdoob | MIT |
 | `crates/modv-renderers/src/point10/scenes/glyph_rain.rs` | [PlayCanvas engine — Gaussian Splatting FX / Glyph Rain](https://github.com/playcanvas/engine/tree/main/examples/src/examples/gaussian-splatting-fx/glyph-rain) ([shader effect](https://github.com/playcanvas/engine/blob/main/scripts/esm/gsplat/shader-effect-glyph-rain.mjs)) | PlayCanvas Ltd. | MIT |
 
@@ -34,6 +36,27 @@ drifting particles. It folds the eight upstream camera views into a `View`
 prop, leaves the fish out of the visualiser, and drives the light and water
 from the audio bands. It is an independent WGSL raymarch, not a copy of the
 upstream Three.js/TSL modules.
+
+The Tesseract port keeps the source's 4D hypercube choreography and pose
+keyframes, the thirty-two phosphor-tube emitters shaded as analytical
+cylindrical area lights (diffuse cosine line integral plus LTC specular), the
+industrial room with its exposed-services ceiling, the procedural concrete and
+grain textures, the airflow/dust simulation and the bloom/ACES/grade/FXAA
+display chain. The LTC BRDF tables in `tesseract/ltc.bin` come from three.js'
+`RectAreaLightTexturesLib` (MIT), which carries Eric Heitz's precomputed data
+from the LTC reference implementation:
+
+> Real-Time Polygonal-Light Shading with Linearly Transformed Cosines.
+> Eric Heitz, Jonathan Dupuy, Stephen Hill and David Neubelt.
+> ACM Transactions on Graphics (Proceedings of ACM SIGGRAPH 2016) 35(4), 2016.
+> Project page: https://eheitzresearch.wordpress.com/415-2/
+>
+> Copyright (c) 2017, Eric Heitz, Jonathan Dupuy, Stephen Hill and David Neubelt.
+> All rights reserved. Redistribution and use in source and binary forms, with
+> or without modification, are permitted provided that the above copyright
+> notice and this list of conditions and the following disclaimer are retained.
+> THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+> AND ANY EXPRESS OR IMPLIED WARRANTIES ARE DISCLAIMED.
 
 The Glyph Rain port keeps the PlayCanvas example's glyph-rain shader maths but
 replaces the captured apartment scan with splats generated from the Group canvas
@@ -349,6 +372,7 @@ its upstream CodePen states no licence.
 | `crates/modv-renderers/src/point10/scenes/glyph_rain.rs` | PlayCanvas engine "Glyph Rain" example (MIT, PlayCanvas Ltd.); splats come from the inherited Group canvas, not the demo's CC BY 4.0 `SA3D_R&D_XP47` scan, which is not bundled | MIT (see the MIT-licensed visual ports table above) |
 | Spore Grove | `crates/modv-renderers/src/point10/scenes/spore_grove.rs` + `spore_grove.wgsl` + `spore_grove_data.rs` + `spore_grove_mesh.rs` + `spore_grove_particles.wgsl` + `spore_grove_sprites.wgsl` | Codevember 2026 / 16 "Spore" (MIT, mrdoob); keeps the procedural grove, the GPU spore simulation and the diffusion/depth-of-field/bloom/ACES chain, and drives the glow and particle field from audio | MIT (see the MIT-licensed visual ports table above) |
 | Caustic Observatory 3D | `crates/modv-renderers/src/point10/scenes/caustic_observatory.rs` + `caustic_observatory.wgsl` | Codevember 2026 / 10 "Caustic" (MIT, mrdoob); keeps the algae and particles, omits the fish, exposes the eight camera views as a prop, and drives the light/water from audio | MIT (see the MIT-licensed visual ports table above) |
+| Tesseract | `crates/modv-renderers/src/point10/scenes/tesseract/` | Codevember 2026 / 08 "Tesseract" (MIT, mrdoob); keeps the 4D hypercube choreography, the tube area lights with LTC shading, the industrial room and ceiling services, the concrete textures, the airflow/dust simulation and the bloom/ACES/grade/FXAA chain, with audio driving the emitters | MIT (see the MIT-licensed visual ports table above) |
 | Bumpy Metaballs | `crates/modv-renderers/src/point10/scenes/bumpy/` | Bumpy Metaballs 2026 (MIT, Jaume Sánchez / thespite, https://github.com/spite/bumpy-metaballs-2026); the bundled HDR environments, normal maps and Suzanne model come from that repository | MIT |
 
 ### Plane9 ports (Joakim Dahl — CC BY-NC-SA)

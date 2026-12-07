@@ -114,6 +114,7 @@ pub mod spore_grove_mesh;
 pub mod square_tunnel;
 pub mod stargate_event_horizon;
 pub mod sun;
+pub mod tesseract;
 pub mod the_cave;
 pub mod though_the_noise;
 pub mod truchet_tentacles;

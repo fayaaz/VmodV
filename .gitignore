@@ -3,6 +3,7 @@
 # VmodV installers and build output
 /dist
 crates/target
+/target
 
 # Local env files
 .env

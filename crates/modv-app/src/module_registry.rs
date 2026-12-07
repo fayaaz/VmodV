@@ -176,6 +176,7 @@ use modv_renderers::point10::scenes::spore_grove::SporeGrove;
 use modv_renderers::point10::scenes::square_tunnel::SquareTunnel;
 use modv_renderers::point10::scenes::stargate_event_horizon::StargateEventHorizon;
 use modv_renderers::point10::scenes::sun::Sun;
+use modv_renderers::point10::scenes::tesseract::Tesseract;
 use modv_renderers::point10::scenes::the_cave::TheCave;
 use modv_renderers::point10::scenes::though_the_noise::ThoughTheNoise;
 use modv_renderers::point10::scenes::truchet_tentacles::TruchetTentacles;
@@ -453,6 +454,9 @@ pub enum Point10SceneKind {
     /// `Spore Grove` (`scenes/spore_grove.rs`) — VmodV-only multi-pass port of
     /// Codevember 2026 / 16 "Spore".
     SporeGrove(SporeGrove),
+    /// `Tesseract` (`scenes/tesseract/`) — VmodV-only multi-pass port of
+    /// Codevember 2026 / 08 "Tesseract".
+    Tesseract(Tesseract),
 }
 
 impl Point10SceneKind {
@@ -546,6 +550,7 @@ impl Point10SceneKind {
             "Caustic Observatory 3D" => Self::CausticObservatory(CausticObservatory::new()),
             "Bumpy Metaballs" => Self::BumpyMetaballs(BumpyMetaballs::new()),
             "Spore Grove" => Self::SporeGrove(SporeGrove::new()),
+            "Tesseract" => Self::Tesseract(Tesseract::new()),
             _ => return None,
         })
     }
@@ -616,6 +621,7 @@ impl Point10SceneKind {
             Self::CausticObservatory(scene) => scene.apply_props(|key| get(key)),
             Self::BumpyMetaballs(scene) => scene.apply_props(|key| get(key)),
             Self::SporeGrove(scene) => scene.apply_props(|key| get(key)),
+            Self::Tesseract(scene) => scene.apply_props(|key| get(key)),
         }
     }
 }
@@ -706,6 +712,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CausticObservatory(scene) => scene.name(),
             Self::BumpyMetaballs(scene) => scene.name(),
             Self::SporeGrove(scene) => scene.name(),
+            Self::Tesseract(scene) => scene.name(),
         }
     }
 
@@ -769,6 +776,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CausticObservatory(scene) => scene.init(ctx),
             Self::BumpyMetaballs(scene) => scene.init(ctx),
             Self::SporeGrove(scene) => scene.init(ctx),
+            Self::Tesseract(scene) => scene.init(ctx),
         }
     }
 
@@ -832,6 +840,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CausticObservatory(scene) => scene.resize(width, height),
             Self::BumpyMetaballs(scene) => scene.resize(width, height),
             Self::SporeGrove(scene) => scene.resize(width, height),
+            Self::Tesseract(scene) => scene.resize(width, height),
         }
     }
 
@@ -895,6 +904,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CausticObservatory(scene) => scene.update(dt, audio),
             Self::BumpyMetaballs(scene) => scene.update(dt, audio),
             Self::SporeGrove(scene) => scene.update(dt, audio),
+            Self::Tesseract(scene) => scene.update(dt, audio),
         }
     }
 
@@ -962,6 +972,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CausticObservatory(scene) => scene.render(encoder, target),
             Self::BumpyMetaballs(scene) => scene.render(encoder, target),
             Self::SporeGrove(scene) => scene.render(encoder, target),
+            Self::Tesseract(scene) => scene.render(encoder, target),
         }
     }
 
@@ -1025,6 +1036,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CausticObservatory(scene) => scene.dispose(),
             Self::BumpyMetaballs(scene) => scene.dispose(),
             Self::SporeGrove(scene) => scene.dispose(),
+            Self::Tesseract(scene) => scene.dispose(),
         }
     }
 
@@ -1088,6 +1100,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CausticObservatory(scene) => scene.props(),
             Self::BumpyMetaballs(scene) => scene.props(),
             Self::SporeGrove(scene) => scene.props(),
+            Self::Tesseract(scene) => scene.props(),
         }
     }
 
@@ -1151,6 +1164,7 @@ impl Point10Scene for Point10SceneKind {
             Self::CausticObservatory(scene) => scene.meta(),
             Self::BumpyMetaballs(scene) => scene.meta(),
             Self::SporeGrove(scene) => scene.meta(),
+            Self::Tesseract(scene) => scene.meta(),
         }
     }
 }
@@ -3067,7 +3081,7 @@ mod tests {
         }
 
         // Built-in shader + 2D + Point10 definitions, all unique.
-        assert_eq!(map.len(), 35 + 16 + 58, "built-in shader + 2D + Point10");
+        assert_eq!(map.len(), 35 + 16 + 59, "built-in shader + 2D + Point10");
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["type"], json!("float"));
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["min"], json!(0.01));
     }
@@ -3089,7 +3103,7 @@ mod tests {
         assert_eq!(registry.kind("Point10 Not A Scene"), None);
         assert_eq!(
             registry.point10_definitions().len(),
-            58,
+            59,
             "Point10 scene definitions"
         );
     }
@@ -3163,13 +3177,14 @@ mod tests {
                 "Plane9 Waves of Sin",
                 "Plane9 Gravity Spectrum",
                 "Bumpy Metaballs",
+                "Tesseract",
             ]
         );
 
         for definition in registry.point10_definitions() {
             let expected_author = match definition.meta.name {
                 name if name.starts_with("Plane9 ") => "Plane9 (Joakim Dahl)",
-                "Caustic Observatory 3D" | "Spore Grove" => "mrdoob",
+                "Caustic Observatory 3D" | "Spore Grove" | "Tesseract" => "mrdoob",
                 "Bumpy Metaballs" => "thespite",
                 _ => "Point10",
             };
@@ -4456,7 +4471,7 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 16 + 58 + 450 + milkdrop_count,
+            35 + 16 + 59 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
     }
@@ -4532,12 +4547,12 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 16 + 58 + 450 + milkdrop_count,
+            35 + 16 + 59 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
         assert_eq!(
             manifest["counts"]["total"].as_u64(),
-            Some(559),
+            Some(560),
             "manifest total"
         );
     }

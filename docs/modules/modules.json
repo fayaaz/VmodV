@@ -2,9 +2,9 @@
   "schema": 1,
   "source": "ModuleRegistry + modv_renderers::isf (see tools/gen-module-docs.sh)",
   "counts": {
-    "total": 464,
+    "total": 465,
     "2d": 16,
-    "point10": 58,
+    "point10": 59,
     "shader": 35,
     "isf": 355
   },
@@ -33176,6 +33176,336 @@
         "passes": 1
       },
       "passes": 1
+    },
+    {
+      "id": "tesseract",
+      "name": "Tesseract",
+      "kind": "point10",
+      "category": "3d-scenes",
+      "author": "mrdoob",
+      "version": "1.0.0",
+      "description": null,
+      "audioFeatures": [
+        "bass",
+        "mid",
+        "treble"
+      ],
+      "props": [
+        {
+          "name": "gain",
+          "label": "Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "smoothing",
+          "label": "Smoothing",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "bassGain",
+          "label": "Bass Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "midGain",
+          "label": "Mid Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "trebleGain",
+          "label": "Treble Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "useAgc",
+          "label": "Auto Gain (AGC)",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "speed",
+          "label": "Speed",
+          "type": "float",
+          "default": 2.0,
+          "min": 0.10000000149011612,
+          "max": 2.0
+        },
+        {
+          "name": "syncBpm",
+          "label": "Sync BPM",
+          "type": "bool",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "beatsPerChange",
+          "label": "Beats Per Change",
+          "type": "float",
+          "default": 4.0,
+          "min": 1.0,
+          "max": 16.0
+        },
+        {
+          "name": "motion",
+          "label": "Rotation",
+          "type": "float",
+          "default": 3.0,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "perspective",
+          "label": "4D Perspective",
+          "type": "float",
+          "default": 3.5999999046325684,
+          "min": 2.799999952316284,
+          "max": 7.0
+        },
+        {
+          "name": "autoOrbit",
+          "label": "Auto Orbit",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "orbitSpeed",
+          "label": "Orbit Speed",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.10000000149011612,
+          "max": 2.0
+        },
+        {
+          "name": "view",
+          "label": "Camera View",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 7.0
+        },
+        {
+          "name": "color",
+          "label": "Colour",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "power",
+          "label": "Radiance",
+          "type": "float",
+          "default": 45.0,
+          "min": 5.0,
+          "max": 160.0
+        },
+        {
+          "name": "radius",
+          "label": "Tube Radius",
+          "type": "float",
+          "default": 0.03500000014901161,
+          "min": 0.004000000189989805,
+          "max": 0.05999999865889549
+        },
+        {
+          "name": "illumination",
+          "label": "Light The Room",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "blinking",
+          "label": "Blink During Moves",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "blinkSpeed",
+          "label": "Blink Speed",
+          "type": "float",
+          "default": 8.0,
+          "min": 0.25,
+          "max": 8.0
+        },
+        {
+          "name": "flicker",
+          "label": "Electrical Shimmer",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "floorRoughness",
+          "label": "Floor Roughness",
+          "type": "float",
+          "default": 0.15000000596046448,
+          "min": 0.05000000074505806,
+          "max": 0.949999988079071
+        },
+        {
+          "name": "floorRoughnessMax",
+          "label": "Floor Roughness Max",
+          "type": "float",
+          "default": 0.6000000238418579,
+          "min": 0.05000000074505806,
+          "max": 0.949999988079071
+        },
+        {
+          "name": "floorTextureLow",
+          "label": "Floor Texture Low",
+          "type": "float",
+          "default": 0.15000000596046448,
+          "min": 0.0,
+          "max": 0.9900000095367432
+        },
+        {
+          "name": "floorTextureHigh",
+          "label": "Floor Texture High",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.009999999776482582,
+          "max": 1.0
+        },
+        {
+          "name": "bloom",
+          "label": "Bloom",
+          "type": "float",
+          "default": 0.05000000074505806,
+          "min": 0.0,
+          "max": 1.2000000476837158
+        },
+        {
+          "name": "glowRadius",
+          "label": "Glow Spread",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "particles",
+          "label": "Floating Particles",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "particleBrightness",
+          "label": "Particle Brightness",
+          "type": "float",
+          "default": 4.0,
+          "min": 0.0,
+          "max": 16.0
+        },
+        {
+          "name": "particleSize",
+          "label": "Grain Size",
+          "type": "float",
+          "default": 0.012000000104308128,
+          "min": 0.0003000000142492354,
+          "max": 0.012000000104308128
+        },
+        {
+          "name": "airSpeed",
+          "label": "Air Speed",
+          "type": "float",
+          "default": 3.0,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "airTurbulence",
+          "label": "Air Turbulence",
+          "type": "float",
+          "default": 2.0,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "ceilingShadows",
+          "label": "Ceiling Shadows",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "shadowSpeed",
+          "label": "Shadow Movement",
+          "type": "float",
+          "default": 2.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "shadowSoftness",
+          "label": "Shadow Softness",
+          "type": "float",
+          "default": 6.0,
+          "min": 1.0,
+          "max": 12.0
+        },
+        {
+          "name": "exposure",
+          "label": "Exposure",
+          "type": "float",
+          "default": 0.6000000238418579,
+          "min": 0.30000001192092896,
+          "max": 1.600000023841858
+        },
+        {
+          "name": "contrast",
+          "label": "Contrast",
+          "type": "float",
+          "default": 1.0399999618530273,
+          "min": 0.8500000238418579,
+          "max": 1.2000000476837158
+        },
+        {
+          "name": "saturation",
+          "label": "Saturation",
+          "type": "float",
+          "default": 0.8500000238418579,
+          "min": 0.0,
+          "max": 1.5
+        },
+        {
+          "name": "pause",
+          "label": "Pause",
+          "type": "bool",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        }
+      ],
+      "source": null,
+      "preview": null
     },
     {
       "id": "test-pattern-generator",

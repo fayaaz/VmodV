@@ -114,8 +114,8 @@ fn plane9_evil_box_fidelity_red_contract() {
     // A — XML lines 2-6: one new canonical Plane9/Dahl scene, with the
     // historical alias accepted even though this preset never shipped under it.
     check!(
-        scenes.len() == 58,
-        "A: expected 58 Point10 scenes, got {}",
+        scenes.len() == 59,
+        "A: expected 59 Point10 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -183,19 +183,19 @@ fn plane9_evil_box_fidelity_red_contract() {
 
     // A/G — the parity fixture and generated catalogue are data contracts, not
     // implementation details. The fixture pins 57/558; the published catalogue
-    // pins 57/463 (ISF transitions are registered but not catalogued).
+    // pins 57/465 (ISF transitions are registered but not catalogued).
     let manifest: serde_json::Value = serde_json::from_str(
         &fs::read_to_string(repo_root.join("tests/fixtures/module-parity.json"))
             .expect("read module-parity.json"),
     )
     .expect("parse module-parity.json");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(58),
-        "G: manifest point10 count is {:?}, expected 58",
+        manifest["counts"]["point10"].as_u64() == Some(59),
+        "G: manifest point10 count is {:?}, expected 59",
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(559),
+        manifest["counts"]["total"].as_u64() == Some(560),
         "G: manifest total is {:?}, expected 559",
         manifest["counts"]["total"]
     );
@@ -206,8 +206,8 @@ fn plane9_evil_box_fidelity_red_contract() {
         .map(|name| name.as_str().expect("manifest module name"))
         .collect();
     check!(
-        manifest_names.len() == 58,
-        "G: manifest point10 array has {} names, expected 58",
+        manifest_names.len() == 59,
+        "G: manifest point10 array has {} names, expected 59",
         manifest_names.len()
     );
     check!(
@@ -225,13 +225,13 @@ fn plane9_evil_box_fidelity_red_contract() {
     )
     .expect("parse docs/modules/modules.json");
     check!(
-        catalogue["counts"]["point10"].as_u64() == Some(58),
-        "G: catalogue point10 count is {:?}, expected 58",
+        catalogue["counts"]["point10"].as_u64() == Some(59),
+        "G: catalogue point10 count is {:?}, expected 59",
         catalogue["counts"]["point10"]
     );
     check!(
-        catalogue["counts"]["total"].as_u64() == Some(464),
-        "G: catalogue total is {:?}, expected 463",
+        catalogue["counts"]["total"].as_u64() == Some(465),
+        "G: catalogue total is {:?}, expected 465",
         catalogue["counts"]["total"]
     );
     let catalogue_matches: Vec<_> = catalogue["modules"]
@@ -286,7 +286,7 @@ fn plane9_evil_box_fidelity_red_contract() {
         "G: module_license exact-4.0 arm is missing Evil Box"
     );
     check!(
-        compact_contains(&ui_model, "checked.len(),58,"),
+        compact_contains(&ui_model, "checked.len(),59,"),
         "G: UI licence provenance count must move from 53 to 54"
     );
 

@@ -1009,6 +1009,8 @@ pub fn all_scenes() -> Vec<Box<dyn Point10Scene>> {
         Box::new(scenes::gravity_spectrum::GravitySpectrum::new()),
         // VmodV-only import of Jaume Sanchez's Bumpy Metaballs (MIT).
         Box::new(scenes::bumpy::BumpyMetaballs::new()),
+        // VmodV-only multi-pass port of Codevember 2026 / 08 "Tesseract".
+        Box::new(scenes::tesseract::Tesseract::new()),
     ]
 }
 
@@ -1024,7 +1026,7 @@ mod tests {
     #[test]
     fn registry_has_the_port_order_scenes() {
         let scenes = all_scenes();
-        assert_eq!(scenes.len(), 58);
+        assert_eq!(scenes.len(), 59);
 
         assert_eq!(scenes[0].name(), "Point10 Chromatic Line");
         assert_eq!(scenes[1].name(), "Point10 Chromatic Wave");
@@ -1094,6 +1096,7 @@ mod tests {
         assert_eq!(scenes[55].name(), "Plane9 Waves of Sin");
         assert_eq!(scenes[56].name(), "Plane9 Gravity Spectrum");
         assert_eq!(scenes[57].name(), "Bumpy Metaballs");
+        assert_eq!(scenes[58].name(), "Tesseract");
         assert!(
             scenes
                 .iter()
@@ -1119,7 +1122,10 @@ mod tests {
             assert_eq!(meta.name, scene.name());
             let expected_author = if scene.name().starts_with(PLANE9_PREFIX) {
                 PLANE9_AUTHOR
-            } else if matches!(scene.name(), "Caustic Observatory 3D" | "Spore Grove") {
+            } else if matches!(
+                scene.name(),
+                "Caustic Observatory 3D" | "Spore Grove" | "Tesseract"
+            ) {
                 "mrdoob"
             } else if scene.name() == "Bumpy Metaballs" {
                 "thespite"
@@ -1341,8 +1347,8 @@ mod tests {
         let names: Vec<&str> = scenes.iter().map(|scene| scene.name()).collect();
         let unique_names: BTreeSet<&str> = names.iter().copied().collect();
         check!(
-            scenes.len() == 58,
-            "roster: expected 58 scenes, got {}",
+            scenes.len() == 59,
+            "roster: expected 59 scenes, got {}",
             scenes.len()
         );
         check!(
@@ -1416,12 +1422,12 @@ mod tests {
         )
         .expect("parse module-parity.json");
         check!(
-            manifest["counts"]["point10"].as_u64() == Some(58),
-            "manifest: point10 count is {:?}, expected 58",
+            manifest["counts"]["point10"].as_u64() == Some(59),
+            "manifest: point10 count is {:?}, expected 59",
             manifest["counts"]["point10"]
         );
         check!(
-            manifest["counts"]["total"].as_u64() == Some(559),
+            manifest["counts"]["total"].as_u64() == Some(560),
             "manifest: total is {:?}, expected 557",
             manifest["counts"]["total"]
         );
@@ -1432,8 +1438,8 @@ mod tests {
             .map(|name| name.as_str().expect("manifest module name"))
             .collect();
         check!(
-            manifest_names.len() == 58,
-            "manifest: expected 58 Point10 names, got {}",
+            manifest_names.len() == 59,
+            "manifest: expected 59 Point10 names, got {}",
             manifest_names.len()
         );
         check!(
@@ -1451,13 +1457,13 @@ mod tests {
         )
         .expect("parse docs/modules/modules.json");
         check!(
-            catalogue["counts"]["point10"].as_u64() == Some(58),
-            "catalogue: point10 count is {:?}, expected 58",
+            catalogue["counts"]["point10"].as_u64() == Some(59),
+            "catalogue: point10 count is {:?}, expected 59",
             catalogue["counts"]["point10"]
         );
         check!(
-            catalogue["counts"]["total"].as_u64() == Some(464),
-            "catalogue: total is {:?}, expected 463",
+            catalogue["counts"]["total"].as_u64() == Some(465),
+            "catalogue: total is {:?}, expected 465",
             catalogue["counts"]["total"]
         );
         let catalogue_modules = catalogue["modules"].as_array().expect("catalogue modules");
@@ -1511,7 +1517,7 @@ mod tests {
             "UI licence map: Spiky is missing from the exact CC BY-NC-SA 4.0 arm"
         );
         check!(
-            compact(&ui_model).contains("checked.len(), 58,"),
+            compact(&ui_model).contains("checked.len(), 59,"),
             "UI licence provenance test: expected count must move from 53 to 54"
         );
 
