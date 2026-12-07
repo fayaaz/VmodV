@@ -3067,7 +3067,7 @@ mod tests {
         }
 
         // Built-in shader + 2D + Point10 definitions, all unique.
-        assert_eq!(map.len(), 35 + 16 + 57, "built-in shader + 2D + Point10");
+        assert_eq!(map.len(), 35 + 16 + 58, "built-in shader + 2D + Point10");
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["type"], json!("float"));
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["min"], json!(0.01));
     }
@@ -3089,7 +3089,7 @@ mod tests {
         assert_eq!(registry.kind("Point10 Not A Scene"), None);
         assert_eq!(
             registry.point10_definitions().len(),
-            57,
+            58,
             "Point10 scene definitions"
         );
     }
@@ -4456,7 +4456,7 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 16 + 57 + 450 + milkdrop_count,
+            35 + 16 + 58 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
     }
@@ -4532,12 +4532,12 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 16 + 57 + 450 + milkdrop_count,
+            35 + 16 + 58 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
         assert_eq!(
             manifest["counts"]["total"].as_u64(),
-            Some(558),
+            Some(559),
             "manifest total"
         );
     }
