@@ -887,16 +887,17 @@ fn particleField(ro: vec3<f32>, rd: vec3<f32>, sceneDist: f32, sp: SceneParams) 
     let p = ro + rd * t + drift;
     let c = floor(p / cell);
     let h = hash31(c);
-    if (h > 0.82) {
+    if (h > 0.62) {
       let jitter = vec3<f32>(hash11(h * 91.7), hash11(h * 37.3), hash11(h * 13.1));
       let center = (c + jitter) * cell - drift;
       let oc = center - ro;
       let along = dot(oc, rd);
       if (along > 0.2) {
         let perp = length(oc - rd * along);
-        let size = 0.06 + 0.06 * hash11(h * 7.7);
+        // `particleSize` is 0.012 m upstream: small, bright grains.
+        let size = 0.009 + 0.009 * hash11(h * 7.7);
         let light = (shaftGlow(center, sp) * 2.0
-          + envDiffuse(vec3<f32>(0.0, 1.0, 0.0)) * 0.35) * 0.6;
+          + envDiffuse(vec3<f32>(0.0, 1.0, 0.0)) * 0.35) * 1.1;
         let fog = exp(-pow(max(along - 4.5, 0.0) * 0.09, 2.0));
         let tw = 0.6 + 0.4 * sin(sp.clock * 1.4 + h * 40.0);
         sum = sum + light * tw * exp(-perp * perp / (size * size)) * fog;
