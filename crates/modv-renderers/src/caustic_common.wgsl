@@ -31,6 +31,30 @@ fn hash21(p: vec2<f32>) -> f32 {
   return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
 }
 
+// Smooth value noise: the stone mottling must not read as hash cells.
+fn noise21(p: vec2<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = hash21(i);
+  let b = hash21(i + vec2<f32>(1.0, 0.0));
+  let c = hash21(i + vec2<f32>(0.0, 1.0));
+  let d = hash21(i + vec2<f32>(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn fbm21(p: vec2<f32>) -> f32 {
+  var v = 0.0;
+  var q = p;
+  var amp = 0.5;
+  for (var i: i32 = 0; i < 3; i = i + 1) {
+    v = v + noise21(q) * amp;
+    q = q * 2.03 + vec2<f32>(7.3, 3.1);
+    amp = amp * 0.5;
+  }
+  return v;
+}
+
 // Vertical capped cylinder, `h` is the half height.
 fn sdCylY(p: vec3<f32>, r: f32, h: f32) -> f32 {
   let d = vec2<f32>(length(p.xz) - r, abs(p.y) - h);
@@ -304,16 +328,22 @@ fn shadeStone(
 ) -> vec3<f32> {
   let up = clamp(n.y, 0.0, 1.0);
   let r = length(p.xz);
-  let mottle = 0.82 + 0.18 * hash21(floor(p.xz * 4.0));
+  // Smooth limestone mottling (`stone-texture.js` relief, approximated).
+  let mottle = 0.78 + 0.34 * fbm21(p.xz * 2.4);
   var alb = vec3<f32>(0.68, 0.58, 0.43) * mottle;
 
   // Concentric seams on the treads.
   let seam = smoothstep(0.0, 0.05, abs(fract(r * 2.3 + 0.5) - 0.5));
   alb = alb * mix(1.0, 0.78, (1.0 - seam) * up);
 
-  // Moss gathers near the waterline and in the vertical joints.
-  let moss = smoothstep(3.6, 5.1, p.y) * (1.0 - smoothstep(0.3, 0.85, up));
-  alb = mix(alb, vec3<f32>(0.20, 0.30, 0.16), moss * 0.45);
+  // Moss gathers near the waterline, in the vertical joints and around the
+  // column bases (`moss.js` follows the seams and the algae roots).
+  let mossBand = smoothstep(3.2, 5.0, p.y);
+  let mossCrev = 1.0 - smoothstep(0.25, 0.90, up);
+  let mossNoise = 0.55 + 0.45 * fbm21(p.xz * 3.7 + vec2<f32>(1.7, 4.3));
+  let columnBase = exp(-pow((r - RING_R) * 1.3, 2.0)) * smoothstep(0.2, 1.1, p.y);
+  let moss = clamp(mossBand * (0.35 + 0.65 * mossCrev) * mossNoise + columnBase * 0.55, 0.0, 1.0);
+  alb = mix(alb, vec3<f32>(0.15, 0.28, 0.11), moss * 0.8);
 
   // Vertical flutes on the distant columns.
   if (mat > 1.5 && mat < 2.5) {
@@ -769,7 +799,7 @@ fn algaeLayer(camUv: vec2<f32>, cam: CameraRay, sceneDist: f32, sp: SceneParams)
   if (sp.algae <= 0.001) {
     return Layer(acc, alpha);
   }
-  for (var c: i32 = 0; c < 16; c = c + 1) {
+  for (var c: i32 = 0; c < 28; c = c + 1) {
     let fc = f32(c);
     let column = c < 12;
     var angle = fc * 2.399963;
@@ -789,10 +819,10 @@ fn algaeLayer(camUv: vec2<f32>, cam: CameraRay, sceneDist: f32, sp: SceneParams)
     if (rayT > sceneDist) {
       continue;
     }
-    for (var b: i32 = 0; b < 3; b = b + 1) {
+    for (var b: i32 = 0; b < 4; b = b + 1) {
       let fb = f32(b);
-      let height = (0.55 + hash11(fc * 3.1 + fb * 7.7) * 0.9) * cam.focal / screen.z;
-      let width = 0.030 * cam.focal / screen.z;
+      let height = (0.7 + hash11(fc * 3.1 + fb * 7.7) * 1.5) * cam.focal / screen.z;
+      let width = 0.034 * cam.focal / screen.z;
       let dx = camUv.x - screen.x;
       let dy = camUv.y - screen.y;
       if (dy < 0.0 || dy > height) {
@@ -820,9 +850,9 @@ fn algaeLayer(camUv: vec2<f32>, cam: CameraRay, sceneDist: f32, sp: SceneParams)
 // ---------------------------------------------------------------------------
 fn motes(pix: vec2<f32>, res: vec2<f32>, cam: CameraRay, sp: SceneParams) -> vec3<f32> {
   var sum = vec3<f32>(0.0);
-  for (var l: i32 = 0; l < 5; l = l + 1) {
+  for (var l: i32 = 0; l < 6; l = l + 1) {
     let fl = f32(l);
-    let scale = 8.0 + fl * 4.0;
+    let scale = 8.0 + fl * 3.5;
     let drift = vec2<f32>(
       sin(sp.clock * 0.05 + fl * 1.7) * 0.30,
       -sp.clock * (0.04 + 0.012 * fl),
@@ -833,7 +863,7 @@ fn motes(pix: vec2<f32>, res: vec2<f32>, cam: CameraRay, sp: SceneParams) -> vec
     let f = fract(q) - vec2<f32>(0.5);
     let d = length(f);
     let tw = 0.5 + 0.5 * sin(sp.clock * 1.4 + h * 40.0);
-    let grain = (1.0 - smoothstep(0.02, 0.09, d)) * step(0.80 - 0.03 * fl, h);
+    let grain = (1.0 - smoothstep(0.03, 0.12, d)) * step(0.55 - 0.03 * fl, h);
     // The depth of this parallax layer, so the grain samples the same light
     // field as the room instead of a flat screen glow.
     let world = cam.ro + cam.rd * (2.5 + fl * 2.4);
@@ -841,9 +871,9 @@ fn motes(pix: vec2<f32>, res: vec2<f32>, cam: CameraRay, sp: SceneParams) -> vec
       + vec3<f32>(0.10, 0.26, 0.30)
         * (0.35 + 0.65 * clamp(world.y / WATER_Y, 0.0, 1.0));
     let tint = mix(lit, vec3<f32>(0.55, 0.85, 0.95), 0.35);
-    let fade = exp(-fl * 0.18);
+    let fade = exp(-fl * 0.12);
     sum = sum + tint * grain * tw * fade
-      * (0.22 + 0.30 * sp.treble + 0.18 * sp.kick) * sp.particles;
+      * (0.50 + 0.50 * sp.treble + 0.30 * sp.kick) * sp.particles;
   }
   return sum;
 }
@@ -856,15 +886,33 @@ fn shaftVolume(ro: vec3<f32>, rd: vec3<f32>, sceneDist: f32, sp: SceneParams) ->
   if (sp.shafts <= 0.001) {
     return vec3<f32>(0.0);
   }
-  let steps = 6;
-  let end = min(sceneDist, 26.0);
+  // Midpoint integration of the upstream volume: cone envelope around the
+  // aperture, caustic-pattern modulation, point-light falloff, Henyey-Greenstein
+  // phase and per-channel extinction.
+  let steps = 16;
+  let end = min(sceneDist, 30.0);
   let step = end / f32(steps);
   var sum = vec3<f32>(0.0);
   for (var i: i32 = 0; i < steps; i = i + 1) {
-    let t = (f32(i) + 0.5) * step;
-    sum = sum + shaftGlow(ro + rd * t, sp) * step;
+    let travel = (f32(i) + 0.5) * step;
+    let p = ro + rd * travel;
+    let below = max(WATER_Y - p.y, 0.0);
+    let spread = (below * 0.3 + 1.0) * 3.6;
+    let aperture = p.xz / spread;
+    let envelope = exp(-dot(aperture, aperture) * 1.6);
+    let pattern = clamp(causticField(p.xz * 0.7, sp) * 0.5, 0.08, 2.5);
+    let toLight = vec3<f32>(0.0, 8.5, 0.0) - p;
+    let lightDistance = length(toLight);
+    let L = toLight / max(lightDistance, 0.001);
+    let cosine = dot(rd, -L);
+    let phase = pow(1.2025 - cosine * 0.9, -1.5) * 0.8;
+    let extinction = exp(-vec3<f32>(0.08, 0.025, 0.015) * below);
+    let cameraTransmission = exp(-pow(max(travel - 4.5, 0.0) * 0.09, 2.0));
+    let irradiance = 260.0 / max(lightDistance * lightDistance * 12.566, 1.0);
+    sum = sum + extinction * vec3<f32>(0.20, 0.62, 0.72) * irradiance
+      * envelope * pattern * phase * cameraTransmission * step;
   }
-  return sum * 0.16;
+  return sum * 0.9 * sp.shafts * sp.glow * (0.6 + 0.4 * sp.bass);
 }
 
 // ---------------------------------------------------------------------------
