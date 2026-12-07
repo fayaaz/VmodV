@@ -114,8 +114,8 @@ fn plane9_evil_box_fidelity_red_contract() {
     // A — XML lines 2-6: one new canonical Plane9/Dahl scene, with the
     // historical alias accepted even though this preset never shipped under it.
     check!(
-        scenes.len() == 57,
-        "A: expected 57 Point10 scenes, got {}",
+        scenes.len() == 58,
+        "A: expected 58 Point10 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -190,13 +190,13 @@ fn plane9_evil_box_fidelity_red_contract() {
     )
     .expect("parse module-parity.json");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(57),
-        "G: manifest point10 count is {:?}, expected 57",
+        manifest["counts"]["point10"].as_u64() == Some(58),
+        "G: manifest point10 count is {:?}, expected 58",
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(558),
-        "G: manifest total is {:?}, expected 558",
+        manifest["counts"]["total"].as_u64() == Some(559),
+        "G: manifest total is {:?}, expected 559",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -206,8 +206,8 @@ fn plane9_evil_box_fidelity_red_contract() {
         .map(|name| name.as_str().expect("manifest module name"))
         .collect();
     check!(
-        manifest_names.len() == 57,
-        "G: manifest point10 array has {} names, expected 56",
+        manifest_names.len() == 58,
+        "G: manifest point10 array has {} names, expected 58",
         manifest_names.len()
     );
     check!(
@@ -225,12 +225,12 @@ fn plane9_evil_box_fidelity_red_contract() {
     )
     .expect("parse docs/modules/modules.json");
     check!(
-        catalogue["counts"]["point10"].as_u64() == Some(57),
-        "G: catalogue point10 count is {:?}, expected 56",
+        catalogue["counts"]["point10"].as_u64() == Some(58),
+        "G: catalogue point10 count is {:?}, expected 58",
         catalogue["counts"]["point10"]
     );
     check!(
-        catalogue["counts"]["total"].as_u64() == Some(463),
+        catalogue["counts"]["total"].as_u64() == Some(464),
         "G: catalogue total is {:?}, expected 463",
         catalogue["counts"]["total"]
     );
@@ -286,7 +286,7 @@ fn plane9_evil_box_fidelity_red_contract() {
         "G: module_license exact-4.0 arm is missing Evil Box"
     );
     check!(
-        compact_contains(&ui_model, "checked.len(),57,"),
+        compact_contains(&ui_model, "checked.len(),58,"),
         "G: UI licence provenance count must move from 53 to 54"
     );
 

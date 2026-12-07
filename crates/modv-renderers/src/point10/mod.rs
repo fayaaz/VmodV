@@ -1119,7 +1119,7 @@ mod tests {
             assert_eq!(meta.name, scene.name());
             let expected_author = if scene.name().starts_with(PLANE9_PREFIX) {
                 PLANE9_AUTHOR
-            } else if scene.name() == "Caustic Observatory 3D" {
+            } else if matches!(scene.name(), "Caustic Observatory 3D" | "Spore Grove") {
                 "mrdoob"
             } else if scene.name() == "Bumpy Metaballs" {
                 "thespite"
@@ -1341,8 +1341,8 @@ mod tests {
         let names: Vec<&str> = scenes.iter().map(|scene| scene.name()).collect();
         let unique_names: BTreeSet<&str> = names.iter().copied().collect();
         check!(
-            scenes.len() == 57,
-            "roster: expected 57 scenes, got {}",
+            scenes.len() == 58,
+            "roster: expected 58 scenes, got {}",
             scenes.len()
         );
         check!(
@@ -1416,12 +1416,12 @@ mod tests {
         )
         .expect("parse module-parity.json");
         check!(
-            manifest["counts"]["point10"].as_u64() == Some(57),
-            "manifest: point10 count is {:?}, expected 57",
+            manifest["counts"]["point10"].as_u64() == Some(58),
+            "manifest: point10 count is {:?}, expected 58",
             manifest["counts"]["point10"]
         );
         check!(
-            manifest["counts"]["total"].as_u64() == Some(558),
+            manifest["counts"]["total"].as_u64() == Some(559),
             "manifest: total is {:?}, expected 557",
             manifest["counts"]["total"]
         );
@@ -1432,8 +1432,8 @@ mod tests {
             .map(|name| name.as_str().expect("manifest module name"))
             .collect();
         check!(
-            manifest_names.len() == 57,
-            "manifest: expected 57 Point10 names, got {}",
+            manifest_names.len() == 58,
+            "manifest: expected 58 Point10 names, got {}",
             manifest_names.len()
         );
         check!(
@@ -1451,12 +1451,12 @@ mod tests {
         )
         .expect("parse docs/modules/modules.json");
         check!(
-            catalogue["counts"]["point10"].as_u64() == Some(57),
-            "catalogue: point10 count is {:?}, expected 56",
+            catalogue["counts"]["point10"].as_u64() == Some(58),
+            "catalogue: point10 count is {:?}, expected 58",
             catalogue["counts"]["point10"]
         );
         check!(
-            catalogue["counts"]["total"].as_u64() == Some(463),
+            catalogue["counts"]["total"].as_u64() == Some(464),
             "catalogue: total is {:?}, expected 463",
             catalogue["counts"]["total"]
         );
@@ -1511,7 +1511,7 @@ mod tests {
             "UI licence map: Spiky is missing from the exact CC BY-NC-SA 4.0 arm"
         );
         check!(
-            compact(&ui_model).contains("checked.len(), 57,"),
+            compact(&ui_model).contains("checked.len(), 58,"),
             "UI licence provenance test: expected count must move from 53 to 54"
         );
 

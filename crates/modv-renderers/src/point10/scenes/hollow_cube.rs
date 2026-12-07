@@ -2438,6 +2438,7 @@ mod tests {
         expected_names.push("Point10 Glyph Rain");
         expected_names.push("Caustic Observatory 3D");
         expected_names.push("Bumpy Metaballs");
+        expected_names.push("Spore Grove");
         expected_names.extend_from_slice(&NEW_NAMES);
         expected_names.sort_unstable();
         let mut actual_names = names.clone();
@@ -2455,8 +2456,8 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         check!(
-            scenes.len() == 57,
-            "A: expected 57 Point10 scenes, got {}",
+            scenes.len() == 58,
+            "A: expected 58 Point10 scenes, got {}",
             scenes.len()
         );
         let mut unique_names = names.clone();
@@ -2506,12 +2507,12 @@ mod tests {
         ))
         .expect("module-parity.json must parse");
         check!(
-            manifest["counts"]["point10"].as_u64() == Some(57),
+            manifest["counts"]["point10"].as_u64() == Some(58),
             "G: module-parity point10 count must be 56, got {:?}",
             manifest["counts"]["point10"]
         );
         check!(
-            manifest["counts"]["total"].as_u64() == Some(558),
+            manifest["counts"]["total"].as_u64() == Some(559),
             "G: module-parity total must be 558, got {:?}",
             manifest["counts"]["total"]
         );
@@ -2522,7 +2523,7 @@ mod tests {
             .map(|name| name.as_str().expect("point10 name"))
             .collect();
         check!(
-            manifest_names.len() == 57,
+            manifest_names.len() == 58,
             "G: module-parity point10 array must contain 56 names, got {}",
             manifest_names.len()
         );
@@ -2541,12 +2542,12 @@ mod tests {
             serde_json::from_str(include_str!("../../../../../docs/modules/modules.json"))
                 .expect("generated module catalogue must parse");
         check!(
-            docs["counts"]["point10"].as_u64() == Some(57),
+            docs["counts"]["point10"].as_u64() == Some(58),
             "G: generated catalogue point10 count must be 57, got {:?}",
             docs["counts"]["point10"]
         );
         check!(
-            docs["counts"]["total"].as_u64() == Some(463),
+            docs["counts"]["total"].as_u64() == Some(464),
             "G: generated catalogue total must be 463, got {:?}",
             docs["counts"]["total"]
         );
