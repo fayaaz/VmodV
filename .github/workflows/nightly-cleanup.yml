@@ -1,11 +1,17 @@
 name: Nightly cleanup
 
-# Stale drafts left by failed or cancelled `release.yml` runs on `main`. That
-# workflow creates the GitHub release as a draft before validation and only
-# publishes it when lint/tests pass, so a red run can strand an invisible
-# draft. This job deletes only drafts that automation cut from `main` and that
-# are older than a day; it never creates or edits a release, touches a PR or
-# removes a git tag. The pruning rules live in tools/prune-draft-releases.sh.
+# Stale drafts left by failed or cancelled `release.yml` runs on `main`, plus a
+# capacity retry for the latest release. That workflow creates the GitHub
+# release as a draft before validation and only publishes it when lint/tests
+# pass, so a red run can strand an invisible draft. This job deletes only
+# drafts that automation cut from `main` and that are older than a day; it never
+# creates or edits a release, touches a PR or removes a git tag. The pruning
+# rules live in tools/prune-draft-releases.sh.
+#
+# It also retries the Release run behind the latest published release when the
+# only unsuccessful jobs were cancelled before a runner ever started them
+# (runner capacity, e.g. the macOS arm64 runner). Real failures are left alone.
+# The retry rules live in tools/retry-capacity-runs.sh.
 on:
   schedule:
     - cron: '0 3 * * *'
@@ -13,6 +19,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: nightly-cleanup
@@ -31,3 +38,6 @@ jobs:
 
       - name: Delete automated draft releases older than a day
         run: bash tools/prune-draft-releases.sh
+
+      - name: Retry capacity-starved Release runs for the latest release
+        run: bash tools/retry-capacity-runs.sh

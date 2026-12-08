@@ -66,7 +66,11 @@ Merge commits are ignored.
    that automation cut from `main`. It matches only `vX.Y.Z`-tagged releases
    authored by a `[bot]` account whose notes carry the workflow's marker —
    published releases, recent drafts, hand-written drafts, git tags and PRs
-   are untouched.
+   are untouched. The same job calls `tools/retry-capacity-runs.sh`: for the
+   **latest published release** only, it re-runs the failed jobs of its Release
+   run when every unsuccessful job was cancelled before a runner started it
+   (runner capacity, e.g. the macOS arm64 runner). Runs with a real failure
+   are never retried, and older releases are never touched.
 
 This is the only release channel: the old rolling `nightly` prerelease was
 removed (the nightly job only prunes stale drafts) — download the latest

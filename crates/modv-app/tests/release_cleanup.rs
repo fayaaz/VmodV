@@ -1,4 +1,5 @@
-//! REL-12: nightly pruning of stale automated draft releases.
+//! REL-12: nightly pruning of stale automated draft releases, plus the nightly
+//! retry of capacity-starved release runs.
 //!
 //! `release.yml` tags and creates the GitHub release as a draft as soon as a
 //! version is known, then `publish` flips it visible only if `validate` passes.
@@ -6,6 +7,11 @@
 //! forever. The nightly cleanup must delete only drafts that automation
 //! created from `main`, older than a day, and must leave published releases,
 //! recent drafts, hand-written drafts and git tags untouched.
+//!
+//! The same cleanup also retries the Release workflow run behind the **latest
+//! published release** when it failed only because a runner never acquired
+//! capacity (a `cancelled`/`timed_out` job with no executed steps). Real test or
+//! build failures are never retried, and older releases are never touched.
 //!
 //! Run with:
 //!
@@ -263,6 +269,185 @@ fn pruner_guards_the_release_origin_and_age() {
         assert!(
             script.contains(required),
             "prune-draft-releases.sh is missing {required:?}"
+        );
+    }
+}
+
+/// Fixture for the nightly capacity retry: pre-projected run/job rows and a
+/// `gh` stub that records every invocation.
+struct RetryFixture {
+    dir: PathBuf,
+}
+
+impl RetryFixture {
+    fn new(runs: &str, jobs: &str) -> Self {
+        let sequence = NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system time is after the Unix epoch")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "modv-capacity-retry-{}-{nanos}-{sequence}",
+            std::process::id()
+        ));
+        fs::create_dir_all(dir.join("bin")).expect("create fixture directory");
+        fs::write(dir.join("runs.tsv"), runs).expect("write run fixture");
+        fs::write(dir.join("jobs.tsv"), jobs).expect("write job fixture");
+        fs::write(
+            dir.join("bin/gh"),
+            concat!(
+                "#!/usr/bin/env bash\n",
+                "{ printf '%s' \"$*\" | tr '\\n' ' '; printf '\\n'; } >> \"$GH_LOG\"\n",
+            ),
+        )
+        .expect("write gh stub");
+        fs::set_permissions(dir.join("bin/gh"), fs::Permissions::from_mode(0o755))
+            .expect("make gh stub executable");
+        Self { dir }
+    }
+
+    fn run(&self, dry_run: bool) -> Output {
+        let root = repo_root();
+        let path = std::env::var("PATH").unwrap_or_default();
+        Command::new("bash")
+            .arg(root.join("tools/retry-capacity-runs.sh"))
+            .current_dir(&root)
+            .env("PATH", format!("{}:{path}", self.dir.join("bin").display()))
+            .env("GH_LOG", self.dir.join("gh.log"))
+            .env("GITHUB_REPOSITORY", "modv/test")
+            .env("RELEASE_TAG", "v9.9.9")
+            .env("RELEASE_SHA", "abc123")
+            .env("RUNS_TSV_FILE", self.dir.join("runs.tsv"))
+            .env("JOBS_TSV_FILE", self.dir.join("jobs.tsv"))
+            .env("DRY_RUN", if dry_run { "true" } else { "false" })
+            .output()
+            .expect("run retry-capacity-runs.sh")
+    }
+
+    fn gh_log(&self) -> String {
+        read_text(&self.dir.join("gh.log"))
+    }
+
+    fn gh_was_called(&self) -> bool {
+        self.dir.join("gh.log").exists()
+    }
+}
+
+impl Drop for RetryFixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// `id, head sha, status, conclusion, attempt` rows, newest first.
+const CAPACITY_RUNS: &str = "111\tabc123\tcompleted\tfailure\t1\n\
+                            222\tdef456\tcompleted\tfailure\t1\n";
+
+/// `run id, conclusion, step count, runner name` rows, mirroring the script's
+/// `gh api` projection. A runner that never started: no steps, no runner name.
+const CAPACITY_JOBS: &str = "111\tcancelled\t0\t\n\
+                            222\tfailure\t9\tubuntu-latest\n";
+
+fn assert_script_ok(output: &Output) {
+    assert!(
+        output.status.success(),
+        "retry script failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn retries_a_capacity_cancelled_run_of_the_latest_release_only() {
+    let fixture = RetryFixture::new(CAPACITY_RUNS, CAPACITY_JOBS);
+    let output = fixture.run(false);
+    assert_script_ok(&output);
+    assert_eq!(
+        fixture.gh_log().lines().collect::<Vec<_>>(),
+        vec!["run rerun 111 --failed --repo modv/test"],
+        "only the latest release's capacity-cancelled run may be retried"
+    );
+}
+
+#[test]
+fn does_not_retry_a_real_failure() {
+    let jobs = "111\tfailure\t9\tmacos-15\n";
+    let fixture = RetryFixture::new(CAPACITY_RUNS, jobs);
+    let output = fixture.run(false);
+    assert_script_ok(&output);
+    assert!(
+        !fixture.gh_was_called(),
+        "a run with a real failed step must not be retried"
+    );
+}
+
+#[test]
+fn does_not_retry_a_successful_run() {
+    let runs = "111\tabc123\tcompleted\tsuccess\t1\n";
+    let fixture = RetryFixture::new(runs, CAPACITY_JOBS);
+    let output = fixture.run(false);
+    assert_script_ok(&output);
+    assert!(
+        !fixture.gh_was_called(),
+        "a successful run must not be retried"
+    );
+}
+
+#[test]
+fn does_not_retry_an_older_releases_run() {
+    let runs = "222\tdef456\tcompleted\tfailure\t1\n";
+    let jobs = "222\tcancelled\t0\t\n";
+    let fixture = RetryFixture::new(runs, jobs);
+    let output = fixture.run(false);
+    assert_script_ok(&output);
+    assert!(
+        !fixture.gh_was_called(),
+        "only the latest published release's run may be retried"
+    );
+}
+
+#[test]
+fn capacity_retry_dry_run_only_reports() {
+    let fixture = RetryFixture::new(CAPACITY_RUNS, CAPACITY_JOBS);
+    let output = fixture.run(true);
+    assert_script_ok(&output);
+    let stdout = String::from_utf8(output.stdout).expect("script stdout is UTF-8");
+    assert!(
+        stdout.contains("would rerun 111"),
+        "dry run did not report the retry: {stdout}"
+    );
+    assert!(!fixture.gh_was_called(), "dry run must not call gh at all");
+}
+
+#[test]
+fn nightly_cleanup_retries_capacity_failed_release_runs() {
+    let workflow = read_text(&repo_root().join(".github/workflows/nightly-cleanup.yml"));
+    for required in [
+        "actions: write",
+        "bash tools/retry-capacity-runs.sh",
+        "bash tools/prune-draft-releases.sh",
+    ] {
+        assert!(
+            workflow.contains(required),
+            "nightly-cleanup.yml is missing {required:?}"
+        );
+    }
+}
+
+#[test]
+fn capacity_retry_is_scoped_to_the_latest_release_and_unstarted_jobs() {
+    let script = read_text(&repo_root().join("tools/retry-capacity-runs.sh"));
+    for required in [
+        "releases/latest",
+        "rerun",
+        "--failed",
+        "cancelled",
+        "timed_out",
+        "steps",
+    ] {
+        assert!(
+            script.contains(required),
+            "retry-capacity-runs.sh is missing {required:?}"
         );
     }
 }
