@@ -11,6 +11,10 @@ use super::data::Mulberry32;
 /// Fixed simulation step (`STEP = 1 / 60`).
 pub const STEP: f32 = 1.0 / 60.0;
 
+/// Music response gains: the kick envelope is sharper than the bass swell.
+const AUDIO_KICK_GAIN: f32 = 0.6;
+const AUDIO_BASS_GAIN: f32 = 0.35;
+
 /// The eight upstream palettes, as sRGB hex triples: light crust, deep crust,
 /// dark core. `linear_palette` converts them the way three.js `Color` does.
 pub const PALETTES: [(&str, [u32; 3]); 8] = [
@@ -384,6 +388,8 @@ pub struct Life {
     pulse_focus: f32,
     pulse_dir: [f32; 3],
     last_pulse_amp: f32,
+    audio_bass: f32,
+    audio_beat: f32,
     spore_dir: [f32; 3],
     spore_cone: f32,
     spore_chance: f32,
@@ -434,6 +440,8 @@ impl Life {
             pulse_focus: 0.0,
             pulse_dir: [0.0, 1.0, 0.0],
             last_pulse_amp: 0.0,
+            audio_bass: 0.0,
+            audio_beat: 0.0,
             spore_dir: [0.0, 1.0, 0.0],
             spore_cone: 0.98,
             spore_chance: 0.0,
@@ -449,6 +457,24 @@ impl Life {
 
     fn random(&mut self) -> f32 {
         self.random.next() as f32
+    }
+
+    /// Feed the music response: the lever-adjusted bass band and kick
+    /// envelope (`AudioBridge::bands[0]` and `beat_env`).
+    ///
+    /// Both ride the same swell as the breath pulses, so a kick pushes the
+    /// colony outward from its centre of mass and a bass note holds it open.
+    pub fn set_audio(&mut self, bass: f32, beat: f32) {
+        self.audio_bass = if bass.is_finite() {
+            bass.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.audio_beat = if beat.is_finite() {
+            beat.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
     }
 
     /// `applyWildness(w, false)` plus the look reset.
@@ -596,7 +622,8 @@ impl Life {
             focus += p.focus * a;
             dir = add(dir, scale(p.dir, a));
         }
-        let total = amount * amp;
+        let total =
+            amount * amp + AUDIO_BASS_GAIN * self.audio_bass + AUDIO_KICK_GAIN * self.audio_beat;
         self.pulse_amp = total;
         self.pulse_rate = if dt > 0.0 {
             (total - self.last_pulse_amp) / dt
@@ -1041,5 +1068,33 @@ mod tests {
             life.ease(STEP);
         }
         assert!((life.eased.pressure - 1.7).abs() < 1e-3);
+    }
+
+    #[test]
+    fn music_drives_the_swell_independently_of_breathing() {
+        let mut life = Life::new(11);
+        life.eased.breathe = 0.0; // no breath pulses: the swell is the music alone
+        life.update_pulses(STEP, 1.0);
+        assert_eq!(life.pulse_amp, 0.0);
+
+        life.set_audio(0.0, 1.0);
+        life.update_pulses(STEP, 1.0);
+        assert!(life.pulse_amp > 0.0);
+        assert!(life.pulse_rate > 0.0, "a kick attack pushes outward");
+
+        life.set_audio(0.0, 0.0);
+        life.update_pulses(STEP, 1.0);
+        assert!(life.pulse_rate < 0.0, "the release pulls inward");
+
+        life.set_audio(1.0, 0.0);
+        life.update_pulses(STEP, 1.0);
+        assert!(life.pulse_amp > 0.0);
+        assert!(life.pulse_rate > 0.0, "a bass attack pushes outward");
+
+        // Out-of-range and non-finite input cannot poison the controls.
+        life.set_audio(f32::NAN, 5.0);
+        life.update_pulses(STEP, 1.0);
+        assert!(life.pulse_amp.is_finite());
+        assert!(life.pulse_amp >= 0.0);
     }
 }

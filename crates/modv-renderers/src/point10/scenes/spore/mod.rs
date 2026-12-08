@@ -66,7 +66,8 @@
 //!   prop's centreless default of zero: there is no pointer in a VJ render.
 //!   The camera's idle orbit is kept through [`life::Life`].
 //! * The source's sound design and its optional motion-blur pass are out of
-//!   scope; the responsiveness levers are still published for the host.
+//!   scope. The host's kick envelope and bass band drive the colony swell
+//!   through [`life::Life::set_audio`], so the responsiveness levers reach it.
 //! * Fixed steps inside one frame share the post-step controls. At 60 fps there
 //!   is exactly one step per frame, so this only differs below that rate.
 
@@ -782,8 +783,15 @@ impl Point10Scene for Spore {
         }
     }
 
-    fn update(&mut self, dt: f32, _audio: &crate::point10::audio_bridge::AudioBridge) {
+    fn update(&mut self, dt: f32, audio: &crate::point10::audio_bridge::AudioBridge) {
         self.last_dt = frame_dt(dt);
+        // Music response: the kick envelope and bass band ride the scene's own
+        // pulse mechanism, which expands each colony from its centre of mass.
+        if audio.has_audio {
+            self.life.set_audio(audio.bands[0], audio.beat_env);
+        } else {
+            self.life.set_audio(0.0, 0.0);
+        }
         self.frame += 1;
         let advance = self.life.advance(self.last_dt);
         self.alpha = advance.alpha;
@@ -4449,5 +4457,47 @@ mod tests {
         assert!(warm > 10, "the warm studio palette must reach the screen");
         assert!(bright > 10, "lit grains must be visible");
         let _ = &mut bridge;
+    }
+
+    #[test]
+    fn music_moves_the_colony() {
+        let mut scene = Spore::new();
+        let mut bridge = AudioBridge::new();
+        scene.update(1.0 / 60.0, &bridge);
+        let rest = scene.life.controls().pulse_amp;
+        assert_eq!(rest, 0.0, "silence must leave the colony at rest");
+
+        // A kick opens the swell, and its rising edge is an outward push.
+        bridge.has_audio = true;
+        bridge.beat_env = 1.0;
+        scene.update(1.0 / 60.0, &bridge);
+        let kick = scene.life.controls();
+        assert!(kick.pulse_amp > 0.0, "a kick must expand the colony");
+        assert!(kick.pulse_rate > 0.0, "a kick must push outward");
+
+        // Bass holds the swell open after the kick envelope falls.
+        bridge.beat_env = 0.0;
+        bridge.bands[0] = 1.0;
+        scene.update(1.0 / 60.0, &bridge);
+        assert!(
+            scene.life.controls().pulse_amp > 0.0,
+            "bass must pulse the colony"
+        );
+
+        // Releasing the music pulls the mass back toward its centre.
+        bridge.bands[0] = 0.0;
+        scene.update(1.0 / 60.0, &bridge);
+        assert!(
+            scene.life.controls().pulse_rate < 0.0,
+            "the release must pull inward"
+        );
+
+        // Without an audio feed the response is forced silent, whatever the
+        // stale bridge values say.
+        bridge.has_audio = false;
+        bridge.bands[0] = 1.0;
+        bridge.beat_env = 1.0;
+        scene.update(1.0 / 60.0, &bridge);
+        assert_eq!(scene.life.controls().pulse_amp, 0.0);
     }
 }
