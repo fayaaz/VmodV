@@ -1661,12 +1661,62 @@ impl ModuleRegistry {
     ///
     /// This is the JS spread of `moduleDefinition.meta`
     /// (`modules.js:247-249`): `name`, `author`, `version`, `type`, plus
-    /// `category`, `audioFeatures` and `previewWithOutput` when declared. ISF
+    /// `category`, `audioFeatures` and `previewWithOutput` when declared.
+    /// `tags` is VmodV's addition ([`Self::descriptive_tags`]), and ISF
     /// modules may also carry app-side metadata the header format cannot
     /// express (`defaultCompositeOperation`). The JS defaults (`alpha`,
     /// `enabled`, `compositeOperation`), the caller's `moduleMeta` and
     /// `isGallery` are applied by the store afterwards.
     pub fn meta_fields(&self, name: &str) -> Option<Map<String, Value>> {
+        let mut meta = self.meta_fields_untagged(name)?;
+        let tags = self.descriptive_tags(name)?;
+        meta.insert("tags".to_string(), json!(tags));
+        Some(meta)
+    }
+
+    /// The descriptive tags the Gallery and the module info window show for a
+    /// registered module.
+    ///
+    /// ISF headers contribute their `CATEGORIES`/`TAGS`; every module also
+    /// gets a baseline (`scene`/`effect`), its renderer kind, its name words
+    /// and any curated extras from [`modv_renderers::module_tags`].
+    pub fn descriptive_tags(&self, name: &str) -> Option<Vec<String>> {
+        let kind = self.kind(name)?;
+        let category: Option<String> = match kind {
+            ModuleKind::Shader => self
+                .shader_module(name)?
+                .category
+                .clone()
+                .map(|c| c.into_owned()),
+            ModuleKind::TwoD => self
+                .two_d_definition(name)?
+                .meta
+                .category
+                .map(str::to_string),
+            ModuleKind::Point10 => {
+                let category = &self.point10_definition(name)?.meta.category;
+                if category.is_empty() {
+                    None
+                } else {
+                    Some(category.to_string())
+                }
+            }
+            ModuleKind::Isf => self.isf_definition(name)?.meta.category.clone(),
+            ModuleKind::Milkdrop => Some(self.milkdrop_definition(name)?.meta.category.clone()),
+        };
+        let header_tags: Vec<String> = match kind {
+            ModuleKind::Isf => self.isf_definition(name)?.meta.tags.clone(),
+            _ => Vec::new(),
+        };
+        Some(modv_renderers::module_tags::module_tags(
+            name,
+            kind.as_str(),
+            category.as_deref(),
+            &header_tags,
+        ))
+    }
+
+    fn meta_fields_untagged(&self, name: &str) -> Option<Map<String, Value>> {
         match self.kind(name)? {
             ModuleKind::Shader => {
                 let definition = self.shader_module(name)?;
@@ -3016,6 +3066,79 @@ mod tests {
                 .get("previewWithOutput")
                 .is_none()
         );
+    }
+
+    fn meta_tags(registry: &ModuleRegistry, name: &str) -> Vec<String> {
+        registry.meta_fields(name).expect("registered")["tags"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{name} has no tags array"))
+            .iter()
+            .map(|tag| tag.as_str().expect("tag string").to_string())
+            .collect()
+    }
+
+    #[test]
+    fn meta_fields_carry_searchable_tags_for_every_builtin() {
+        let registry = ModuleRegistry::builtin();
+
+        // The reference example: Spore Grove is biological.
+        let spore = meta_tags(&registry, "Spore Grove");
+        for expected in ["mushroom", "spore", "biology", "scene", "point10"] {
+            assert!(spore.iter().any(|tag| tag == expected), "{spore:?}");
+        }
+
+        let Value::Object(map) = registry.registered_modules_ref() else {
+            panic!("registered modules must be an object");
+        };
+        for name in map.keys() {
+            let tags = meta_tags(&registry, name);
+            assert!(tags.len() >= 2, "{name} only has {tags:?}");
+            for tag in &tags {
+                assert_eq!(
+                    tag,
+                    &tag.to_lowercase(),
+                    "{name} tag {tag:?} is not lowercase"
+                );
+            }
+            let mut sorted = tags.clone();
+            sorted.sort();
+            sorted.dedup();
+            assert_eq!(
+                sorted.len(),
+                tags.len(),
+                "{name} has duplicate tags: {tags:?}"
+            );
+            let kind = registry.kind(name).expect("kind");
+            assert!(
+                tags.iter().any(|tag| tag == kind.as_str()),
+                "{name} is missing its renderer tag {:?}: {tags:?}",
+                kind.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn isf_meta_fields_include_header_categories_as_tags() {
+        let source = r#"/*{
+            "CREDIT": "by test",
+            "CATEGORIES": ["Generator", "Particles"],
+            "TAGS": ["organic", "Generator"]
+        }*/
+        void main() { gl_FragColor = vec4(0.0); }"#;
+        let dir = write_inline_isf(source);
+        let registry = ModuleRegistry::build(Some(&dir));
+        let tags = meta_tags(&registry, "Inline Test");
+        for expected in ["generator", "particles", "organic", "effect", "isf"] {
+            assert!(tags.iter().any(|tag| tag == expected), "{tags:?}");
+        }
+        assert_eq!(
+            tags.iter()
+                .filter(|tag| tag.as_str() == "generator")
+                .count(),
+            1,
+            "{tags:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

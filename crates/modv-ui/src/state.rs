@@ -4,7 +4,7 @@
 //! interaction state (selection, focus, drag sources) and the command queues
 //! the app drains after drawing.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -302,11 +302,8 @@ pub struct UiState {
     pub show_bpm: bool,
     /// The module whose info/licence window is open, if any.
     pub module_info: Option<ModuleMetaView>,
-    /// Session-scoped tag overrides keyed by module name. An override replaces
-    /// the module's registered tags in the Gallery filter.
-    pub module_tag_overrides: HashMap<String, Vec<String>>,
-    /// The module info window's comma-separated tag draft.
-    pub module_tags_draft: String,
+    /// The module info window's add-tag field.
+    pub module_tag_input: String,
     pub show_search: bool,
     pub command_query: String,
     pub command_selection: usize,
@@ -1325,8 +1322,7 @@ impl UiState {
             draw_editor: None,
             show_bpm: false,
             module_info: None,
-            module_tag_overrides: HashMap::new(),
-            module_tags_draft: String::new(),
+            module_tag_input: String::new(),
             show_search: false,
             command_query: String::new(),
             command_selection: 0,
@@ -1546,37 +1542,59 @@ impl UiState {
 
     /// Show the info/licence window for a registered module.
     ///
-    /// The tag editor starts from any session override, then the module's
-    /// registered tags, then its derived defaults.
+    /// The chips start from the tags the snapshot carries (registry defaults
+    /// with any persisted override already applied); the add-tag field resets.
     pub fn open_module_info(&mut self, module: ModuleMetaView) {
-        let tags = self
-            .module_tag_overrides
-            .get(&module.name)
-            .cloned()
-            .unwrap_or_else(|| module.effective_tags());
-        self.module_tags_draft = tags.join(", ");
+        self.module_tag_input.clear();
         self.module_info = Some(module);
     }
 
-    /// Commit the module info window's comma-separated tag draft.
+    /// Add one tag chip to the open module and persist the new list.
     ///
-    /// Empty entries are dropped, duplicates are removed case-insensitively,
-    /// and the result becomes this session's override for the module.
-    pub fn set_module_tags(&mut self, module_name: &str, draft: &str) {
-        let mut tags: Vec<String> = Vec::new();
-        for tag in draft.split(',') {
-            let tag = tag.trim();
-            if !tag.is_empty() && !tags.iter().any(|seen| seen.eq_ignore_ascii_case(tag)) {
-                tags.push(tag.to_string());
-            }
+    /// Blank entries and case-insensitive duplicates are ignored so clicking
+    /// Add twice never creates a second chip.
+    pub fn add_module_tag(&mut self, tag: &str) {
+        let Some(module) = self.module_info.clone() else {
+            return;
+        };
+        let tag = tag.trim();
+        if tag.is_empty()
+            || module
+                .tags
+                .iter()
+                .any(|seen| seen.eq_ignore_ascii_case(tag))
+        {
+            return;
         }
-        self.module_tag_overrides
-            .insert(module_name.to_string(), tags.clone());
+        let mut tags = module.tags;
+        tags.push(tag.to_string());
+        self.commit_module_tags(&module.name, tags);
+    }
+
+    /// Remove one tag chip from the open module and persist the new list.
+    pub fn remove_module_tag(&mut self, tag: &str) {
+        let Some(module) = self.module_info.clone() else {
+            return;
+        };
+        let tags: Vec<String> = module
+            .tags
+            .into_iter()
+            .filter(|seen| !seen.eq_ignore_ascii_case(tag))
+            .collect();
+        self.commit_module_tags(&module.name, tags);
+    }
+
+    /// Apply a chip edit locally for this frame and emit the global save.
+    fn commit_module_tags(&mut self, module_name: &str, tags: Vec<String>) {
         if let Some(info) = self.module_info.as_mut()
             && info.name == module_name
         {
-            info.tags = tags;
+            info.tags = tags.clone();
         }
+        self.push_action(
+            "modules/setTags",
+            serde_json::json!({ "moduleName": module_name, "tags": tags }),
+        );
     }
 
     /// Open the focused-input link editor.
@@ -2315,5 +2333,76 @@ mod tests {
         assert!(state.selected_group.is_none());
         state.ensure_default_group_focus(&snapshot);
         assert_eq!(state.selected_group.as_deref(), Some("group-bg"));
+    }
+
+    fn spore_grove() -> ModuleMetaView {
+        ModuleMetaView {
+            name: "Spore Grove".to_string(),
+            tags: vec!["scene".to_string(), "mushroom".to_string()],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn opening_module_info_keeps_its_chips_and_resets_the_add_field() {
+        let mut state = UiState::new();
+        state.module_tag_input = "stale".to_string();
+        state.open_module_info(spore_grove());
+        assert_eq!(
+            state.module_info.as_ref().map(|info| info.tags.clone()),
+            Some(vec!["scene".to_string(), "mushroom".to_string()])
+        );
+        assert!(state.module_tag_input.is_empty());
+    }
+
+    #[test]
+    fn adding_and_removing_a_chip_emits_the_global_tag_action() {
+        let mut state = UiState::new();
+        state.open_module_info(spore_grove());
+
+        state.add_module_tag("  biology ");
+        assert_eq!(
+            state.module_info.as_ref().map(|info| info.tags.clone()),
+            Some(vec![
+                "scene".to_string(),
+                "mushroom".to_string(),
+                "biology".to_string()
+            ])
+        );
+        let actions = state.take_actions();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].action, "modules/setTags");
+        assert_eq!(
+            actions[0].payload,
+            serde_json::json!({
+                "moduleName": "Spore Grove",
+                "tags": ["scene", "mushroom", "biology"],
+            })
+        );
+
+        state.remove_module_tag("mushroom");
+        let actions = state.take_actions();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].action, "modules/setTags");
+        assert_eq!(
+            actions[0].payload,
+            serde_json::json!({
+                "moduleName": "Spore Grove",
+                "tags": ["scene", "biology"],
+            })
+        );
+    }
+
+    #[test]
+    fn blank_and_duplicate_chips_do_not_emit_an_action() {
+        let mut state = UiState::new();
+        state.open_module_info(spore_grove());
+        state.add_module_tag("   ");
+        state.add_module_tag("MUSHROOM");
+        assert!(state.take_actions().is_empty());
+        assert_eq!(
+            state.module_info.as_ref().map(|info| info.tags.clone()),
+            Some(vec!["scene".to_string(), "mushroom".to_string()])
+        );
     }
 }

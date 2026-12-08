@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use modv_app::module_docs::{build_document, split_documents, write_documents};
+use modv_app::module_registry::ModuleRegistry;
 
 fn corpus() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -47,6 +48,37 @@ fn document_covers_every_registered_module_in_the_parity_manifest() {
         let actual = modules.iter().filter(|m| m["kind"] == kind).count();
         assert_eq!(actual, expected, "wrong {kind} count in the catalogue");
     }
+}
+
+#[test]
+fn every_registered_module_has_a_descriptive_tag_beyond_its_baseline() {
+    let registry = ModuleRegistry::build(Some(corpus()));
+    let registered = registry.registered_modules();
+    let modules = registered.as_object().expect("registered modules object");
+
+    let mut offenders = Vec::new();
+    for name in modules.keys() {
+        let tags = registry
+            .descriptive_tags(name)
+            .unwrap_or_else(|| panic!("{name} has no tags"));
+        let kind = registry.kind(name).expect("kind");
+        let descriptive = tags
+            .iter()
+            .filter(|tag| {
+                !matches!(tag.as_str(), "scene" | "effect")
+                    && tag.as_str() != kind.as_str()
+                    && tag.as_str() != "plane9"
+            })
+            .count();
+        if descriptive == 0 {
+            offenders.push(format!("{name}: {tags:?}"));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "modules without a descriptive tag:\n{}",
+        offenders.join("\n")
+    );
 }
 
 #[test]

@@ -5194,26 +5194,10 @@ fn gallery_strip(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiSta
         );
     });
 
-    // Session tag edits replace the registered tags; without overrides the
-    // registry's own tags are searched directly.
-    let overridden: Vec<ModuleMetaView>;
-    let registered: &[ModuleMetaView] = if state.module_tag_overrides.is_empty() {
-        &snapshot.registered
-    } else {
-        overridden = snapshot
-            .registered
-            .iter()
-            .map(|module| {
-                let mut module = module.clone();
-                if let Some(tags) = state.module_tag_overrides.get(&module.name) {
-                    module.tags = tags.clone();
-                }
-                module
-            })
-            .collect();
-        &overridden
-    };
-    let filtered = filter_gallery_modules(registered, state.gallery_category, &state.search);
+    // The snapshot already carries the persisted tag overrides, so the
+    // Gallery searches exactly what the module info window shows.
+    let filtered =
+        filter_gallery_modules(&snapshot.registered, state.gallery_category, &state.search);
     // The Gallery section is resizable: the grid fills it and scrolls
     // vertically inside, instead of imposing its own height on the split.
     let available_height = ui.available_height().max(1.0);
@@ -5835,19 +5819,43 @@ fn module_info_window(ctx: &egui::Context, state: &mut UiState) {
         ui.label(format!("License: {}", module_license(&meta)));
         ui.separator();
         ui.label("Tags");
-        let mut draft_changed = false;
-        ui.horizontal(|ui| {
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut state.module_tags_draft)
-                    .hint_text("comma-separated tags")
-                    .desired_width(f32::INFINITY),
-            );
-            draft_changed = response.changed();
+        // Every tag is its own rectangular chip; clicking one removes it.
+        let mut remove_tag = None;
+        ui.horizontal_wrapped(|ui| {
+            for tag in &meta.tags {
+                let chip = ui
+                    .add(
+                        egui::Button::new(egui::RichText::new(format!("{tag}  ×")).size(13.0))
+                            .min_size(vec2(0.0, 22.0)),
+                    )
+                    .on_hover_text("Remove tag");
+                if chip.clicked() {
+                    remove_tag = Some(tag.clone());
+                }
+            }
+            if meta.tags.is_empty() {
+                ui.label(egui::RichText::new("No tags").color(theme::MUTED));
+            }
         });
-        if draft_changed {
-            let draft = state.module_tags_draft.clone();
-            state.set_module_tags(&meta.name, &draft);
+        if let Some(tag) = remove_tag {
+            state.remove_module_tag(&tag);
         }
+        ui.horizontal(|ui| {
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut state.module_tag_input)
+                    .hint_text("Add a tag")
+                    .desired_width(160.0),
+            );
+            let submitted =
+                field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            if (submitted || ui.button("Add").clicked())
+                && !state.module_tag_input.trim().is_empty()
+            {
+                let tag = state.module_tag_input.trim().to_string();
+                state.module_tag_input.clear();
+                state.add_module_tag(&tag);
+            }
+        });
         ui.separator();
         ui.label(&meta.description);
     });

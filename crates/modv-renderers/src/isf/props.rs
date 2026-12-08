@@ -156,6 +156,9 @@ pub struct IsfMeta {
     pub isf_version: f32,
     /// `ISFParser`'s inferred flavour: `filter`, `transition` or `generator`.
     pub filter_type: &'static str,
+    /// Descriptive tags from the header's `CATEGORIES` (and an optional
+    /// curated `TAGS` array), lowercased and de-duplicated.
+    pub tags: Vec<String>,
 }
 
 /// `normalizeModuleCategory` from `module-category.js:15-26`, verbatim.
@@ -298,7 +301,39 @@ pub fn meta_from_document(doc: &IsfDocument) -> IsfMeta {
         preview_with_output,
         isf_version: doc.version,
         filter_type: doc.filter_type(),
+        tags: header_tags(&doc.metadata),
     }
+}
+
+/// Header tags: `CATEGORIES` plus an optional curated `TAGS` list.
+///
+/// Entries are trimmed, lowercased and de-duplicated case-insensitively; a
+/// non-string entry is skipped rather than stringified.
+fn header_tags(metadata: &Value) -> Vec<String> {
+    let Some(metadata) = metadata.as_object() else {
+        return Vec::new();
+    };
+    let mut tags: Vec<String> = Vec::new();
+    for key in ["CATEGORIES", "TAGS"] {
+        let Some(value) = crate::isf::parser::ci_get(metadata, key) else {
+            continue;
+        };
+        let entries: Vec<&Value> = match value {
+            Value::Array(entries) => entries.iter().collect(),
+            Value::String(_) => vec![value],
+            _ => Vec::new(),
+        };
+        for entry in entries {
+            let Some(text) = entry.as_str() else {
+                continue;
+            };
+            let text = text.trim().to_lowercase();
+            if !text.is_empty() && !tags.iter().any(|seen| seen == &text) {
+                tags.push(text);
+            }
+        }
+    }
+    tags
 }
 
 #[cfg(test)]
@@ -484,6 +519,20 @@ mod tests {
         assert!(meta.preview_with_output);
         assert_eq!(meta.isf_version, 2.0);
         assert_eq!(meta.filter_type, "filter");
+        assert_eq!(meta.tags, vec!["generator"]);
+    }
+
+    #[test]
+    fn categories_and_curated_tags_are_lowercased_and_deduplicated() {
+        let source = r#"/*{
+            "CATEGORIES": ["Glitch", "GLITCH", " Audio Visualizer "],
+            "TAGS": ["retro", "Glitch"]
+        }*/
+        void main() {}"#;
+        let meta = meta_from_document(&doc(source));
+        assert_eq!(meta.tags, vec!["glitch", "audio visualizer", "retro"]);
+
+        assert!(meta_from_document(&doc("void main() {}")).tags.is_empty());
     }
 
     #[test]

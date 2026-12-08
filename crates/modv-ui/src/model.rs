@@ -2500,7 +2500,8 @@ pub struct ModuleMetaView {
     pub version: String,
     pub description: String,
     /// Free-text tags used by the Gallery search. Registration seeds sensible
-    /// defaults; the module info window edits them for the session.
+    /// defaults; the module info window edits them as chips and the store
+    /// persists the overrides globally in `vmodv-module-tags.json`.
     pub tags: Vec<String>,
 }
 

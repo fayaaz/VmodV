@@ -14,6 +14,7 @@ mod civil;
 pub mod compositor;
 pub mod module_preview;
 pub mod module_registry;
+pub mod module_tags;
 pub mod quality;
 pub mod scene_transition;
 pub mod texture_sources;

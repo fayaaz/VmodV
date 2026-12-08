@@ -3,6 +3,7 @@
 
 pub mod isf;
 pub mod milkdrop;
+pub mod module_tags;
 pub mod point10;
 pub mod shader;
 pub mod two_d;

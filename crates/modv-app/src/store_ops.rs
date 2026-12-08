@@ -159,6 +159,13 @@ pub struct Store {
     pub(crate) scenes: crate::scene_ops::ScenesState,
     /// `<state parent>/scenes.json`, resolved from `--state` on construction.
     pub(crate) scenes_path: Option<std::path::PathBuf>,
+    /// Global module tag overrides loaded from `<state parent>/vmodv-module-tags.json`.
+    ///
+    /// Tags are app-wide rather than per project: an entry replaces the
+    /// registry's tags for that module until the user edits them again.
+    pub(crate) module_tag_overrides: crate::module_tags::ModuleTagOverrides,
+    /// `<state parent>/vmodv-module-tags.json`, resolved on construction.
+    pub(crate) module_tags_path: Option<std::path::PathBuf>,
     /// The Scene this store last applied (`applySceneNow`'s active Scene).
     pub(crate) applied_scene_id: Option<String>,
     /// Monotonic counter bumped by every mutation of the Scene list or its row
@@ -402,6 +409,13 @@ impl Store {
         let scenes_path = state_path
             .and_then(std::path::Path::parent)
             .map(|parent| parent.join(crate::scene_ops::SCENES_STORAGE_FILENAME));
+        let module_tags_path = state_path
+            .and_then(std::path::Path::parent)
+            .map(|parent| parent.join(crate::module_tags::MODULE_TAGS_STORAGE_FILENAME));
+        let module_tag_overrides = module_tags_path
+            .as_deref()
+            .map(crate::module_tags::load)
+            .unwrap_or_default();
         // Seed the performance picks from the wall clock, matching the JS
         // `Math.random()` call sites. Tests replace this with a fixed seed.
         let seed = std::time::SystemTime::now()
@@ -420,6 +434,8 @@ impl Store {
             )),
             scenes: crate::scene_ops::ScenesState::default(),
             scenes_path,
+            module_tag_overrides,
+            module_tags_path,
             applied_scene_id: None,
             scene_list_revision: 0,
             performance,
@@ -826,6 +842,11 @@ impl Store {
 
     /// Whether `action` is a user edit the preset-graph history covers.
     fn records_history(action: &str) -> bool {
+        // Tags are global app metadata, not part of the preset graph the
+        // undo/redo snapshots round-trip.
+        if action == "modules/setTags" {
+            return false;
+        }
         HISTORY_NAMESPACES
             .iter()
             .any(|prefix| action.starts_with(prefix))
@@ -938,6 +959,7 @@ impl Store {
             "modules/makeActiveModule" => self.make_active_module(params),
             "modules/updateProp" => self.update_prop(params),
             "modules/updateMeta" => self.update_meta(params),
+            "modules/setTags" => self.set_module_tags(params),
             // The UI's Module Inspector writes through the MUTATION names
             // (`ActiveModule.vue` commits `modules/UPDATE_ACTIVE_MODULE_META`),
             // while the render loop uses the actions; both reach the same
@@ -2736,6 +2758,55 @@ impl Store {
                 },
             }),
         );
+        Ok(Value::Null)
+    }
+
+    /// The global module tag overrides (module name → chips).
+    pub fn module_tag_overrides(&self) -> &crate::module_tags::ModuleTagOverrides {
+        &self.module_tag_overrides
+    }
+
+    /// `modules/setTags`: replace a module's global tag overrides.
+    ///
+    /// Tags are trimmed, empty entries are dropped and case-insensitive
+    /// duplicates collapse to the first spelling. An empty list deletes the
+    /// override so the registry's own tags come back. The map is persisted
+    /// immediately; a write failure is logged but does not fail the edit.
+    fn set_module_tags(&mut self, params: &Map<String, Value>) -> Result<Value, StoreError> {
+        let action = "modules/setTags";
+        let module_name = params
+            .get("moduleName")
+            .or_else(|| params.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| invalid(action, "missing string \"moduleName\""))?
+            .to_string();
+        let tags: Vec<String> = params
+            .get("tags")
+            .and_then(Value::as_array)
+            .map(|tags| {
+                tags.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let tags = modv_renderers::module_tags::normalise_tags(tags);
+        if tags.is_empty() {
+            self.module_tag_overrides.remove(&module_name);
+        } else {
+            self.module_tag_overrides
+                .insert(module_name.clone(), tags.clone());
+        }
+        if let Some(path) = self.module_tags_path.as_deref()
+            && let Err(error) = crate::module_tags::save(path, &self.module_tag_overrides)
+        {
+            eprintln!(
+                "ui: WARN could not save module tags {}: {error}",
+                path.display()
+            );
+        }
         Ok(Value::Null)
     }
 
@@ -9067,6 +9138,62 @@ mod tests {
             .expect("updateMeta dispatches");
 
         assert_eq!(store.state().modules[&id].meta["alpha"], json!(0.5));
+    }
+
+    #[test]
+    fn set_tags_persists_globally_and_empty_tags_restore_the_registry() {
+        let dir = snapshot_test_dir("module-tags-store");
+        let state_path = dir.join("engine-state.json");
+        let tags_path = dir.join(crate::module_tags::MODULE_TAGS_STORAGE_FILENAME);
+        let mut store = Store::with_state_path(Some(&state_path));
+
+        store
+            .dispatch(
+                "modules/setTags",
+                json!({
+                    "moduleName": "Spore Grove",
+                    "tags": [" Mushroom ", "spore", "MUSHROOM", ""],
+                }),
+            )
+            .expect("setTags dispatches");
+        assert_eq!(
+            store.module_tag_overrides()["Spore Grove"],
+            vec!["Mushroom".to_string(), "spore".to_string()]
+        );
+        assert_eq!(
+            crate::module_tags::load(&tags_path)["Spore Grove"],
+            vec!["Mushroom".to_string(), "spore".to_string()]
+        );
+
+        // A fresh store reads the persisted overrides during construction.
+        let fresh = Store::with_state_path(Some(&state_path));
+        assert_eq!(
+            fresh.module_tag_overrides()["Spore Grove"],
+            vec!["Mushroom".to_string(), "spore".to_string()]
+        );
+
+        // The registry's own seeds stay available behind the override.
+        assert!(
+            fresh
+                .registry_arc()
+                .descriptive_tags("Spore Grove")
+                .expect("Spore Grove is registered")
+                .iter()
+                .any(|tag| tag == "mushroom")
+        );
+
+        // Venue changes are app metadata, not preset edits: no undo entry.
+        store
+            .dispatch(
+                "modules/setTags",
+                json!({"moduleName": "Spore Grove", "tags": []}),
+            )
+            .expect("clearing tags dispatches");
+        assert!(!store.module_tag_overrides().contains_key("Spore Grove"));
+        assert!(store.undo_stack.is_empty(), "tag edits are not undoable");
+        assert!(crate::module_tags::load(&tags_path).is_empty());
+
+        fs::remove_dir_all(&dir).ok();
     }
 
     /// The Module Inspector's Alpha/Enable/Blend controls `commit`

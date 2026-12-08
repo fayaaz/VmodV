@@ -247,7 +247,7 @@ fn parse_metadata(raw: &str) -> Result<Value, IsfParseError> {
 ///
 /// The corpus is consistent (`AUTO COLOR TONE.fs` and friends write a
 /// lowercase `persistent`), and ISF keys are documented as uppercase.
-fn ci_get<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+pub(crate) fn ci_get<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
     if let Some(value) = map.get(key) {
         return Some(value);
     }

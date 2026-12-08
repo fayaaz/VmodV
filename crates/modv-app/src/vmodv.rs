@@ -3532,7 +3532,7 @@ impl VmodvApp {
             })
             .collect();
 
-        let registered = registered_modules(&registry);
+        let registered = registered_modules(&registry, self.store.module_tag_overrides());
         let scenes_state = self.store.scenes_state();
         // A hand-built (un-stamped) Group has no Layer; clamp its positional
         // fallback to the Layers the Scenes actually define so the UI never
@@ -4678,7 +4678,10 @@ fn expression_views(state: &modv_engine::engine_state::EngineState) -> Vec<Expre
         .collect()
 }
 
-fn registered_modules(registry: &crate::module_registry::ModuleRegistry) -> Vec<ModuleMetaView> {
+fn registered_modules(
+    registry: &crate::module_registry::ModuleRegistry,
+    overrides: &crate::module_tags::ModuleTagOverrides,
+) -> Vec<ModuleMetaView> {
     let Value::Object(map) = registry.registered_modules_ref() else {
         return Vec::new();
     };
@@ -4696,7 +4699,11 @@ fn registered_modules(registry: &crate::module_registry::ModuleRegistry) -> Vec<
                     .map(|kind| kind.as_str())
                     .unwrap_or_default(),
             );
-            Some(ModuleMetaView::from_registry_meta(name, meta, &kind))
+            let mut view = ModuleMetaView::from_registry_meta(name, meta, &kind);
+            if let Some(tags) = overrides.get(name) {
+                view.tags = tags.clone();
+            }
+            Some(view)
         })
         .collect()
 }
@@ -7102,5 +7109,34 @@ module.exports = {
         assert!(!store.performance_enabled());
         start_cli_performance(&mut store, true);
         assert!(store.performance_enabled());
+    }
+
+    #[test]
+    fn persisted_tag_overrides_replace_registry_tags_in_the_snapshot() {
+        let registry = crate::module_registry::ModuleRegistry::builtin();
+        let mut overrides = crate::module_tags::ModuleTagOverrides::new();
+        overrides.insert(
+            "Spore Grove".to_string(),
+            vec!["fungus".to_string(), "spore".to_string()],
+        );
+
+        let modules = registered_modules(&registry, &overrides);
+        let spore = modules
+            .iter()
+            .find(|module| module.name == "Spore Grove")
+            .expect("Spore Grove is registered");
+        assert_eq!(spore.tags, vec!["fungus", "spore"]);
+
+        // Modules without an override keep their registry tags.
+        let ball = modules
+            .iter()
+            .find(|module| module.name == "Ball")
+            .expect("Ball is registered");
+        assert!(ball.tags.iter().any(|tag| tag == "2d"), "{:?}", ball.tags);
+        assert!(
+            ball.tags.iter().any(|tag| tag == "circle"),
+            "{:?}",
+            ball.tags
+        );
     }
 }

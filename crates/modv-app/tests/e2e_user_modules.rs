@@ -86,6 +86,7 @@ fn user_modules_from_the_media_folder_are_registered_and_instantiable() {
             "type": "shader",
             "category": "generative",
             "previewWithOutput": true,
+            "tags": ["effect", "shader", "gradient"],
         }),
         "the user descriptor reaches the Gallery metadata: {entry}"
     );
