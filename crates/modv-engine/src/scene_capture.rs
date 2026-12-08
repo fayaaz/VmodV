@@ -296,16 +296,55 @@ pub fn capture_live_state(
         return Err(CaptureError::PerformanceRunning);
     }
 
-    let mut captured =
-        build_captured_groups(scene_id, &state.groups).ok_or(CaptureError::SceneNotApplied)?;
+    let applied = state
+        .groups
+        .iter()
+        .any(|group| group.scene_id.as_deref() == Some(scene_id));
+    if !applied {
+        return Err(CaptureError::SceneNotApplied);
+    }
 
     let layer_count = layer_count.min(MAX_CAPTURED_ROWS);
 
-    if captured.layers.len() < layer_count {
-        captured.layers.resize(layer_count, Vec::new());
+    // Capture the applied Scene's stamped Groups **and** any hand-built Groups
+    // (no `sceneId`) that are part of the live composition. A free Group has
+    // no layer of its own; it falls back to its stack position, clamped to the
+    // Scene's layer grid so a capture cannot invent a layer.
+    let mut entries: Vec<(usize, Value)> = Vec::new();
+    let mut user_index = 0usize;
+    for group in &state.groups {
+        if group.transition_ghost == Some(true) || is_gallery_group(group) {
+            continue;
+        }
+        let belongs = match group.scene_id.as_deref() {
+            Some(id) => id == scene_id,
+            None => true,
+        };
+        if belongs {
+            let mut row = group.scene_row.unwrap_or(user_index);
+            if layer_count > 0 {
+                row = row.min(layer_count - 1);
+            }
+            if row < MAX_CAPTURED_ROWS {
+                entries.push((row, group_snapshot(group)));
+            }
+        }
+        user_index += 1;
     }
 
-    Ok(captured)
+    entries.sort_by_key(|(row, _)| *row);
+    let height = entries
+        .last()
+        .map_or(layer_count, |(row, _)| (row + 1).max(layer_count))
+        .min(MAX_CAPTURED_ROWS);
+    let mut layers = vec![Vec::new(); height];
+    for (row, group) in entries {
+        if let Some(layer) = layers.get_mut(row) {
+            layer.push(group);
+        }
+    }
+
+    Ok(SceneLayers { layers })
 }
 
 #[cfg(test)]

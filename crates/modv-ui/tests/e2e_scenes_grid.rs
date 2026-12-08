@@ -613,7 +613,7 @@ fn capturing_the_live_row_saves_the_added_modules_into_the_cell() {
     let cell = harness.get_by_label("Alpha Group 1").rect();
     secondary_click(&mut harness, cell.center());
     harness
-        .get_by_label("Capture live Group into this cell")
+        .get_by_label("Capture live Layer into this cell")
         .click();
     harness.run();
 

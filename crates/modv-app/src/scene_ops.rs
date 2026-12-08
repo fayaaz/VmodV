@@ -9346,6 +9346,54 @@ mod tests {
     }
 
     #[test]
+    fn capturing_live_state_keeps_extra_free_groups_in_the_layer() {
+        let mut store = Store::new();
+        seed_scene(&mut store, two_row_scene("scene-a"));
+        store
+            .dispatch("scenes/applyScene", json!({ "sceneId": "scene-a" }))
+            .expect("apply");
+
+        let extra = store
+            .dispatch("groups/createGroup", json!({ "name": "Free Extra" }))
+            .expect("create group");
+        let extra_id = extra["id"].as_str().expect("group id").to_string();
+        let module = store
+            .dispatch("modules/makeActiveModule", json!({ "moduleName": "Ball" }))
+            .expect("module");
+        let module_id = module["$id"].as_str().expect("module id").to_string();
+        store
+            .dispatch(
+                "groups/ADD_MODULE_TO_GROUP",
+                json!({ "groupId": extra_id, "moduleId": module_id }),
+            )
+            .expect("add module");
+
+        let captured = store
+            .dispatch(
+                "scenes/captureLiveStateToScene",
+                json!({ "sceneId": "scene-a" }),
+            )
+            .expect("capture");
+        let captured_groups = modv_engine::scene_rows::get_scene_groups(&captured["scene"]);
+        assert!(
+            captured_groups
+                .iter()
+                .any(|group| group["name"] == json!("Free Extra")),
+            "the extra live Group is captured: {captured}"
+        );
+        // With no sceneRow it clamps to the last real Layer, matching the
+        // Groups panel's display of un-stamped Groups.
+        assert!(
+            captured["scene"]["layers"][1]["groups"]
+                .as_array()
+                .is_some_and(|groups| groups
+                    .iter()
+                    .any(|group| group["name"] == json!("Free Extra"))),
+            "the free Group is captured into the last Layer: {captured}"
+        );
+    }
+
+    #[test]
     fn a_live_group_can_be_saved_into_an_existing_applied_layer() {
         let mut store = Store::new();
         seed_scene(&mut store, two_row_scene("scene-a"));

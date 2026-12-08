@@ -2427,7 +2427,7 @@ fn scene_cell_menu(
     if ui
         .add_enabled(
             !cell.is_empty(),
-            egui::Button::new("Capture live Group into this cell"),
+            egui::Button::new("Capture live Layer into this cell"),
         )
         .clicked()
     {
