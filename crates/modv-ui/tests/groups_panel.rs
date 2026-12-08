@@ -211,6 +211,26 @@ fn right_clicking_a_layer_saves_the_selected_group_into_the_applied_scene() {
         .expect("the menu queues the save action");
     assert_eq!(save.payload["layer"], serde_json::json!(0));
     assert_eq!(save.payload["groupIds"], serde_json::json!(["group-top"]));
+    assert_ne!(save.payload["replace"], serde_json::json!(true));
+
+    // "Save all Groups in this Layer" replaces the cell instead of appending.
+    let layer = leftmost_label(&harness, "Layer 1").center();
+    secondary_click(&mut harness, layer);
+    harness
+        .get_by_label("Save all Groups in this Layer (1)")
+        .click();
+    harness.run();
+
+    let actions = harness.state_mut().take_actions();
+    let replace = actions
+        .iter()
+        .find(|action| action.action == "scenes/addGroupsToAppliedLayer")
+        .expect("the all-Groups item queues a save");
+    assert_eq!(replace.payload["replace"], serde_json::json!(true));
+    assert_eq!(
+        replace.payload["groupIds"],
+        serde_json::json!(["group-top"])
+    );
 }
 
 #[test]

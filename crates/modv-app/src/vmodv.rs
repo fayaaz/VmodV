@@ -3532,15 +3532,24 @@ impl VmodvApp {
             })
             .collect();
 
+        let registered = registered_modules(&registry);
+        let scenes_state = self.store.scenes_state();
+        // A hand-built (un-stamped) Group has no Layer; clamp its positional
+        // fallback to the Layers the Scenes actually define so the UI never
+        // invents a Layer that no Scene has.
+        let scene_layers = scenes_state
+            .scenes
+            .iter()
+            .map(modv_engine::scene_rows::scene_layer_count)
+            .max()
+            .unwrap_or(1)
+            .max(1);
         let groups = state
             .groups
             .iter()
             .enumerate()
-            .map(|(index, group)| group_view(group, index))
+            .map(|(index, group)| group_view_in_layer(group, index, scene_layers))
             .collect();
-
-        let registered = registered_modules(&registry);
-        let scenes_state = self.store.scenes_state();
         let row_names = self.store.row_names();
         let disabled_cells = modv_engine::scene_rows::normalize_disabled_cells_for_scenes(
             scenes_state.performance.get("disabledCells"),
@@ -4644,6 +4653,16 @@ fn group_view(group: &Group, layer: usize) -> GroupView {
         pipeline: group.pipeline,
         module_ids: group.modules.clone(),
     }
+}
+
+/// Build a Group read model whose `layer` never points past the Scene layer
+/// grid. Un-stamped Groups fall back to their stack position, clamped to the
+/// deepest Scene layer list.
+fn group_view_in_layer(group: &Group, index: usize, scene_layers: usize) -> GroupView {
+    let mut view = group_view(group, index);
+    let max_layer = scene_layers.saturating_sub(1);
+    view.layer = view.layer.min(max_layer);
+    view
 }
 
 fn expression_views(state: &modv_engine::engine_state::EngineState) -> Vec<ExpressionView> {
@@ -6540,6 +6559,39 @@ module.exports = {
         assert_eq!(
             view.composite_operation_input_id.as_deref(),
             Some("group-blend")
+        );
+    }
+
+    #[test]
+    fn group_view_does_not_invent_a_layer_past_the_scene_grid() {
+        let group: Group = serde_json::from_value(serde_json::json!({
+            "id": "g",
+            "name": "New Group",
+            "hidden": false,
+            "modules": [],
+            "enabled": 1,
+            "alpha": 1.0,
+            "inherit": true,
+            "inheritFrom": -1,
+            "pipeline": false,
+            "clearing": false,
+            "compositeOperation": "normal",
+        }))
+        .expect("group");
+
+        let view = group_view_in_layer(&group, 3, 3);
+        assert_eq!(view.layer, 2, "a free Group clamps to the last real Layer");
+
+        let mut stamped = group.clone();
+        stamped.scene_row = Some(1);
+        assert_eq!(group_view_in_layer(&stamped, 3, 3).layer, 1);
+
+        let mut stale = group;
+        stale.scene_row = Some(9);
+        assert_eq!(
+            group_view_in_layer(&stale, 0, 3).layer,
+            2,
+            "a stale sceneRow cannot create a phantom Layer"
         );
     }
 

@@ -808,7 +808,11 @@ fn group_save_menu(
         if all.clicked() {
             state.push_action(
                 "scenes/addGroupsToAppliedLayer",
-                serde_json::json!({ "groupIds": layer_ids, "layer": layer }),
+                serde_json::json!({
+                    "groupIds": layer_ids,
+                    "layer": layer,
+                    "replace": true,
+                }),
             );
             ui.close();
         }

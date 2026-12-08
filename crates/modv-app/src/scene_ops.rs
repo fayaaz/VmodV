@@ -1830,6 +1830,10 @@ impl Store {
         let Some(layer) = layer else {
             return Ok(Value::Null);
         };
+        let replace = params
+            .get("replace")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
 
         self.complete_whole_scene_transition();
         self.complete_row_transition(layer);
@@ -1842,22 +1846,28 @@ impl Store {
             return Ok(Value::Null);
         }
 
-        self.append_groups_to_cell(index, layer, &groups)
+        self.append_groups_to_cell(index, layer, &groups, replace)
     }
 
-    /// Append live Groups' snapshots to one saved layer, merging their modules,
-    /// inputs, expressions and tweens over the existing cell.
+    /// Write live Groups' snapshots into one saved layer. `replace` clears the
+    /// layer's saved Groups first; otherwise they are kept and the new Groups
+    /// are appended. Modules, inputs, expressions and tweens merge either way.
     fn append_groups_to_cell(
         &mut self,
         index: usize,
         layer: usize,
         groups: &[Group],
+        replace: bool,
     ) -> Result<Value, StoreError> {
         let scene = self.scenes.scenes[index].clone();
-        let existing: Vec<Value> = get_layer_groups(&scene, layer)
-            .iter()
-            .map(|group| (*group).clone())
-            .collect();
+        let existing: Vec<Value> = if replace {
+            Vec::new()
+        } else {
+            get_layer_groups(&scene, layer)
+                .iter()
+                .map(|group| (*group).clone())
+                .collect()
+        };
 
         let mut combined = existing;
         let mut modules = Map::new();
@@ -9376,6 +9386,29 @@ mod tests {
                 .is_some_and(|modules| !modules.is_empty()),
             "the new Group's Module snapshot rides along"
         );
+
+        let live_background = store
+            .state()
+            .groups
+            .iter()
+            .find(|group| group.name == "Background")
+            .map(|group| group.id.clone())
+            .expect("the live Background group");
+        let replaced = store
+            .dispatch(
+                "scenes/addGroupsToAppliedLayer",
+                json!({
+                    "groupIds": [live_background],
+                    "layer": 0,
+                    "replace": true,
+                }),
+            )
+            .expect("replace the applied layer");
+        let groups = replaced["scene"]["layers"][0]["groups"]
+            .as_array()
+            .expect("layer groups");
+        assert_eq!(groups.len(), 1, "replace drops the previously saved Groups");
+        assert_eq!(groups[0]["name"], json!("Background"));
     }
 
     #[test]
