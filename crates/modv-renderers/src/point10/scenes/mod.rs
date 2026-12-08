@@ -108,6 +108,7 @@ pub mod smoke_room;
 pub mod sound_cube;
 pub mod spiky;
 pub mod spiral_particles;
+pub mod spore;
 pub mod spore_grove;
 pub mod spore_grove_data;
 pub mod spore_grove_mesh;

@@ -28,6 +28,7 @@ are loaded from and what that means when redistributing a build.
 | `crates/modv-renderers/src/point10/scenes/tesseract/` (all files) | [Codevember 2026 / 08 "Tesseract"](https://mrdoob.github.io/codevember-2026/08/) ([source](https://github.com/mrdoob/codevember-2026)) | mrdoob | MIT |
 | `crates/modv-renderers/src/point10/scenes/tesseract/ltc.bin` | [three.js `RectAreaLightTexturesLib`](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/lights/RectAreaLightTexturesLib.js), from [selfshadow/ltc_code](https://github.com/selfshadow/ltc_code) | three.js authors / Eric Heitz, Jonathan Dupuy, Stephen Hill, David Neubelt | MIT / BSD-style (see below) |
 | `crates/modv-renderers/src/point10/scenes/spore_grove.rs` + `spore_grove.wgsl` + `spore_grove_data.rs` + `spore_grove_mesh.rs` + `spore_grove_particles.wgsl` + `spore_grove_sprites.wgsl` | [Codevember 2026 / 16 "Spore"](https://mrdoob.github.io/codevember-2026/16/) ([source](https://github.com/mrdoob/codevember-2026)) | mrdoob | MIT |
+| `crates/modv-renderers/src/point10/scenes/spore/` (all files) | [Codevember 2026 / 16 "Spore"](https://spite.github.io/codevember-2026/16/) ([source](https://github.com/spite/codevember-2026)) | Jaume Sanchez / thespite | MIT |
 | `crates/modv-renderers/src/point10/scenes/glyph_rain.rs` | [PlayCanvas engine — Gaussian Splatting FX / Glyph Rain](https://github.com/playcanvas/engine/tree/main/examples/src/examples/gaussian-splatting-fx/glyph-rain) ([shader effect](https://github.com/playcanvas/engine/blob/main/scripts/esm/gsplat/shader-effect-glyph-rain.mjs)) | PlayCanvas Ltd. | MIT |
 
 The Caustic Observatory port keeps the source's sunken rotunda, floating
@@ -304,6 +305,33 @@ that history with a single ISF `PERSISTENT` buffer. `ACMX audio2.fs` also guards
 `TIME / amp` with `max(amp, 0.001)` so the silent default (all audio inputs at zero)
 renders a finite frame.
 
+Cyber Spore is Jaume Sanchez's (thespite) own Codevember 2026 / 16 "Spore",
+independent of mrdoob's same-day experiment behind Spore Grove. It keeps the
+fixed-step 512x512 grain simulation, the coarse density and fine packing
+fields, the clump bonds, curl current and life events, the lit ellipsoid
+impostors, the volumetric key beam with god rays, dust and bokeh, the depth of
+field and the AgX display chain. The upstream is MIT-licensed:
+
+> MIT License - Copyright (c) 2026 Jaume Sanchez
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in
+> all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+> THE SOFTWARE.
+
 | File | Upstream | Author / credit | Licence |
 | --- | --- | --- | --- |
 | `resources/isf/ACMX audio1.fs` | [lostjared/shaders/A/audio1.glsl](https://github.com/lostjared/shaders/blob/main/A/audio1.glsl) | Jared Bruni (github.com/lostjared/shaders) | MIT (repository LICENSE) |
@@ -346,12 +374,12 @@ renders a finite frame.
 
 ## Point10 scenes
 
-The 58 scenes registered in the Point10 bucket do **not** share one
-provenance: 55 are Point10/Plane9/three.js derivatives or first-party Point10
-visuals, one (the VmodV-only Glyph Rain effect above) is a PlayCanvas port and
-two (the VmodV-only Caustic Observatory and Spore Grove above) are MIT mrdoob
-ports. Bumpy Metaballs is a VmodV-only MIT port of Jaume Sánchez's three.js
-sketch.
+The 60 scenes registered in the Point10 bucket do **not** share one
+provenance: most are Point10/Plane9/three.js derivatives or first-party Point10
+visuals, Glyph Rain is a PlayCanvas port, Caustic Observatory, Spore Grove and
+Tesseract are MIT mrdoob ports, and Bumpy Metaballs and Cyber Spore are MIT
+ports of Jaume Sanchez's three.js sketches. Spore Grove and Cyber Spore both
+port Codevember 2026 / 16, by different authors, and share no code.
 Only the thirty-five Plane9 (Joakim Dahl) presets are share-alike; they register as
 `Plane9 <Name>` (the historical `Point10 <Name>` names remain load aliases for
 the twelve renamed ports).
@@ -371,6 +399,7 @@ its upstream CodePen states no licence.
 | Glyph Rain | `crates/modv-renderers/src/point10/scenes/spore_grove.rs` + `spore_grove.wgsl` + `spore_grove_data.rs` + `spore_grove_mesh.rs` + `spore_grove_particles.wgsl` + `spore_grove_sprites.wgsl` | [Codevember 2026 / 16 "Spore"](https://mrdoob.github.io/codevember-2026/16/) ([source](https://github.com/mrdoob/codevember-2026)) | mrdoob | MIT |
 | `crates/modv-renderers/src/point10/scenes/glyph_rain.rs` | PlayCanvas engine "Glyph Rain" example (MIT, PlayCanvas Ltd.); splats come from the inherited Group canvas, not the demo's CC BY 4.0 `SA3D_R&D_XP47` scan, which is not bundled | MIT (see the MIT-licensed visual ports table above) |
 | Spore Grove | `crates/modv-renderers/src/point10/scenes/spore_grove.rs` + `spore_grove.wgsl` + `spore_grove_data.rs` + `spore_grove_mesh.rs` + `spore_grove_particles.wgsl` + `spore_grove_sprites.wgsl` | Codevember 2026 / 16 "Spore" (MIT, mrdoob); keeps the procedural grove, the GPU spore simulation and the diffusion/depth-of-field/bloom/ACES chain, and drives the glow and particle field from audio | MIT (see the MIT-licensed visual ports table above) |
+| Cyber Spore | `crates/modv-renderers/src/point10/scenes/spore/` | Codevember 2026 / 16 "Spore" (MIT, Jaume Sanchez / thespite, https://spite.github.io/codevember-2026/16/); keeps the fixed-step grain simulation, coarse/fine fields, bonds, curl current, life events, lit impostors, volumetric atmosphere, dust, depth of field and AgX chain | MIT (see the MIT-licensed visual ports table above) |
 | Caustic Observatory 3D | `crates/modv-renderers/src/point10/scenes/caustic_observatory.rs` + `caustic_observatory.wgsl` | Codevember 2026 / 10 "Caustic" (MIT, mrdoob); keeps the algae and particles, omits the fish, exposes the eight camera views as a prop, and drives the light/water from audio | MIT (see the MIT-licensed visual ports table above) |
 | Tesseract | `crates/modv-renderers/src/point10/scenes/tesseract/` | Codevember 2026 / 08 "Tesseract" (MIT, mrdoob); keeps the 4D hypercube choreography, the tube area lights with LTC shading, the industrial room and ceiling services, the concrete textures, the airflow/dust simulation and the bloom/ACES/grade/FXAA chain, with audio driving the emitters | MIT (see the MIT-licensed visual ports table above) |
 | Bumpy Metaballs | `crates/modv-renderers/src/point10/scenes/bumpy/` | Bumpy Metaballs 2026 (MIT, Jaume Sánchez / thespite, https://github.com/spite/bumpy-metaballs-2026); the bundled HDR environments, normal maps and Suzanne model come from that repository | MIT |

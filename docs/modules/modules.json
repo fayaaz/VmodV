@@ -2,9 +2,9 @@
   "schema": 1,
   "source": "ModuleRegistry + modv_renderers::isf (see tools/gen-module-docs.sh)",
   "counts": {
-    "total": 465,
+    "total": 466,
     "2d": 16,
-    "point10": 59,
+    "point10": 60,
     "shader": 35,
     "isf": 355
   },
@@ -7973,6 +7973,328 @@
         "passes": 1
       },
       "passes": 1
+    },
+    {
+      "id": "cyber-spore",
+      "name": "Cyber Spore",
+      "kind": "point10",
+      "category": "3d-scenes",
+      "author": "thespite",
+      "version": "1.0.0",
+      "description": null,
+      "audioFeatures": [
+        "bass",
+        "mid",
+        "treble"
+      ],
+      "props": [
+        {
+          "name": "gain",
+          "label": "Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "smoothing",
+          "label": "Smoothing",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "bassGain",
+          "label": "Bass Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "midGain",
+          "label": "Mid Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "trebleGain",
+          "label": "Treble Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "useAgc",
+          "label": "Auto Gain (AGC)",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "spores",
+          "label": "Spores",
+          "type": "float",
+          "default": 160000.0,
+          "min": 10000.0,
+          "max": 262144.0
+        },
+        {
+          "name": "size",
+          "label": "Size",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.5,
+          "max": 2.0
+        },
+        {
+          "name": "palette",
+          "label": "Palette",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 7.0
+        },
+        {
+          "name": "crust",
+          "label": "Crust",
+          "type": "float",
+          "default": 0.44999998807907104,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "translucency",
+          "label": "Translucency",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "detail",
+          "label": "Detail",
+          "type": "float",
+          "default": 0.6000000238418579,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "wildness",
+          "label": "Wildness",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "colonies",
+          "label": "Colonies",
+          "type": "float",
+          "default": 1.0,
+          "min": 1.0,
+          "max": 3.0
+        },
+        {
+          "name": "sorting",
+          "label": "Sorting",
+          "type": "float",
+          "default": 0.6000000238418579,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "speed",
+          "label": "Speed",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.10000000149011612,
+          "max": 2.0
+        },
+        {
+          "name": "pace",
+          "label": "Pace",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.05000000074505806,
+          "max": 1.0
+        },
+        {
+          "name": "flow",
+          "label": "Flow",
+          "type": "float",
+          "default": 0.699999988079071,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "turbulence",
+          "label": "Turbulence",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "scale",
+          "label": "Scale",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.4000000059604645,
+          "max": 2.5
+        },
+        {
+          "name": "cohesion",
+          "label": "Cohesion",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "bonds",
+          "label": "Bonds",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "tear",
+          "label": "Tear",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "pressure",
+          "label": "Pressure",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.20000000298023224,
+          "max": 3.0
+        },
+        {
+          "name": "collisions",
+          "label": "Collisions",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "drag",
+          "label": "Drag",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.10000000149011612,
+          "max": 3.0
+        },
+        {
+          "name": "breathe",
+          "label": "Pulse",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "sporulation",
+          "label": "Sporulation",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "budding",
+          "label": "Budding",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "halo",
+          "label": "Halo",
+          "type": "float",
+          "default": 0.30000001192092896,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "beam",
+          "label": "Beam",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "haze",
+          "label": "Haze",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "dust",
+          "label": "Dust",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 3.0
+        },
+        {
+          "name": "focusBlur",
+          "label": "Depth of Field",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "focus",
+          "label": "Focus",
+          "type": "float",
+          "default": -0.3499999940395355,
+          "min": -1.0,
+          "max": 1.0
+        },
+        {
+          "name": "cameraSpeed",
+          "label": "Camera Speed",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.20000000298023224,
+          "max": 3.0
+        },
+        {
+          "name": "spin",
+          "label": "Spin",
+          "type": "float",
+          "default": 0.11999999731779099,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "substeps",
+          "label": "Update Substeps",
+          "type": "float",
+          "default": 1.0,
+          "min": 1.0,
+          "max": 4.0
+        }
+      ],
+      "source": null,
+      "preview": null
     },
     {
       "id": "danner-starkly",

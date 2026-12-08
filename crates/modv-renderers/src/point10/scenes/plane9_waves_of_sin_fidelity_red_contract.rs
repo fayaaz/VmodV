@@ -157,8 +157,8 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
     // A — XML 2-6: the ninth XML batch appends one canonical Plane9/Dahl scene
     // after Cell Culture. The XML Desc is one space, so no description is invented.
     check!(
-        scenes.len() == 59,
-        "A: expected 59 Point10 scenes, got {}",
+        scenes.len() == 60,
+        "A: expected 60 Point10 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -266,13 +266,13 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
     )
     .expect("parse module-parity.json");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(59),
-        "A: manifest point10 count is {:?}, expected 59",
+        manifest["counts"]["point10"].as_u64() == Some(60),
+        "A: manifest point10 count is {:?}, expected 60",
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(560),
-        "A: manifest total is {:?}, expected 559",
+        manifest["counts"]["total"].as_u64() == Some(561),
+        "A: manifest total is {:?}, expected 561",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -287,8 +287,8 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
         .filter(|name| name.starts_with("Plane9 "))
         .collect();
     check!(
-        manifest_names.len() == 59,
-        "A: manifest point10 array has {} names, expected 59",
+        manifest_names.len() == 60,
+        "A: manifest point10 array has {} names, expected 60",
         manifest_names.len()
     );
     check!(
@@ -314,18 +314,18 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
     )
     .expect("parse docs/modules/modules.json");
     check!(
-        catalogue["counts"]["point10"].as_u64() == Some(59),
-        "A: catalogue point10 count is {:?}, expected 59",
+        catalogue["counts"]["point10"].as_u64() == Some(60),
+        "A: catalogue point10 count is {:?}, expected 60",
         catalogue["counts"]["point10"]
     );
     check!(
-        catalogue["counts"]["total"].as_u64() == Some(465),
-        "A: catalogue total is {:?}, expected 465",
+        catalogue["counts"]["total"].as_u64() == Some(466),
+        "A: catalogue total is {:?}, expected 466",
         catalogue["counts"]["total"]
     );
     check!(
-        catalogue["modules"].as_array().map(Vec::len) == Some(465),
-        "A: catalogue modules array must contain 465 entries"
+        catalogue["modules"].as_array().map(Vec::len) == Some(466),
+        "A: catalogue modules array must contain 466 entries"
     );
     let catalogue_matches: Vec<_> = catalogue["modules"]
         .as_array()
@@ -415,7 +415,7 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
         "A: UI provenance test is missing Point10 Waves of Sin"
     );
     check!(
-        compact_contains(&ui_model, "checked.len(),59,"),
+        compact_contains(&ui_model, "checked.len(),60,"),
         "A: UI licence provenance count must move from 53 to 54"
     );
 
@@ -467,14 +467,14 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
     );
     if gravity_position.is_some() {
         let anchor = wrapper_order
-            .find("\"Tesseract\"")
-            .expect("Tesseract is in the wrapper order");
-        let tail = &wrapper_order[anchor + "\"Tesseract\"".len()..];
+            .find("\"Cyber Spore\"")
+            .expect("Cyber Spore is in the wrapper order");
+        let tail = &wrapper_order[anchor + "\"Cyber Spore\"".len()..];
         let tail = tail.trim_start();
         let tail = tail.strip_prefix(',').unwrap_or(tail).trim_start();
         check!(
             tail.starts_with(']'),
-            "A: Tesseract must be the wrapper-order list tail"
+            "A: Cyber Spore must be the wrapper-order list tail"
         );
     }
 
