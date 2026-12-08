@@ -7,7 +7,9 @@
 
 use egui_kittest::Harness;
 use modv_ui::model::{PreviewTexture, RowMonitorView};
-use modv_ui::{EngineSnapshot, PerformanceView, SceneCellView, SceneView, UiState};
+use modv_ui::{
+    EngineSnapshot, PerformanceView, SceneCellGroupView, SceneLayerView, SceneView, UiState,
+};
 
 /// A 16 × 9 test card with a visible diagonal so the thumbnail's
 /// letterboxing is checkable in the golden.
@@ -28,20 +30,26 @@ fn snapshot() -> EngineSnapshot {
         name: "Lone Chrome".to_string(),
         enabled: true,
         timing: Some((4.0, 8.0)),
-        cells: vec![
-            SceneCellView {
+        layers: vec![
+            SceneLayerView {
                 row: 0,
-                module_names: vec!["Bands".to_string()],
+                groups: vec![SceneCellGroupView {
+                    name: "Background".to_string(),
+                    module_names: vec!["Bands".to_string()],
+                }],
                 disabled: false,
             },
-            SceneCellView {
+            SceneLayerView {
                 row: 1,
-                module_names: vec!["Chromatic Line".to_string()],
+                groups: vec![SceneCellGroupView {
+                    name: "Foreground".to_string(),
+                    module_names: vec!["Chromatic Line".to_string()],
+                }],
                 disabled: true,
             },
-            SceneCellView {
+            SceneLayerView {
                 row: 2,
-                module_names: vec![],
+                groups: Vec::new(),
                 disabled: false,
             },
         ],

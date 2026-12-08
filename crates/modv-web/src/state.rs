@@ -2271,6 +2271,7 @@ fn group_view(group: &Group) -> GroupView {
     GroupView {
         id: group.id.clone(),
         name: group.name.clone(),
+        layer: group.scene_row.unwrap_or(0),
         enabled: group.enabled,
         hidden: group.hidden,
         alpha: group.alpha as f32,
@@ -2965,9 +2966,9 @@ mod tests {
             .iter()
             .find(|scene| scene.name == "Mycelium Bloom")
             .expect("Mycelium Bloom");
-        assert_eq!(mycelium.cells.len(), 3);
-        assert_eq!(mycelium.cells[0].module_names, vec!["Point10 Mycelium"]);
-        assert_eq!(mycelium.cells[2].module_names, vec!["Bloom"]);
+        assert_eq!(mycelium.layers.len(), 3);
+        assert_eq!(mycelium.layers[0].module_names(), vec!["Point10 Mycelium"]);
+        assert_eq!(mycelium.layers[2].module_names(), vec!["Bloom"]);
     }
 
     #[test]
@@ -3041,7 +3042,7 @@ mod tests {
             .expect("renamed Scene");
         assert_eq!(scene.name, "Circuits Renamed");
         assert_eq!(scene.timing, Some((4.0, 12.0)));
-        assert!(scene.cells[2].disabled);
+        assert!(scene.layers[2].disabled);
 
         assert!(state.apply_action(&UiAction::new(
             "scenes/removeScene",
@@ -3090,7 +3091,7 @@ mod tests {
             .iter()
             .find(|scene| scene.id == id)
             .expect("captured Scene");
-        assert!(!scene.cells[1].is_empty());
+        assert!(!scene.layers[1].is_empty());
     }
 
     #[test]

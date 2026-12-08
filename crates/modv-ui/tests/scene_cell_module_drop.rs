@@ -8,6 +8,7 @@
 //! egui's drag-and-drop state, then emit a raw primary-button *release* over a
 //! cell. A release without a preceding press exercises only the drop path, so
 //! the cell's click/double-click actions cannot be mistaken for a module drop.
+use modv_ui::SceneCellGroupView;
 
 use egui::{Modifiers, PointerButton};
 use egui_kittest::Harness;
@@ -15,20 +16,26 @@ use egui_kittest::kittest::Queryable;
 use modv_ui::gallery_drag::GalleryDrag;
 use modv_ui::{EngineSnapshot, PerformanceView, SceneCellView, SceneView, UiState};
 
-fn scene(id: &str, name: &str, cells: Vec<SceneCellView>) -> SceneView {
+fn scene(id: &str, name: &str, layers: Vec<SceneCellView>) -> SceneView {
     SceneView {
         id: id.to_string(),
         name: name.to_string(),
         enabled: true,
         timing: None,
-        cells,
+        layers,
     }
 }
 
 fn populated(row: usize, names: &[&str]) -> SceneCellView {
     SceneCellView {
         row,
-        module_names: names.iter().map(|name| (*name).to_string()).collect(),
+        groups: names
+            .iter()
+            .map(|name| SceneCellGroupView {
+                name: (*name).to_string(),
+                module_names: vec![(*name).to_string()],
+            })
+            .collect(),
         disabled: false,
     }
 }
@@ -36,7 +43,7 @@ fn populated(row: usize, names: &[&str]) -> SceneCellView {
 fn empty(row: usize) -> SceneCellView {
     SceneCellView {
         row,
-        module_names: Vec::new(),
+        groups: Vec::new(),
         disabled: false,
     }
 }

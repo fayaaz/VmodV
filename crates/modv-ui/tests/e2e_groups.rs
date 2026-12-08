@@ -25,6 +25,7 @@ use modv_ui::{EngineSnapshot, GroupView, ModuleView, UiAction, UiState};
 
 fn group(id: &str, name: &str, module_id: &str) -> GroupView {
     GroupView {
+        layer: 0,
         id: id.to_string(),
         name: name.to_string(),
         enabled: GROUP_ENABLED,

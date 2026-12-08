@@ -503,8 +503,8 @@ fn a_row_fade_keeps_the_outgoing_module_animating() {
 
     let fade = RowFadeInfo {
         row: transition.row,
-        group_id: transition.group_id.clone(),
-        ghost_group_id: transition.ghost_group_id.clone(),
+        group_id: transition.group_ids[0].clone(),
+        ghost_group_id: transition.ghost_group_ids[0].clone(),
         from_alpha: transition.from_alpha,
         target_alpha: transition.target_alpha,
         progress: transition.progress(),
@@ -621,8 +621,8 @@ fn a_background_row_fade_is_visible_through_inheriting_rows() {
     let transition = store.row_transition(0).expect("row transition").clone();
     let fade = RowFadeInfo {
         row: transition.row,
-        group_id: transition.group_id.clone(),
-        ghost_group_id: transition.ghost_group_id.clone(),
+        group_id: transition.group_ids[0].clone(),
+        ghost_group_id: transition.ghost_group_ids[0].clone(),
         from_alpha: transition.from_alpha,
         target_alpha: transition.target_alpha,
         progress: transition.progress(),
@@ -719,7 +719,7 @@ fn a_saved_scene_serialises_the_whole_store_like_a_preset() {
     let scene_id = scene["id"].as_str().expect("Scene id").to_string();
 
     for key in [
-        "groups",
+        "layers",
         "modules",
         "inputs",
         "expressions",
@@ -1216,9 +1216,8 @@ fn scenes_saved_from_preset_style_groups_apply_without_swap_flags() {
     let module_id = add_module(&mut store, &group_id, "Ball");
     let scene = save_scene(&mut store, "Swap Flags Scene");
     let scene_id = scene["id"].as_str().expect("Scene id").to_string();
-    let saved_group = scene["groups"]
-        .as_array()
-        .expect("Scene groups")
+    let scene_groups = modv_engine::scene_rows::get_scene_groups(&scene);
+    let saved_group = scene_groups
         .iter()
         .find(|group| group["name"] == json!("Swap Flags"))
         .expect("saved Group");
@@ -1483,12 +1482,6 @@ fn performance_rows_keep_applying_without_a_gallery_group() {
 
     store
         .dispatch(
-            "scenes/setRowNames",
-            json!({ "rowNames": ["webcam", "Background", "Foreground", "Effects"] }),
-        )
-        .expect("setRowNames dispatches");
-    store
-        .dispatch(
             "scenes/updatePerformance",
             json!({
                 "enabled": false,
@@ -1521,14 +1514,14 @@ fn performance_rows_keep_applying_without_a_gallery_group() {
         store.state().groups
     );
     assert_eq!(
-        scene_row_group(&store, 1).map(|group| group.name.as_str()),
+        scene_row_group(&store, 0).map(|group| group.name.as_str()),
         Some("Background")
     );
     assert_eq!(
-        scene_row_group(&store, 2).map(|group| group.name.as_str()),
+        scene_row_group(&store, 1).map(|group| group.name.as_str()),
         Some("Foreground")
     );
-    let effects = scene_row_group(&store, 3).expect("Effects row applied");
+    let effects = scene_row_group(&store, 2).expect("Effects row applied");
     assert_eq!(effects.name, "Effects");
     assert_eq!(module_names(&store, effects), ["Pixelate"]);
 
@@ -1536,14 +1529,14 @@ fn performance_rows_keep_applying_without_a_gallery_group() {
         .dispatch("scenes/startPerformance", json!({}))
         .expect("startPerformance dispatches");
     assert!(
-        store.performance_runtime().rows.len() >= 4,
-        "the four row names are part of the runtime grid"
+        store.performance_runtime().rows.len() >= 3,
+        "the Scene's three layers are the runtime grid"
     );
 
     let mut advanced = false;
     for _ in 0..400 {
         tick(&mut store, 0.1);
-        if scene_row_group(&store, 3)
+        if scene_row_group(&store, 2)
             .is_some_and(|group| group.scene_id.as_deref() == Some("no-gallery-b"))
         {
             advanced = true;
@@ -1554,14 +1547,14 @@ fn performance_rows_keep_applying_without_a_gallery_group() {
         advanced,
         "the Effects row keeps advancing without a Gallery Group"
     );
-    let effects = scene_row_group(&store, 3).expect("Effects row after the advance");
+    let effects = scene_row_group(&store, 2).expect("Effects row after the advance");
     assert_eq!(effects.name, "Effects");
-    assert_eq!(effects.scene_row, Some(3));
+    assert_eq!(effects.scene_row, Some(2));
     assert_eq!(module_names(&store, effects), ["Smear"]);
     assert_eq!(
-        scene_row_group(&store, 1).map(|group| group.name.as_str()),
+        scene_row_group(&store, 0).map(|group| group.name.as_str()),
         Some("Background"),
-        "the named rows stay aligned"
+        "the untouched layers stay aligned"
     );
     assert!(
         store

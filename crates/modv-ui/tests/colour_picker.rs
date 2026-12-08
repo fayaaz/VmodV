@@ -144,6 +144,7 @@ fn color_picker_clamps_and_reports_only_actual_rgb_changes() {
 
 fn group(module_id: &str) -> GroupView {
     GroupView {
+        layer: 0,
         id: "group-1".to_string(),
         name: "Colours".to_string(),
         enabled: GROUP_ENABLED,

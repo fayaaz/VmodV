@@ -36,10 +36,10 @@ fn snapshot() -> EngineSnapshot {
                 name: (*name).to_string(),
                 enabled: true,
                 timing: None,
-                cells: (0..5)
+                layers: (0..5)
                     .map(|row| SceneCellView {
                         row,
-                        module_names: Vec::new(),
+                        groups: Vec::new(),
                         disabled: false,
                     })
                     .collect(),
@@ -84,12 +84,7 @@ fn cell_rect(harness: &Harness<'_, UiState>, scene: &str, row: usize) -> egui::R
 }
 
 fn layer_rect(harness: &Harness<'_, UiState>, row: usize) -> egui::Rect {
-    harness
-        .get_by_label(&format!(
-            "Group {row}: {}",
-            ROW_NAMES[row.saturating_sub(1)]
-        ))
-        .rect()
+    harness.get_by_label(&format!("Layer {row}")).rect()
 }
 
 /// Drag the pointer from `from` to `to` in small steps so egui sees a real drag

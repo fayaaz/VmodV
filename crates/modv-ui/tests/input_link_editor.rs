@@ -11,6 +11,7 @@ use modv_ui::{
 
 fn group() -> GroupView {
     GroupView {
+        layer: 0,
         id: "group-1".to_string(),
         name: "Effects".to_string(),
         enabled: GROUP_ENABLED,

@@ -43,11 +43,14 @@ as running the unit/e2e suites.
 The historical preset review established rules that still apply when adding or
 editing defaults:
 
-- A Scene does not need a Background, Foreground and Effects row. Sparse Scenes
-  with one row, or with intentionally empty rows, are valid.
+- A Scene does not need a Background, Foreground and Effects Layer. Sparse
+  Scenes with one Layer, or with intentionally empty Layers, are valid.
+- Scene documents store nested `layers: [{ groups: [...] }]`; the defaults data
+  still authors flat Groups and the seeder wraps each Group in its own Layer,
+  so the shipped visuals are unchanged.
 - Keep an emptied row when its position/timing is meaningful; do not add a
   filler module just to make the grid look uniform.
-- Gallery category and row placement are related but not identical. A 2D shape
+- Gallery category and Layer placement are related but not identical. A 2D shape
   is not an effect merely because it is visually subtle, and an effect may be
   chained after a generator inside a Foreground row.
 - Prefer one deliberate effect chain over redundant filters. Avoid defaults
@@ -71,11 +74,11 @@ later batches.
 | --- | --- |
 | 7 | Added Circular Mountain, built from `fractal-mountain-tunnel` with the Circular Screen / Corner Color Tint / badtv chain and audio links. |
 | 8 | Retired Ferrofluid Pulse, Kaleidoscope Cathedral, Slit Scan Horizon, Spiral Particles, Spectral Bloom, Fractured Kaleidoscope and Broken Mirror Ball. Renamed Chromatic Sphere → Chromatic Waveform, VHS Afterglow → Digital Black Hole, It Comes At Night → It Twirls At Night, Neon Grid → Smoke Tunnel and Twirl Tunnel → Golden Spiral Tunnel. Added Rave.exe. |
-| 9 | Simplified redundant effect chains and duplicate foregrounds; introduced sparse one-row Scenes and effects chained inside Foreground rows. Removed Twirl except from It Twirls At Night, removed RGB Halftone from preset effects, restrained/synced Strobe, and removed plain Waveform/Point10 Waveform/Bar while preserving empty rows. Kept Mesmer out of Effects rows. |
+| 9 | Simplified redundant effect chains and duplicate foregrounds; introduced sparse one-Layer Scenes and effects chained inside Foreground Layers. Removed Twirl except from It Twirls At Night, removed RGB Halftone from preset effects, restrained/synced Strobe, and removed plain Waveform/Point10 Waveform/Bar while preserving empty Layers. Kept Mesmer out of Effects Layers. |
 | 10 | Added Earth and Sun; categorised Bands as a 2D Scene; removed Radial Replicate from presets; moved RGB Shift/Digital Glitch into effect chains; retired Roto Zoom Riot. |
 | 11 | Re-ran the in-place refresh for libraries already saved at version 10, preserving custom Scenes and row names. |
 | 12 | Removed Bands from all presets and removed its module-scoped links, leaving cells empty where necessary. Version-11 libraries were rebuilt in place with the same ids/names. |
-| 13–current | Later batches are documented beside `DEFAULTS_VERSION` and the migration table. They include filter/module retirements, transparent Point10 row placement, version-keyed removals, the heavy volumetric Point10 defaults retirement, and new sparse Scenes built around previously unused modules. |
+| 13–current | Later batches are documented beside `DEFAULTS_VERSION` and the migration table. They include filter/module retirements, transparent Point10 Layer placement, version-keyed removals, the heavy volumetric Point10 defaults retirement, and new sparse Scenes built around previously unused modules. |
 
 Related Point10 control work from the same review is preserved in the generated
 module catalogue: Smoke Room/DVD Room's `boxXYScale` changes the glass room and

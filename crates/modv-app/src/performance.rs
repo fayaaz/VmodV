@@ -78,9 +78,9 @@ use serde_json::{Map, Value, json};
 use modv_engine::engine_state::{GALLERY_GROUP_NAME, Group};
 use modv_engine::scene_prewarm::{PrewarmKind, PrewarmTarget, ScenePrewarmRequest};
 use modv_engine::scene_rows::{
-    PickNextRowScene, ResolveRowAdvanceScene, ShouldAdvanceRow, get_row_count_for_live_rows,
-    get_row_group, is_row_cell_empty, is_scene_cell_disabled, is_scene_enabled,
-    normalize_disabled_cells, normalize_row_names, pick_next_row_scene_with_disabled,
+    PickNextRowScene, ResolveRowAdvanceScene, ShouldAdvanceRow, get_layer_count, get_row_group,
+    is_row_cell_empty, is_scene_cell_disabled, is_scene_enabled, normalize_disabled_cells,
+    normalize_row_names, pick_next_row_scene_with_disabled,
     resolve_row_advance_scene_with_disabled, should_advance_row,
 };
 use modv_engine::scene_timing::{
@@ -184,15 +184,15 @@ impl RowRuntime {
 /// An in-flight row crossfade (`rowTransitions[row]`, `scenes.js:2502-2512`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowTransition {
-    /// Row index.
+    /// Row (layer) index.
     pub row: usize,
-    /// The incoming (and once-fading, surviving) Group id.
-    pub group_id: String,
-    /// The outgoing Group kept alive for the fade (`transitionGhost`).
-    pub ghost_group_id: String,
-    /// Alpha the ghost started at.
+    /// The incoming (and once-fading, surviving) Group ids in layer order.
+    pub group_ids: Vec<String>,
+    /// The outgoing Groups kept alive for the fade (`transitionGhost`).
+    pub ghost_group_ids: Vec<String>,
+    /// Highest alpha a ghost started at.
     pub from_alpha: f64,
-    /// Alpha the incoming Group fades to.
+    /// Highest alpha an incoming Group fades to.
     pub target_alpha: f64,
     /// Seconds elapsed.
     pub elapsed: f64,
@@ -399,13 +399,13 @@ impl Store {
     /// [`Self::performance_row_count`] against already-normalised row names, so
     /// the per-frame tick does not re-normalise (and re-clone) them for every
     /// call.
-    fn row_count_for(&self, row_names: &[String]) -> usize {
+    fn row_count_for(&self, _row_names: &[String]) -> usize {
         let outgoing = self.outgoing_group_ids();
-        let live_rows: Vec<usize> = self
+        let live_layers: Vec<usize> = self
             .live_row_group_refs(&outgoing)
-            .map(|group| group.scene_row.map_or(0, |row| row.saturating_add(1)))
+            .map(|group| group.scene_row.unwrap_or(0))
             .collect();
-        get_row_count_for_live_rows(&self.scenes.scenes, &live_rows, row_names)
+        get_layer_count(&self.scenes.scenes, &live_layers)
     }
 
     /// Row names from the performance config.
@@ -876,12 +876,12 @@ impl Store {
             };
             let mut current = transition.clone();
             current.elapsed = elapsed;
-            self.set_group_alpha(&current.group_id, current.incoming_alpha(), emit_progress);
-            self.set_group_alpha(
-                &current.ghost_group_id,
-                current.outgoing_alpha(),
-                emit_progress,
-            );
+            for group_id in &current.group_ids {
+                self.set_group_alpha(group_id, current.incoming_alpha(), emit_progress);
+            }
+            for ghost_id in &current.ghost_group_ids {
+                self.set_group_alpha(ghost_id, current.outgoing_alpha(), emit_progress);
+            }
 
             if progress >= 1.0 {
                 self.complete_row_transition(row);
@@ -1074,15 +1074,15 @@ impl Store {
         self.reset_row_runtime(
             row,
             Some(scene_id.to_string()),
-            Some(outcome.group_id.clone()),
+            outcome.group_ids.first().cloned(),
         );
-        if let Some(ghost_id) = &outcome.ghost_group_id {
+        if !outcome.ghost_group_ids.is_empty() {
             self.performance.row_transitions.insert(
                 row,
                 RowTransition {
                     row,
-                    group_id: outcome.group_id.clone(),
-                    ghost_group_id: ghost_id.clone(),
+                    group_ids: outcome.group_ids.clone(),
+                    ghost_group_ids: outcome.ghost_group_ids.clone(),
                     from_alpha: outcome.from_alpha,
                     target_alpha: outcome.target_alpha,
                     elapsed: 0.0,
@@ -1107,8 +1107,12 @@ impl Store {
         let Some(transition) = self.performance.row_transitions.remove(&row) else {
             return;
         };
-        self.set_group_alpha(&transition.group_id, transition.target_alpha, true);
-        self.remove_live_group(&transition.ghost_group_id);
+        for group_id in &transition.group_ids {
+            self.set_group_alpha(group_id, transition.target_alpha, true);
+        }
+        for ghost_id in &transition.ghost_group_ids {
+            self.remove_live_group(ghost_id);
+        }
         self.deltas
             .push("scenes/CLEAR_ROW_PROGRESS", json!({ "rowIndex": row }));
         // The dwell target was chosen when the incoming Scene was applied and
@@ -1471,13 +1475,9 @@ mod tests {
     }
 
     #[test]
-    fn start_performance_does_not_duplicate_a_named_group_on_a_blank_row() {
-        // Real repro: `matrix rain webcam 2` keeps its WEBCAM Group at document
-        // index 3 and its Background Group at index 4, while `rowNames` maps
-        // Background to row 0. Starting Auto mode used to apply Background to
-        // row 0 and then again to the blank row 4 positionally, leaving an
-        // extra `Background` Group at the top of the stack that the tick
-        // re-created whenever it was removed.
+    fn start_performance_leaves_empty_layers_empty() {
+        // Empty layers are meaningful and preserved: Auto mode must not
+        // positionally fill a hole between two populated layers.
         let mut store = Store::new();
         store
             .dispatch(
@@ -1486,24 +1486,24 @@ mod tests {
                     "scene": {
                         "id": "sparse",
                         "name": "Sparse",
-                        "groups": [
-                            null,
-                            null,
-                            null,
-                            {
+                        "layers": [
+                            {"groups": []},
+                            {"groups": []},
+                            {"groups": []},
+                            {"groups": [{
                                 "id": "sparse-cam",
                                 "name": "WEBCAM",
                                 "modules": ["sparse-cam-mod"],
                                 "enabled": 1,
                                 "alpha": 1,
-                            },
-                            {
+                            }]},
+                            {"groups": [{
                                 "id": "sparse-bg",
                                 "name": "Background",
                                 "modules": ["sparse-bg-mod"],
                                 "enabled": 1,
                                 "alpha": 1,
-                            },
+                            }]},
                         ],
                         "modules": {
                             "sparse-cam-mod": {
@@ -1532,64 +1532,38 @@ mod tests {
         store
             .dispatch(
                 "scenes/updatePerformance",
-                json!({
-                    "config": {
-                        "transitionSeconds": 0,
-                        "rowNames": ["Background", "Foreground", "Effects", "WEBCAM"],
-                    }
-                }),
+                json!({ "config": { "transitionSeconds": 0 } }),
             )
-            .expect("row names");
+            .expect("performance config");
         store
             .dispatch("scenes/startPerformance", json!({}))
             .expect("startPerformance dispatches");
 
-        let backgrounds = store
-            .state()
-            .groups
-            .iter()
-            .filter(|group| group.name == "Background" && group.transition_ghost != Some(true))
-            .count();
         assert_eq!(
-            backgrounds, 1,
-            "the document-index 4 Group is named for row 0; it must not also fill blank row 4"
+            store
+                .state()
+                .groups
+                .iter()
+                .filter(|group| group.name == "Background")
+                .count(),
+            1
+        );
+        assert_eq!(
+            store
+                .state()
+                .groups
+                .iter()
+                .filter(|group| group.name == "WEBCAM")
+                .count(),
+            1
         );
         assert!(
             store
                 .state()
                 .groups
                 .iter()
-                .all(|group| group.scene_row != Some(4)),
-            "blank row 4 must stay empty"
-        );
-    }
-
-    #[test]
-    fn start_performance_skips_performance_disabled_cells() {
-        let mut store = store_with_scenes();
-        store
-            .dispatch(
-                "scenes/setCellEnabled",
-                json!({ "sceneId": "scene-a", "rowIndex": 0, "enabled": false }),
-            )
-            .expect("disable scene-a row 0");
-        store
-            .dispatch("scenes/startPerformance", json!({}))
-            .expect("start");
-
-        assert_eq!(
-            store
-                .row_runtime(0)
-                .and_then(|row| row.current_scene_id.as_deref()),
-            Some("scene-b"),
-            "row 0 starts on the first enabled candidate"
-        );
-        assert_eq!(
-            store
-                .row_runtime(1)
-                .and_then(|row| row.current_scene_id.as_deref()),
-            Some("scene-a"),
-            "row 1 is unaffected by row 0's flag"
+                .all(|group| ![0, 1, 2].contains(&group.scene_row.unwrap_or(usize::MAX))),
+            "the empty layers stay empty"
         );
     }
 
@@ -1657,7 +1631,7 @@ mod tests {
         let transition = store.row_transition(0).cloned().expect("row 0 advanced");
         let incoming = store
             .state()
-            .find_group(&transition.group_id)
+            .find_group(&transition.group_ids[0])
             .expect("incoming group");
         assert_eq!(
             incoming.scene_id.as_deref(),
@@ -2062,8 +2036,8 @@ mod tests {
         advance(&mut store, 1.05);
 
         let transition = store.row_transition(0).cloned().expect("transition");
-        let ghost_id = transition.ghost_group_id.clone();
-        let incoming_id = transition.group_id.clone();
+        let ghost_id = transition.ghost_group_ids[0].clone();
+        let incoming_id = transition.group_ids[0].clone();
         let ghost_modules = store
             .state()
             .find_group(&ghost_id)
@@ -2135,7 +2109,7 @@ mod tests {
         assert!(
             store
                 .state()
-                .find_group(&transition.ghost_group_id)
+                .find_group(&transition.ghost_group_ids[0])
                 .is_none(),
             "no orphaned ghost Group"
         );
@@ -2149,7 +2123,7 @@ mod tests {
         assert_eq!(
             store
                 .state()
-                .find_group(&transition.group_id)
+                .find_group(&transition.group_ids[0])
                 .unwrap()
                 .alpha,
             1.0
@@ -2485,7 +2459,7 @@ mod tests {
         };
 
         assert!(
-            position(&transition.group_id) > position(&transition.ghost_group_id),
+            position(&transition.group_ids[0]) > position(&transition.ghost_group_ids[0]),
             "the incoming Group draws above the outgoing ghost (`orderRowGroups`, scenes.js:1300)"
         );
     }
@@ -2511,7 +2485,7 @@ mod tests {
         assert!(
             store
                 .state()
-                .find_group(&transition.ghost_group_id)
+                .find_group(&transition.ghost_group_ids[0])
                 .is_some(),
             "the outgoing Group is kept as a fade ghost"
         );
@@ -3012,5 +2986,145 @@ void main() {
             "no single tick floods the delta stream: {max_per_tick}"
         );
         assert!(changes > 0, "a simulated minute changes some rows");
+    }
+    #[test]
+    fn a_layer_advances_as_a_unit_with_every_group_crossfading() {
+        fn two_group_scene(id: &str, first: &str, second: &str) -> Value {
+            json!({
+                "id": id,
+                "name": id,
+                "layers": [{"groups": [
+                    {
+                        "id": format!("{id}-a"),
+                        "name": "Top",
+                        "modules": [format!("{id}-{first}")],
+                        "enabled": 1,
+                        "alpha": 1,
+                        "inherit": false,
+                        "inheritFrom": -1,
+                        "pipeline": false,
+                        "clearing": true,
+                        "compositeOperation": "normal",
+                    },
+                    {
+                        "id": format!("{id}-b"),
+                        "name": "Also top",
+                        "modules": [format!("{id}-{second}")],
+                        "enabled": 1,
+                        "alpha": 1,
+                        "inherit": true,
+                        "inheritFrom": format!("{id}-a"),
+                        "pipeline": false,
+                        "clearing": true,
+                        "compositeOperation": "normal",
+                    },
+                ]}],
+                "modules": {
+                    format!("{id}-{first}"): {
+                        "$id": format!("{id}-{first}"),
+                        "$moduleName": "Bands",
+                        "meta": { "name": "Bands", "enabled": true },
+                        "props": {},
+                        "data": {},
+                        "$props": {},
+                    },
+                    format!("{id}-{second}"): {
+                        "$id": format!("{id}-{second}"),
+                        "$moduleName": "Ball",
+                        "meta": { "name": "Ball", "enabled": true },
+                        "props": {},
+                        "data": {},
+                        "$props": {},
+                    },
+                },
+            })
+        }
+
+        let mut store = Store::new();
+        for scene in [
+            two_group_scene("scene-a", "bands", "ball"),
+            two_group_scene("scene-b", "bands", "ball"),
+        ] {
+            store
+                .dispatch(
+                    "scenes/loadSceneFromJson",
+                    json!({ "scene": scene, "apply": false, "persist": false }),
+                )
+                .expect("scene loads");
+        }
+        store
+            .dispatch(
+                "scenes/updatePerformance",
+                json!({
+                    "config": {
+                        "minSeconds": 1,
+                        "maxSeconds": 2,
+                        "transitionSeconds": 1,
+                        "order": "in-order",
+                        "allowedTransitions": ["Fade"],
+                    }
+                }),
+            )
+            .expect("performance config");
+        store
+            .dispatch("scenes/startPerformance", json!({}))
+            .expect("start");
+
+        let live: Vec<&Group> = store
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.scene_row == Some(0))
+            .collect();
+        assert_eq!(live.len(), 2, "the layer starts with both Groups");
+
+        store.performance.rows.get_mut(&0).unwrap().dwell_target = 1.0;
+        advance(&mut store, 1.05);
+
+        let transition = store.row_transition(0).cloned().expect("layer advances");
+        assert_eq!(
+            transition.group_ids.len(),
+            2,
+            "both incoming Groups fade in"
+        );
+        assert_eq!(
+            transition.ghost_group_ids.len(),
+            2,
+            "both outgoing Groups stay as ghosts"
+        );
+        for id in &transition.group_ids {
+            assert_eq!(
+                store.state().find_group(id).unwrap().scene_id.as_deref(),
+                Some("scene-b")
+            );
+        }
+        for id in &transition.ghost_group_ids {
+            assert_eq!(
+                store.state().find_group(id).unwrap().scene_id.as_deref(),
+                Some("scene-a")
+            );
+        }
+
+        tick(&mut store, 1.1);
+        assert!(store.row_transition(0).is_none(), "the layer fade finishes");
+        assert!(
+            store
+                .state()
+                .groups
+                .iter()
+                .all(|group| group.transition_ghost != Some(true)),
+            "no ghosts survive"
+        );
+        let live: Vec<&Group> = store
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.scene_row == Some(0))
+            .collect();
+        assert_eq!(live.len(), 2);
+        assert!(
+            live.iter()
+                .all(|group| group.scene_id.as_deref() == Some("scene-b"))
+        );
     }
 }

@@ -63,14 +63,111 @@ pub fn has_modules(group: &Value) -> bool {
     }
 }
 
-/// `getSceneGroups` (`scene-rows.js:22-23`): the Scene's Groups, or an empty
-/// slice when the Scene has no `groups` array.
-pub fn get_scene_groups(scene: &Value) -> &[Value] {
+/// `true` when the document carries the nested `layers` shape.
+///
+/// The legacy 1.x document also uses a `layers` key, but its entries are
+/// Modules (`$id`, `name`), not layer objects. Only an entry with a `groups`
+/// array marks the nested format, so an un-normalised legacy document still
+/// falls back to its flat `groups`/`group` shape.
+pub fn has_nested_layers(scene: &Value) -> bool {
+    let Some(layers) = scene.get("layers").and_then(Value::as_array) else {
+        return false;
+    };
+
+    if layers
+        .iter()
+        .any(|layer| layer.get("groups").is_some_and(Value::is_array))
+    {
+        return true;
+    }
+
+    // An empty `layers` array is the new "no layers" document; the legacy 1.x
+    // shape always carries a `group` object alongside its module layers.
+    layers.is_empty() && scene.get("group").is_none()
+}
+
+/// The Scene's layer list (`layers`), or an empty slice for a document that
+/// has not been migrated yet.
+pub fn get_scene_layers(scene: &Value) -> &[Value] {
+    if !has_nested_layers(scene) {
+        return &[];
+    }
+
     scene
-        .get("groups")
+        .get("layers")
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or(&[])
+}
+
+/// The Groups inside one layer, in render order.
+///
+/// An un-migrated flat `groups` document reads as one Group per layer so every
+/// Scene consumer can go through the layer helpers. A missing layer is empty.
+pub fn get_layer_groups(scene: &Value, layer_index: usize) -> Vec<&Value> {
+    if has_nested_layers(scene) {
+        return scene
+            .get("layers")
+            .and_then(Value::as_array)
+            .and_then(|layers| layers.get(layer_index))
+            .and_then(|layer| layer.get("groups"))
+            .and_then(Value::as_array)
+            .map(|groups| groups.iter().collect())
+            .unwrap_or_default();
+    }
+
+    scene
+        .get("groups")
+        .and_then(Value::as_array)
+        .and_then(|groups| groups.get(layer_index))
+        .filter(|group| !group.is_null())
+        .map(|group| vec![group])
+        .unwrap_or_default()
+}
+
+/// Every Group in the Scene, flattened across layers in render order.
+///
+/// Legacy `groups` documents keep their flat order, so un-migrated input is
+/// still readable without a lossy first stop.
+pub fn get_scene_groups(scene: &Value) -> Vec<&Value> {
+    if has_nested_layers(scene) {
+        return get_scene_layers(scene)
+            .iter()
+            .flat_map(|layer| {
+                layer
+                    .get("groups")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+            })
+            .collect();
+    }
+
+    scene
+        .get("groups")
+        .and_then(Value::as_array)
+        .map(|groups| groups.iter().collect())
+        .unwrap_or_default()
+}
+
+/// The number of layers in one Scene.
+pub fn scene_layer_count(scene: &Value) -> usize {
+    if has_nested_layers(scene) {
+        get_scene_layers(scene).len()
+    } else {
+        scene
+            .get("groups")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0)
+    }
+}
+
+/// `isLayerCellEmpty`: a layer is empty when it has no Group with Modules.
+pub fn is_layer_cell_empty(scene: &Value, layer_index: usize) -> bool {
+    !get_layer_groups(scene, layer_index)
+        .iter()
+        .any(|group| has_modules(group))
 }
 
 /// `isSceneEnabled` (`scene-rows.js:25`): only an explicit `false` disables a
@@ -184,7 +281,7 @@ pub fn row_family_is_shared(row_index: usize, row_names: &[String]) -> bool {
 /// Group can only answer one row: two rows whose names resolve to the same
 /// Group (duplicate/case-variant names) must not both render it, and a blank
 /// positional row must not pick up a Group a named row already owns.
-fn named_row_group_claims(groups: &[Value], row_names: &[String]) -> Vec<Option<usize>> {
+fn named_row_group_claims(groups: &[&Value], row_names: &[String]) -> Vec<Option<usize>> {
     let mut claims = vec![None; row_names.len()];
     let mut taken_groups: Vec<usize> = Vec::new();
 
@@ -239,7 +336,7 @@ pub fn get_row_group_index(scene: &Value, row_index: usize, row_names: &[String]
         .get(row_index)
         .map(|name| name.trim())
         .unwrap_or_default();
-    let claims = named_row_group_claims(groups, row_names);
+    let claims = named_row_group_claims(&groups, row_names);
 
     if row_name.is_empty() {
         // Legacy positional lookup; a `null` hole is "no Group". A Group a
@@ -263,16 +360,15 @@ pub fn get_row_group<'a>(
 ) -> Option<&'a Value> {
     let index = get_row_group_index(scene, row_index, row_names)?;
 
-    get_scene_groups(scene).get(index)
+    get_scene_groups(scene).get(index).copied()
 }
 
 /// `isRowCellEmpty` (`scene-rows.js:153-157`): no Group, or a Group without
 /// modules.
-pub fn is_row_cell_empty(scene: &Value, row_index: usize, row_names: &[String]) -> bool {
-    match get_row_group(scene, row_index, row_names) {
-        Some(group) => !has_modules(group),
-        None => true,
-    }
+pub fn is_row_cell_empty(scene: &Value, row_index: usize, _row_names: &[String]) -> bool {
+    // Rows are layers now: positional, never name-matched. `rowNames` only
+    // survives in the legacy migration helpers.
+    is_layer_cell_empty(scene, row_index)
 }
 
 /// `normalizeRowNames` (`scene-rows.js:159-167`): index-exact, so blanks and
@@ -328,7 +424,6 @@ pub fn normalize_disabled_cells(value: Option<&Value>) -> BTreeMap<String, Vec<u
 pub fn normalize_disabled_cells_for_scenes(
     value: Option<&Value>,
     scenes: &[Value],
-    row_names: &[String],
 ) -> BTreeMap<String, Vec<usize>> {
     let mut disabled = normalize_disabled_cells(value);
     disabled.retain(|scene_id, rows| {
@@ -338,7 +433,7 @@ pub fn normalize_disabled_cells_for_scenes(
         else {
             return false;
         };
-        rows.retain(|row| get_row_group(scene, *row, row_names).is_some());
+        rows.retain(|row| !get_layer_groups(scene, *row).is_empty());
         !rows.is_empty()
     });
     disabled
@@ -464,6 +559,41 @@ pub fn assign_scene_row_indexes(groups: &[Value], row_names: &[String]) -> Vec<O
     indexes
 }
 
+/// The performance-grid height: the deepest Scene layer list, the deepest live
+/// layer stamp, or the live stack length — whichever is greatest.
+///
+/// A layer holds every Group stamped with its index, so the live stack length
+/// is only a fallback for an un-stamped, hand-built stack (one Group per
+/// layer). The result is clamped to [`MAX_SCENE_ROWS`] for the same
+/// hostile-document reason as before; the constant name predates layers.
+pub fn get_layer_count(scenes: &[Value], live_layers: &[usize]) -> usize {
+    let mut layer_count = 0;
+
+    for scene in scenes {
+        let count = if has_nested_layers(scene) {
+            scene_layer_count(scene)
+        } else {
+            // A flat legacy document reads as one Group per layer.
+            get_scene_groups(scene)
+                .iter()
+                .filter(|group| !is_gallery_group(group))
+                .count()
+        };
+        layer_count = layer_count.max(count);
+    }
+
+    for &scene_row in live_layers {
+        layer_count = layer_count.max(scene_row.saturating_add(1));
+    }
+
+    layer_count.max(live_layers.len()).min(MAX_SCENE_ROWS)
+}
+
+/// `Layer N` for the zero-based layer index.
+pub fn get_layer_label(layer_index: usize) -> String {
+    format!("Layer {}", layer_index + 1)
+}
+
 /// `getRowCount` (`scene-rows.js:242-278`): the grid height.
 ///
 /// Takes the longest of the named rows, the widest Scene Group list (Gallery
@@ -546,7 +676,7 @@ pub fn get_row_label(scenes: &[Value], row_index: usize, row_names: &[String]) -
     let mut counts: Vec<(String, usize)> = Vec::new();
 
     for scene in scenes {
-        let Some(group) = get_scene_groups(scene).get(row_index) else {
+        let Some(group) = get_scene_groups(scene).get(row_index).copied() else {
             continue;
         };
         let Some(name) = group.get("name").and_then(Value::as_str) else {
@@ -1753,7 +1883,7 @@ mod tests {
         assert!(!disabled.contains_key("scene-c"));
 
         let scenes = [scene("scene-a", json!([a("A"), b("B")]))];
-        let pruned = normalize_disabled_cells_for_scenes(Some(&value), &scenes, &[]);
+        let pruned = normalize_disabled_cells_for_scenes(Some(&value), &scenes);
         assert_eq!(
             pruned.get("scene-a"),
             Some(&vec![1]),
@@ -2209,5 +2339,111 @@ mod tests {
         assert!(row_family_is_shared(0, &names(&["Effects", "effects2"])));
         assert!(!row_family_is_shared(0, &names(&["", "effects2"])));
         assert!(!row_family_is_shared(1, &[]));
+    }
+
+    // ————————————————— layers —————————————————
+
+    fn layer(groups: Value) -> Value {
+        json!({ "groups": groups })
+    }
+
+    fn layered_scene(id: &str, layers: Value) -> Value {
+        json!({ "id": id, "name": id, "layers": layers })
+    }
+
+    fn layer_names(scene: &Value, index: usize) -> Vec<String> {
+        get_layer_groups(scene, index)
+            .iter()
+            .filter_map(|group| group.get("name").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn scene_layers_reads_the_nested_layer_arrays() {
+        let scene = layered_scene(
+            "s",
+            json!([
+                layer(json!([a("Top")])),
+                layer(json!([])),
+                layer(json!([b("Mid"), c("Bottom")]))
+            ]),
+        );
+
+        assert_eq!(get_scene_layers(&scene).len(), 3);
+        assert_eq!(layer_names(&scene, 0), names(&["Top"]));
+        assert!(layer_names(&scene, 1).is_empty());
+        assert_eq!(layer_names(&scene, 2), names(&["Mid", "Bottom"]));
+        assert_eq!(scene_layer_count(&scene), 3);
+    }
+
+    #[test]
+    fn scene_groups_flattens_layers_in_render_order() {
+        let scene = layered_scene(
+            "s",
+            json!([
+                layer(json!([a("Top"), b("Second")])),
+                layer(json!([c("Third")]))
+            ]),
+        );
+
+        let names: Vec<&str> = get_scene_groups(&scene)
+            .iter()
+            .filter_map(|group| group.get("name").and_then(Value::as_str))
+            .collect();
+        assert_eq!(names, vec!["Top", "Second", "Third"]);
+    }
+
+    #[test]
+    fn a_layer_cell_is_empty_only_when_every_group_is_empty() {
+        let scene = layered_scene(
+            "s",
+            json!([
+                layer(json!([empty("Empty"), a("Live")])),
+                layer(json!([empty("Still empty")])),
+                layer(json!([]))
+            ]),
+        );
+
+        assert!(!is_layer_cell_empty(&scene, 0));
+        assert!(is_layer_cell_empty(&scene, 1));
+        assert!(is_layer_cell_empty(&scene, 2));
+        assert!(is_layer_cell_empty(&scene, 9));
+    }
+
+    #[test]
+    fn a_flat_groups_document_reads_as_one_group_per_layer() {
+        // Un-migrated documents still read through the layer helpers.
+        let scene = scene("s", json!([a("A"), b("B")]));
+
+        assert_eq!(scene_layer_count(&scene), 2);
+        assert_eq!(layer_names(&scene, 1), names(&["B"]));
+        assert!(!is_layer_cell_empty(&scene, 0));
+    }
+
+    #[test]
+    fn layer_count_is_the_deepest_scene_layer_list() {
+        let scenes = [
+            layered_scene("one", json!([layer(json!([a("A")]))])),
+            layered_scene(
+                "two",
+                json!([
+                    layer(json!([])),
+                    layer(json!([b("B")])),
+                    layer(json!([c("C")]))
+                ]),
+            ),
+            layered_scene("three", json!([])),
+        ];
+
+        assert_eq!(get_layer_count(&scenes, &[]), 3);
+        assert_eq!(get_layer_count(&[], &[]), 0);
+        assert_eq!(get_layer_count(&[], &[1, 4]), 5);
+    }
+
+    #[test]
+    fn layer_label_is_numbered_from_the_top() {
+        assert_eq!(get_layer_label(0), "Layer 1");
+        assert_eq!(get_layer_label(7), "Layer 8");
     }
 }

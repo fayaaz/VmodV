@@ -35,6 +35,7 @@ fn float_prop(name: &str, input_id: &str) -> PropView {
 
 fn snapshot() -> EngineSnapshot {
     let group = GroupView {
+        layer: 0,
         id: "group-1".to_string(),
         name: "Effects".to_string(),
         enabled: GROUP_ENABLED,

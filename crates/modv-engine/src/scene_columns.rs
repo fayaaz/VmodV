@@ -98,7 +98,7 @@ pub struct EmptySceneOptions<'a> {
 /// `createEmptyScene` (`scene-columns.js:64-90`).
 ///
 /// The document is a valid Scene: `id`, `name`, `enabled`, timing, and empty
-/// `groups` / `modules` / `inputs` / `expressions` / `tweens` / `midi` slots.
+/// `layers` / `modules` / `inputs` / `expressions` / `tweens` / `midi` slots.
 /// `minSeconds`/`maxSeconds` are only written when the timing object carries
 /// them, matching the JS `undefined` keys being dropped by the JSON clone.
 pub fn create_empty_scene(options: &EmptySceneOptions<'_>) -> Value {
@@ -124,7 +124,7 @@ pub fn create_empty_scene(options: &EmptySceneOptions<'_>) -> Value {
     }
 
     scene.insert("timingOverride".to_string(), json!(false));
-    scene.insert("groups".to_string(), json!([]));
+    scene.insert("layers".to_string(), json!([]));
     scene.insert("modules".to_string(), json!({}));
     scene.insert(
         "inputs".to_string(),
@@ -201,7 +201,7 @@ mod tests {
         assert_eq!(scene["minSeconds"], json!(4));
         assert_eq!(scene["maxSeconds"], json!(9));
         assert_eq!(scene["timingOverride"], json!(false));
-        assert_eq!(scene["groups"], json!([]));
+        assert_eq!(scene["layers"], json!([]));
         assert_eq!(scene["modules"], json!({}));
         assert!(is_scene_document(&scene));
     }
@@ -228,7 +228,7 @@ mod tests {
             ..EmptySceneOptions::default()
         });
 
-        assert_eq!(scene["groups"], json!([]));
+        assert_eq!(scene["layers"], json!([]));
         assert_eq!(scene["modules"], json!({}));
         assert_eq!(
             scene["inputs"],

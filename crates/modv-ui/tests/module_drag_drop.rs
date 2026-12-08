@@ -30,6 +30,7 @@ fn meta(name: &str) -> modv_ui::ModuleMetaView {
 
 fn group(id: &str, name: &str, module_ids: &[&str]) -> GroupView {
     GroupView {
+        layer: 0,
         id: id.to_string(),
         name: name.to_string(),
         enabled: GROUP_ENABLED,

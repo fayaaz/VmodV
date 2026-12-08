@@ -91,6 +91,7 @@ fn file_source() -> MediaSourceView {
 fn snapshot(prop_value: serde_json::Value, sources: Vec<MediaSourceView>) -> EngineSnapshot {
     EngineSnapshot {
         groups: vec![GroupView {
+            layer: 0,
             id: "group-1".to_string(),
             name: "Effects".to_string(),
             enabled: GROUP_ENABLED,

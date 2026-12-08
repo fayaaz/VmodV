@@ -395,9 +395,11 @@ fn a_scene_json_opened_like_a_preset_is_applied_as_a_scene() {
 /// Rows are positional because a fresh install never names them
 /// (`performance.rowNames: []`) — the same reading the `scene_ops` unit tests use.
 fn scene_cell(scene: &Value, row: usize) -> Value {
-    scene["groups"]
+    scene["layers"]
         .as_array()
-        .and_then(|groups| groups.get(row).cloned())
+        .and_then(|layers| layers.get(row))
+        .and_then(|layer| layer["groups"].as_array())
+        .and_then(|groups| groups.first().cloned())
         .unwrap_or(Value::Null)
 }
 
@@ -508,10 +510,10 @@ struct CellDropTarget {
 
 fn cell_drop_target(scenes: &[Value]) -> Option<CellDropTarget> {
     for scene in scenes {
-        let (Some(scene_id), Some(scene_name), Some(groups)) = (
+        let (Some(scene_id), Some(scene_name), Some(layers)) = (
             scene["id"].as_str(),
             scene["name"].as_str(),
-            scene["groups"].as_array(),
+            scene["layers"].as_array(),
         ) else {
             continue;
         };
@@ -524,19 +526,26 @@ fn cell_drop_target(scenes: &[Value]) -> Option<CellDropTarget> {
         if point10 {
             continue;
         }
-        let is_empty_cell = |group: &Value| {
-            group
-                .get("modules")
+        let layer_is_empty = |layer: &Value| {
+            layer
+                .get("groups")
                 .and_then(Value::as_array)
-                .is_some_and(|modules| modules.is_empty())
+                .is_none_or(|groups| {
+                    groups.iter().all(|group| {
+                        group
+                            .get("modules")
+                            .and_then(Value::as_array)
+                            .is_some_and(|modules| modules.is_empty())
+                    })
+                })
         };
-        let empty_rows: Vec<usize> = groups
+        let empty_rows: Vec<usize> = layers
             .iter()
             .enumerate()
-            .filter(|(_, group)| is_empty_cell(group))
+            .filter(|(_, layer)| layer_is_empty(layer))
             .map(|(row, _)| row)
             .collect();
-        let populated = groups.iter().any(|group| !is_empty_cell(group));
+        let populated = layers.iter().any(|layer| !layer_is_empty(layer));
         if !populated || empty_rows.len() < 2 {
             continue;
         }

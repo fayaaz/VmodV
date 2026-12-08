@@ -136,10 +136,9 @@ use modv_engine::scene_link_defaults::{
     LinkMode, default_link_for_input, default_link_tween, get_bass_link_range, get_bpm_link_range,
     get_feature_smoothing, is_auto_link_excluded,
 };
-use modv_engine::scene_rows::get_row_label;
 use modv_engine::scene_rows::{
-    assign_scene_row_indexes, disabled_cells_json, get_row_count, get_row_group_index,
-    is_row_cell_empty, matches_row_name, normalize_disabled_cells_for_scenes, normalize_row_names,
+    disabled_cells_json, get_layer_count, get_layer_groups, get_layer_label, is_layer_cell_empty,
+    matches_row_name, normalize_disabled_cells_for_scenes, normalize_row_names,
     row_family_is_shared, set_scene_cell_disabled, strict_matches_row_name,
 };
 use modv_engine::scene_timing::{
@@ -160,7 +159,7 @@ use crate::store_ops::{Store, StoreError, json_value, module_json};
 pub const SCENES_STORAGE_FILENAME: &str = "scenes.json";
 
 /// Version stamped into `scenes.json` (`writeStoredScenes`, `scenes.js:1673`).
-pub const SCENES_STORAGE_VERSION: i64 = 1;
+pub const SCENES_STORAGE_VERSION: i64 = 2;
 
 /// The six Group controls that own an input (`groups.js:174-197`).
 ///
@@ -344,13 +343,13 @@ struct ParsedStoredScenes {
 /// crossfade (`applySceneRowNow`, `scenes.js:2247-2523`).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RowApplyOutcome {
-    /// The incoming (live) Group id.
-    pub group_id: String,
-    /// The outgoing Group kept alive as a fading ghost, when the row faded.
-    pub ghost_group_id: Option<String>,
-    /// The ghost's starting alpha.
+    /// The incoming (live) Group ids, one per Group in the layer.
+    pub group_ids: Vec<String>,
+    /// The outgoing Groups kept alive as fading ghosts, when the layer faded.
+    pub ghost_group_ids: Vec<String>,
+    /// The highest ghost starting alpha.
     pub from_alpha: f64,
-    /// The incoming Group's target alpha.
+    /// The highest incoming Group target alpha.
     pub target_alpha: f64,
     /// Crossfade duration (`transitionSeconds`).
     pub duration: f64,
@@ -371,15 +370,12 @@ impl Store {
     /// mapping, which is what resolves named rows for the cell preview.
     /// `None` when no Scene has that id; the caller answers
     /// `scene_not_found`.
-    pub fn scene_preview_document(&self, scene_id: &str) -> Option<(Value, Vec<String>)> {
-        let scene = self
-            .scenes
+    pub fn scene_preview_document(&self, scene_id: &str) -> Option<Value> {
+        self.scenes
             .scenes
             .iter()
-            .find(|scene| scene.get("id").and_then(Value::as_str) == Some(scene_id))?
-            .clone();
-        let row_names = normalize_row_names(self.scenes.performance.get("rowNames"));
-        Some((scene, row_names))
+            .find(|scene| scene.get("id").and_then(Value::as_str) == Some(scene_id))
+            .cloned()
     }
 
     /// The resolved `scenes.json` path, when the store has a state path.
@@ -597,7 +593,8 @@ impl Store {
                 continue;
             };
 
-            for key in ["groups", "modules", "inputs", "expressions", "tweens"] {
+            existing_object.remove("groups");
+            for key in ["layers", "modules", "inputs", "expressions", "tweens"] {
                 if let Some(value) = built_object.get(key) {
                     existing_object.insert(key.to_string(), value.clone());
                 }
@@ -757,11 +754,9 @@ impl Store {
         if let Some(object) = performance.as_object_mut()
             && object.get("disabledCells").is_some()
         {
-            let row_names = normalize_row_names(object.get("rowNames"));
             let disabled = normalize_disabled_cells_for_scenes(
                 object.get("disabledCells"),
                 &self.scenes.scenes,
-                &row_names,
             );
             object.insert("disabledCells".to_string(), disabled_cells_json(&disabled));
         }
@@ -817,21 +812,31 @@ impl Store {
         // and in-flight results for the previous stack are stale.
         self.invalidate_scene_prewarms();
 
-        let row_names = normalize_row_names(self.scenes.performance.get("rowNames"));
         // A UI editor may still name an input this apply is about to replace;
         // remember what each live input drove so its Save can be retargeted.
         let retired_inputs = self.capture_input_identities();
-        let group_snapshots = scene
-            .get("groups")
+        let layer_snapshots: Vec<Vec<Value>> = scene
+            .get("layers")
             .and_then(Value::as_array)
-            .cloned()
+            .map(|layers| {
+                layers
+                    .iter()
+                    .map(|layer| {
+                        layer
+                            .get("groups")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default()
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
+        let group_snapshots: Vec<Value> = layer_snapshots.iter().flatten().cloned().collect();
         let module_snapshots = scene
             .get("modules")
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        let row_indexes = assign_scene_row_indexes(&group_snapshots, &row_names);
 
         // `applySceneNow` finishes any in-flight transition first, then keeps
         // the outgoing Groups alive when the change crossfades
@@ -862,59 +867,59 @@ impl Store {
         let mut input_map: HashMap<String, String> = HashMap::new();
         let mut created: Vec<CreatedGroup> = Vec::new();
 
-        for (index, snapshot) in group_snapshots.iter().enumerate() {
-            let Some(object) = snapshot.as_object() else {
-                // A row hole (`null`) keeps the live row untouched
-                // (`scenes.js:2570-2574`).
-                continue;
-            };
-            let row = row_indexes.get(index).copied().flatten().unwrap_or(index);
-
-            let mut group = self.build_live_group(object, &scene_id, row, &mut input_map);
-            let empty_modules = group.modules.clone();
-            group.modules.clear();
-
-            // The mirror adds the Group first and its Modules one by one
-            // (`ADD_GROUP` then `ADD_MODULE_TO_GROUP`), exactly like
-            // `groups/createGroup` + `groups/addModuleToGroup`.
-            let mut group_delta = json_value(&group);
-            if let Value::Object(object) = &mut group_delta {
-                object.insert("modules".to_string(), json!(empty_modules));
-            }
-            self.deltas
-                .push("groups/ADD_GROUP", json!({ "group": group_delta }));
-
-            let module_keys = object
-                .get("modules")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            for key in module_keys {
-                let Some(key) = key.as_str() else {
+        for (row, layer) in layer_snapshots.iter().enumerate() {
+            for snapshot in layer {
+                let Some(object) = snapshot.as_object() else {
                     continue;
                 };
-                let Some(module_snapshot) = module_snapshots.get(key) else {
-                    continue;
-                };
-                if let Some(module_id) = self.build_live_module(module_snapshot, &mut input_map) {
-                    group.modules.push(module_id.clone());
-                    self.deltas.push(
-                        "groups/ADD_MODULE_TO_GROUP",
-                        json!({ "moduleId": module_id, "groupId": group.id }),
-                    );
+
+                let mut group = self.build_live_group(object, &scene_id, row, &mut input_map);
+                let empty_modules = group.modules.clone();
+                group.modules.clear();
+
+                // The mirror adds the Group first and its Modules one by one
+                // (`ADD_GROUP` then `ADD_MODULE_TO_GROUP`), exactly like
+                // `groups/createGroup` + `groups/addModuleToGroup`.
+                let mut group_delta = json_value(&group);
+                if let Value::Object(object) = &mut group_delta {
+                    object.insert("modules".to_string(), json!(empty_modules));
                 }
+                self.deltas
+                    .push("groups/ADD_GROUP", json!({ "group": group_delta }));
+
+                let module_keys = object
+                    .get("modules")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                for key in module_keys {
+                    let Some(key) = key.as_str() else {
+                        continue;
+                    };
+                    let Some(module_snapshot) = module_snapshots.get(key) else {
+                        continue;
+                    };
+                    if let Some(module_id) = self.build_live_module(module_snapshot, &mut input_map)
+                    {
+                        group.modules.push(module_id.clone());
+                        self.deltas.push(
+                            "groups/ADD_MODULE_TO_GROUP",
+                            json!({ "moduleId": module_id, "groupId": group.id }),
+                        );
+                    }
+                }
+
+                let old_group_id = object.get("id").and_then(Value::as_str).map(str::to_string);
+
+                created.push(CreatedGroup {
+                    row,
+                    old_group_id,
+                    group,
+                });
             }
-
-            let old_group_id = object.get("id").and_then(Value::as_str).map(str::to_string);
-
-            created.push(CreatedGroup {
-                row,
-                old_group_id,
-                group,
-            });
         }
 
-        // Insert in row order, preserving the live row layout around the
+        // Insert in layer order, preserving the live layer layout around the
         // Gallery group and any Groups that belong to no Scene.
         created.sort_by_key(|created| created.row);
         let id_map: HashMap<String, String> = created
@@ -930,8 +935,17 @@ impl Store {
             .iter()
             .map(|created| (created.group.id.clone(), created.group.alpha))
             .collect();
+        // Insert each layer's Groups as one contiguous block, keeping their
+        // render order inside the layer.
+        let mut by_layer: BTreeMap<usize, Vec<Group>> = BTreeMap::new();
         for created_group in created {
-            self.insert_group_at_row(created_group.group);
+            by_layer
+                .entry(created_group.row)
+                .or_default()
+                .push(created_group.group);
+        }
+        for (layer, groups) in by_layer {
+            self.insert_groups_at_layer(layer, groups);
         }
 
         // Remap `inheritFrom` now that every Group has its final id
@@ -1068,41 +1082,57 @@ impl Store {
             .find(|scene| scene.get("id").and_then(Value::as_str) == Some(scene_id))?
             .clone();
         let scene = modv_engine::scenes_playlist::normalize_scene_document(&raw)?;
-        let row_names = normalize_row_names(self.scenes.performance.get("rowNames"));
-        if is_row_cell_empty(&scene, row, &row_names) {
+        let snapshots: Vec<serde_json::Map<String, Value>> = get_layer_groups(&scene, row)
+            .into_iter()
+            .filter_map(|group| group.as_object().cloned())
+            .collect();
+        if snapshots.is_empty() || is_layer_cell_empty(&scene, row) {
             return None;
         }
-        let snapshot_index = get_row_group_index(&scene, row, &row_names)?;
-        let snapshot = scene
-            .get("groups")
-            .and_then(Value::as_array)?
-            .get(snapshot_index)?
-            .as_object()?
-            .clone();
 
-        // A link editor opened on this row still names the input ids the row
+        // A link editor opened on this layer still names the input ids the
         // apply replaces; keep the control identities for the retarget path.
         let retired_inputs = self.capture_input_identities();
 
         self.complete_whole_scene_transition();
         self.complete_row_transition(row);
 
-        let old_group = self.find_live_row_group(row);
-        let old_modules = old_group
-            .as_ref()
-            .map(|group| group.modules.clone())
-            .unwrap_or_default();
-        let from_alpha = old_group.as_ref().map(|group| group.alpha).unwrap_or(0.0);
-        let target_alpha = snapshot.get("alpha").and_then(Value::as_f64).unwrap_or(1.0);
-        let fade = fade && old_group.is_some() && !old_modules.is_empty() && target_alpha > 0.0;
+        let old_groups: Vec<Group> = self
+            .state
+            .groups
+            .iter()
+            .filter(|group| {
+                group.name != GALLERY_GROUP_NAME
+                    && group.scene_row == Some(row)
+                    && group.transition_ghost != Some(true)
+            })
+            .cloned()
+            .collect();
+        let old_modules: Vec<String> = old_groups
+            .iter()
+            .flat_map(|group| group.modules.clone())
+            .collect();
+        let from_alpha = old_groups
+            .iter()
+            .map(|group| group.alpha)
+            .fold(0.0, f64::max);
+        let target_alphas: Vec<f64> = snapshots
+            .iter()
+            .map(|snapshot| snapshot.get("alpha").and_then(Value::as_f64).unwrap_or(1.0))
+            .collect();
+        let target_alpha = target_alphas.iter().copied().fold(0.0, f64::max);
+        let fade = fade
+            && !old_groups.is_empty()
+            && !old_modules.is_empty()
+            && target_alphas.iter().any(|alpha| *alpha > 0.0);
         let duration =
             normalize_transition_duration(self.scenes.performance.get("transitionSeconds"));
 
-        // Expressions on inputs that this row apply drops must go with them
-        // (`scenes.js:2429-2448`): the old Group's control inputs always, and
-        // the old Modules' inputs when no ghost keeps those Modules alive.
+        // Expressions on inputs that this layer apply drops must go with them
+        // (`scenes.js:2429-2448`): every old Group's control inputs always, and
+        // its Modules' inputs when no ghost keeps those Modules alive.
         let mut stale_input_ids: HashSet<String> = HashSet::new();
-        if let Some(group) = &old_group {
+        for group in &old_groups {
             for (_, key) in GROUP_CONTROL_INPUTS {
                 if let Some(input_id) = group_input_id(group, key) {
                     stale_input_ids.insert(input_id);
@@ -1132,67 +1162,86 @@ impl Store {
             }
         }
 
-        let mut input_map: HashMap<String, String> = HashMap::new();
-        let mut new_group = self.build_live_group(&snapshot, scene_id, row, &mut input_map);
-        new_group.inherit_from = self.remap_row_inherit(&scene, &snapshot);
-
         let module_snapshots = scene
             .get("modules")
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        let mut new_modules = Vec::new();
-        let module_keys = snapshot
-            .get("modules")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        for key in module_keys {
-            let Some(key) = key.as_str() else {
-                continue;
-            };
-            let Some(module_snapshot) = module_snapshots.get(key) else {
-                continue;
-            };
-            if let Some(module_id) = self.build_live_module(module_snapshot, &mut input_map) {
-                new_modules.push(module_id);
+        let mut input_map: HashMap<String, String> = HashMap::new();
+        let mut new_groups: Vec<Group> = Vec::new();
+        let mut snapshot_ids: Vec<(String, String)> = Vec::new();
+
+        for snapshot in &snapshots {
+            let mut new_group = self.build_live_group(snapshot, scene_id, row, &mut input_map);
+            if let Some(old_id) = snapshot.get("id").and_then(Value::as_str) {
+                snapshot_ids.push((old_id.to_string(), new_group.id.clone()));
+            }
+            new_group.modules.clear();
+
+            let module_keys = snapshot
+                .get("modules")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            for key in module_keys {
+                let Some(key) = key.as_str() else {
+                    continue;
+                };
+                let Some(module_snapshot) = module_snapshots.get(key) else {
+                    continue;
+                };
+                if let Some(module_id) = self.build_live_module(module_snapshot, &mut input_map) {
+                    new_group.modules.push(module_id);
+                }
+            }
+
+            new_groups.push(new_group);
+        }
+
+        // Resolve `inheritFrom` inside the new layer against the incoming
+        // Groups first; a target in another layer keeps its live Group.
+        for (group, snapshot) in new_groups.iter_mut().zip(&snapshots) {
+            if let Some(target) = snapshot.get("inheritFrom").and_then(Value::as_str) {
+                group.inherit_from = if target == INHERIT_COMPOSITION {
+                    InheritFrom::Composition
+                } else if let Some((_, new_id)) = snapshot_ids.iter().find(|(old, _)| old == target)
+                {
+                    InheritFrom::Group(new_id.clone())
+                } else {
+                    self.remap_row_inherit(&scene, snapshot)
+                };
             }
         }
 
-        let group_id = new_group.id.clone();
-        let ghost_group_id = if let Some(old) = old_group {
-            let old_index = self
-                .state
-                .groups
-                .iter()
-                .position(|group| group.id == old.id)?;
-
-            // The replaced Group's control inputs are stale; the incoming
-            // Group owns fresh ones and the ghost needs none.
+        // Remove the replaced layer's Groups and their control inputs.
+        for old in &old_groups {
             for (_, key) in GROUP_CONTROL_INPUTS {
-                if let Some(input_id) = group_input_id(&old, key) {
+                if let Some(input_id) = group_input_id(old, key) {
                     self.remove_input(&input_id);
                 }
             }
             self.deltas
                 .push("groups/REMOVE_GROUP", json!({ "id": old.id }));
+        }
+        let old_ids: HashSet<String> = old_groups.iter().map(|group| group.id.clone()).collect();
+        self.state
+            .groups
+            .retain(|group| !old_ids.contains(&group.id));
 
-            new_group.modules = new_modules.clone();
-            new_group.alpha = if fade { 0.0 } else { target_alpha };
-            self.deltas.push(
-                "groups/ADD_GROUP",
-                json!({ "group": json_value(&new_group) }),
-            );
-            self.state.groups[old_index] = new_group.clone();
+        // The outgoing Groups stay alive as fading ghosts, inserted before the
+        // incoming Groups so each incoming Group draws on top of its ghost.
+        let mut block: Vec<Group> = Vec::new();
+        let mut ghost_group_ids: Vec<String> = Vec::new();
 
-            if fade {
+        if fade {
+            for old in old_groups {
                 let ghost = Group {
                     id: crate::ids::uuid_v4(),
                     name: old.name.clone(),
                     hidden: old.hidden,
                     modules: old.modules.clone(),
                     enabled: old.enabled,
-                    alpha: from_alpha,
+                    alpha: old.alpha,
                     inherit: old.inherit,
                     inherit_from: old.inherit_from.clone(),
                     pipeline: old.pipeline,
@@ -1210,27 +1259,30 @@ impl Store {
                     pipeline_input_id: None,
                     extra: old.extra.clone(),
                 };
-                let ghost_id = ghost.id.clone();
-                self.state.groups.insert(old_index + 1, ghost.clone());
+                ghost_group_ids.push(ghost.id.clone());
                 self.deltas
                     .push("groups/ADD_GROUP", json!({ "group": json_value(&ghost) }));
-                Some(ghost_id)
-            } else {
-                None
+                block.push(ghost);
             }
-        } else {
-            new_group.modules = new_modules.clone();
-            new_group.alpha = target_alpha;
-            self.insert_group_at_row(new_group.clone());
-            self.deltas.push(
-                "groups/ADD_GROUP",
-                json!({ "group": json_value(&new_group) }),
-            );
-            None
-        };
+        }
+
+        let mut group_ids: Vec<String> = Vec::new();
+        for (index, mut group) in new_groups.into_iter().enumerate() {
+            group.scene_row = Some(row);
+            group.alpha = if fade {
+                0.0
+            } else {
+                target_alphas.get(index).copied().unwrap_or(1.0)
+            };
+            group_ids.push(group.id.clone());
+            self.deltas
+                .push("groups/ADD_GROUP", json!({ "group": json_value(&group) }));
+            block.push(group);
+        }
+        self.insert_groups_at_layer(row, block);
 
         // Without a ghost nothing references the outgoing Modules any more.
-        if ghost_group_id.is_none() {
+        if !fade {
             for module_id in &old_modules {
                 let still_used = self
                     .state
@@ -1247,13 +1299,18 @@ impl Store {
         self.restore_scene_expressions(&scene, &input_map, Some(&stale_input_ids));
 
         // `groups/orderByIds` (`scenes.js:2515-2520`): the mirror's layer
-        // stack follows the live row order, with the fading ghost before its
-        // incoming Group so the incoming Group draws on top.
+        // stack follows the live layer order, with the fading ghosts before
+        // their incoming Groups.
         self.emit_group_order();
 
         self.deltas.push(
             "scenes/SET_ACTIVE_ROW",
-            json!({ "rowIndex": row, "sceneId": scene_id, "groupId": group_id }),
+            json!({
+                "rowIndex": row,
+                "sceneId": scene_id,
+                "groupId": group_ids.first(),
+                "groupIds": group_ids.clone(),
+            }),
         );
         if row == 0 {
             self.set_current_scene(scene_id);
@@ -1261,8 +1318,8 @@ impl Store {
 
         self.retire_replaced_inputs(retired_inputs);
         Some(RowApplyOutcome {
-            group_id,
-            ghost_group_id,
+            group_ids,
+            ghost_group_ids,
             from_alpha,
             target_alpha,
             duration,
@@ -1278,18 +1335,25 @@ impl Store {
         if target == INHERIT_COMPOSITION {
             return InheritFrom::Composition;
         }
-        let Some(index) = scene
-            .get("groups")
+        let Some(layer) = scene
+            .get("layers")
             .and_then(Value::as_array)
-            .and_then(|groups| {
-                groups
-                    .iter()
-                    .position(|group| group.get("id").and_then(Value::as_str) == Some(target))
+            .and_then(|layers| {
+                layers.iter().position(|layer| {
+                    layer
+                        .get("groups")
+                        .and_then(Value::as_array)
+                        .is_some_and(|groups| {
+                            groups.iter().any(|group| {
+                                group.get("id").and_then(Value::as_str) == Some(target)
+                            })
+                        })
+                })
             })
         else {
             return InheritFrom::Previous(-1);
         };
-        self.find_live_row_group(index)
+        self.find_live_row_group(layer)
             .map(|group| InheritFrom::Group(group.id))
             .unwrap_or(InheritFrom::Previous(-1))
     }
@@ -1322,26 +1386,27 @@ impl Store {
             return Ok(Value::Null);
         };
 
-        let row_names = self.row_names();
         let scene = self.scenes.scenes[index].clone();
-        let Some(cleared) = clear_scene_cell_modules(&scene, row, &row_names) else {
+        let Some(cleared) = clear_scene_cell_modules(&scene, row) else {
             return Ok(Value::Null);
         };
 
-        let live_group = self
+        let live_groups: Vec<Group> = self
             .state
             .groups
             .iter()
-            .find(|group| {
+            .filter(|group| {
                 group.scene_id.as_deref() == Some(scene_id.as_str())
                     && group.scene_row == Some(row)
                     && group.transition_ghost != Some(true)
             })
-            .cloned();
+            .cloned()
+            .collect();
 
         let mut updated = scene;
         if let Value::Object(object) = &mut updated {
-            object.insert("groups".to_string(), Value::Array(cleared.groups.clone()));
+            object.remove("groups");
+            object.insert("layers".to_string(), Value::Array(cleared.layers.clone()));
             object.insert(
                 "modules".to_string(),
                 Value::Object(cleared.modules.clone()),
@@ -1349,25 +1414,28 @@ impl Store {
         }
         self.scenes.scenes[index] = updated.clone();
 
-        if let Some(group) = live_group {
-            // `clearSceneCell` removes every Module the **live** Group owns
-            // (`liveGroup.modules`, `scenes.js:3405-3413`); the cleared cell's
-            // ids belong to the saved document, not the live instances.
-            let live_module_ids = group.modules.clone();
-            for module_id in live_module_ids {
+        if !live_groups.is_empty() {
+            for group in live_groups {
+                // `clearSceneCell` removes every Module the **live** Group owns
+                // (`liveGroup.modules`, `scenes.js:3405-3413`); the cleared
+                // cell's ids belong to the saved document, not the live
+                // instances.
+                let live_module_ids = group.modules.clone();
+                for module_id in live_module_ids {
+                    self.dispatch(
+                        "modules/removeActiveModule",
+                        json!({ "moduleId": module_id }),
+                    )?;
+                }
+                // `groups/REPLACE_GROUP_MODULES { modules: [] }`
+                // (`scenes.js:3415-3418`): without the rewrite the live Group
+                // keeps ids it no longer owns, and the next cell capture writes
+                // a Group whose module ids have no snapshots.
                 self.dispatch(
-                    "modules/removeActiveModule",
-                    json!({ "moduleId": module_id }),
+                    "groups/REPLACE_GROUP_MODULES",
+                    json!({ "groupId": group.id, "modules": [] }),
                 )?;
             }
-            // `groups/REPLACE_GROUP_MODULES { modules: [] }`
-            // (`scenes.js:3415-3418`): without the rewrite the live Group keeps
-            // ids it no longer owns, and the next cell capture writes a Group
-            // whose module ids have no snapshots.
-            self.dispatch(
-                "groups/REPLACE_GROUP_MODULES",
-                json!({ "groupId": group.id, "modules": [] }),
-            )?;
             self.deltas
                 .push("scenes/SET_ACTIVE_ROWS", self.live_scene_rows());
         }
@@ -1416,15 +1484,22 @@ impl Store {
         self.complete_whole_scene_transition();
         self.complete_row_transition(row);
 
-        if let Some(old_group) = self
-            .find_live_row_group(row)
-            .filter(|group| group.name != GALLERY_GROUP_NAME)
-        {
-            self.remove_live_group(&old_group.id);
+        let old_group_ids: Vec<String> = self
+            .state
+            .groups
+            .iter()
+            .filter(|group| {
+                group.scene_row == Some(row)
+                    && group.name != GALLERY_GROUP_NAME
+                    && group.transition_ghost != Some(true)
+            })
+            .map(|group| group.id.clone())
+            .collect();
+        for group_id in old_group_ids {
+            self.remove_live_group(&group_id);
         }
 
-        let row_names = self.row_names();
-        let name = get_row_label(&self.scenes.scenes, row, &row_names);
+        let name = get_layer_label(row);
         let group_params = json!({
             "name": name,
             "enabled": GROUP_ENABLED,
@@ -1493,7 +1568,7 @@ impl Store {
         let cell_json = json!({ "sceneId": scene_id, "rowIndex": row });
         let cell_params = cell_json.as_object().expect("cell params are an object");
 
-        let group_id = if let Some(group) = self.state.groups.iter().find(|group| {
+        let group_id = if let Some(group) = self.state.groups.iter().rfind(|group| {
             group.scene_id.as_deref() == Some(scene_id.as_str())
                 && group.scene_row == Some(row)
                 && group.transition_ghost != Some(true)
@@ -1578,16 +1653,15 @@ impl Store {
             return Ok(Value::Null);
         };
         let to_scene = self.scenes.scenes[index].clone();
-        let row_names = self.row_names();
 
-        let Some(data) = copy_scene_cell(&from_scene, &to_scene, from_row, to_row, &row_names)
-        else {
+        let Some(data) = copy_scene_cell(&from_scene, &to_scene, from_row, to_row) else {
             return Ok(Value::Null);
         };
 
         let mut updated = to_scene;
         if let (Value::Object(object), Value::Object(data)) = (&mut updated, &data) {
-            for key in ["groups", "modules", "inputs", "expressions", "tweens"] {
+            object.remove("groups");
+            for key in ["layers", "modules", "inputs", "expressions", "tweens"] {
                 if let Some(value) = data.get(key) {
                     object.insert(key.to_string(), value.clone());
                 }
@@ -1638,23 +1712,24 @@ impl Store {
         self.complete_whole_scene_transition();
         self.complete_row_transition(row);
 
-        let Some(group) = self
+        let groups: Vec<Group> = self
             .state
             .groups
             .iter()
-            .find(|group| {
+            .filter(|group| {
                 group.scene_id.as_deref() == Some(scene_id.as_str())
                     && group.scene_row == Some(row)
                     && group.transition_ghost != Some(true)
             })
             .cloned()
-        else {
+            .collect();
+        if groups.is_empty() {
             // `scenes.js:3528-3530`: no matching Group means nothing to save.
             // A positional fallback here captured another Scene's live row.
             return Ok(Value::Null);
-        };
+        }
 
-        self.stamp_group_into_cell(index, row, &group)
+        self.stamp_groups_into_cell(index, row, &groups)
     }
 
     /// Drag a live Group onto a Scene cell and stamp it over the cell contents.
@@ -1708,6 +1783,61 @@ impl Store {
         self.stamp_group_into_cell(index, row, &group)
     }
 
+    /// `scenes/setSceneCellGroups` (VmodV-only): copy a set of live Groups
+    /// into one Scene cell, replacing the layer's saved Group list.
+    pub fn set_scene_cell_groups(
+        &mut self,
+        params: &Map<String, Value>,
+    ) -> Result<Value, StoreError> {
+        if self.performance_enabled() {
+            return Ok(Value::Null);
+        }
+        let scene_id = params
+            .get("sceneId")
+            .or_else(|| params.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let Some(row) = params
+            .get("rowIndex")
+            .and_then(Value::as_i64)
+            .filter(|row| *row >= 0)
+            .map(|row| row as usize)
+        else {
+            return Ok(Value::Null);
+        };
+        let group_ids: Vec<String> = params
+            .get("groupIds")
+            .and_then(Value::as_array)
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let Some(index) =
+            self.scenes.scenes.iter().position(|scene| {
+                scene.get("id").and_then(Value::as_str) == Some(scene_id.as_str())
+            })
+        else {
+            return Ok(Value::Null);
+        };
+
+        self.complete_whole_scene_transition();
+        self.complete_row_transition(row);
+
+        let groups: Vec<Group> = group_ids
+            .iter()
+            .filter_map(|id| self.state.find_group(id).cloned())
+            .collect();
+        if groups.is_empty() {
+            return Ok(Value::Null);
+        }
+
+        self.stamp_groups_into_cell(index, row, &groups)
+    }
+
     /// Merge a live Group's snapshots into one Scene cell and write it back.
     ///
     /// Shared by `capture_scene_row_to_scene` (which finds the non-ghost Group
@@ -1720,33 +1850,47 @@ impl Store {
         row: usize,
         group: &Group,
     ) -> Result<Value, StoreError> {
-        let group_value = group.for_preset_save();
+        self.stamp_groups_into_cell(index, row, std::slice::from_ref(group))
+    }
+
+    /// [`Self::stamp_group_into_cell`] for a whole layer's Group list.
+    fn stamp_groups_into_cell(
+        &mut self,
+        index: usize,
+        row: usize,
+        groups: &[Group],
+    ) -> Result<Value, StoreError> {
+        let mut group_values = Vec::with_capacity(groups.len());
         let mut modules = Map::new();
-        for module_id in &group.modules {
-            let Some(module) = self.state.modules.get(module_id) else {
-                continue;
-            };
-            modules.insert(module_id.clone(), module.for_preset_save());
+        for group in groups {
+            group_values.push(group.for_preset_save());
+            for module_id in &group.modules {
+                let Some(module) = self.state.modules.get(module_id) else {
+                    continue;
+                };
+                modules.insert(module_id.clone(), module.for_preset_save());
+            }
         }
 
-        let row_names = self.row_names();
         let scene = self.scenes.scenes[index].clone();
-        let scoped = collect_scoped_scene_data(&[Some(group_value.clone())], &modules, &self.state);
+        let group_options: Vec<Option<Value>> = group_values.iter().cloned().map(Some).collect();
+        let scoped = collect_scoped_scene_data(&group_options, &modules, &self.state);
         let cell = json!({
-            "group": group_value,
+            "groups": group_values,
             "modules": Value::Object(modules),
             "inputs": scoped.get("inputs").cloned().unwrap_or(Value::Null),
             "expressions": scoped.get("expressions").cloned().unwrap_or(Value::Null),
             "tweens": scoped.get("tweens").cloned().unwrap_or(Value::Null),
         });
 
-        let Some(data) = merge_scene_cell(&scene, row, &row_names, &cell) else {
+        let Some(data) = merge_scene_cell(&scene, row, &cell) else {
             return Ok(Value::Null);
         };
 
         let mut updated = scene;
         if let (Value::Object(object), Value::Object(data)) = (&mut updated, &data) {
-            for key in ["groups", "modules", "inputs", "expressions", "tweens"] {
+            object.remove("groups");
+            for key in ["layers", "modules", "inputs", "expressions", "tweens"] {
                 if let Some(value) = data.get(key) {
                     object.insert(key.to_string(), value.clone());
                 }
@@ -1790,12 +1934,18 @@ impl Store {
         let scene = self.scenes.scenes[index].clone();
 
         let live_values: Vec<Value> = self.state.groups.iter().map(json_value).collect();
-        let row_names = normalize_row_names(self.scenes.performance.get("rowNames"));
-        let row_count = get_row_count(&self.scenes.scenes, &live_values, &row_names);
+        let live_layers: Vec<usize> = live_values
+            .iter()
+            .filter(|group| group.get("name").and_then(Value::as_str) != Some(GALLERY_GROUP_NAME))
+            .filter(|group| group.get("transitionGhost").and_then(Value::as_bool) != Some(true))
+            .filter_map(|group| group.get("sceneRow").and_then(Value::as_u64))
+            .map(|row| row as usize)
+            .collect();
+        let layer_count = get_layer_count(&self.scenes.scenes, &live_layers);
 
-        let (groups, from_live) = if scene_has_groups(&scene) {
-            match capture_live_state(&self.state, &scene_id, row_count, false) {
-                Ok(captured) => (captured.groups, false),
+        let (layers, from_live) = if scene_has_groups(&scene) {
+            match capture_live_state(&self.state, &scene_id, layer_count, false) {
+                Ok(captured) => (captured.layers, false),
                 Err(error) => {
                     self.warn_once(
                         format!("scene-capture:{scene_id}"),
@@ -1808,7 +1958,7 @@ impl Store {
             // An empty Scene column captures the current live layer stack
             // (`collectSceneGroups` `fromLive` case, `scene-capture.js:119-137`).
             match collect_scene_groups(&scene, &self.state.groups) {
-                Some(collected) => (collected.groups, collected.from_live),
+                Some(collected) => (collected.layers, collected.from_live),
                 None => return Ok(json!({ "error": "not-applied" })),
             }
         };
@@ -1821,29 +1971,28 @@ impl Store {
             .map(str::to_string);
 
         if from_live && current_scene_id.as_deref() == Some(scene_id.as_str()) {
-            for (row, group) in groups.iter().enumerate() {
-                let Some(group) = group.as_ref() else {
-                    continue;
-                };
-                let Some(group_id) = group.get("id").and_then(Value::as_str) else {
-                    continue;
-                };
-                if let Some(live) = self.state.find_group_mut(group_id) {
-                    live.scene_id = Some(scene_id.clone());
-                    live.scene_row = Some(row);
+            for (row, layer) in layers.iter().enumerate() {
+                for group in layer {
+                    let Some(group_id) = group.get("id").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    if let Some(live) = self.state.find_group_mut(group_id) {
+                        live.scene_id = Some(scene_id.clone());
+                        live.scene_row = Some(row);
+                    }
+                    self.deltas.push(
+                        "groups/UPDATE_GROUP",
+                        json!({
+                            "groupId": group_id,
+                            "data": { "sceneId": scene_id, "sceneRow": row },
+                        }),
+                    );
                 }
-                self.deltas.push(
-                    "groups/UPDATE_GROUP",
-                    json!({
-                        "groupId": group_id,
-                        "data": { "sceneId": scene_id, "sceneRow": row },
-                    }),
-                );
             }
         }
 
         let mut modules = Map::new();
-        for group in groups.iter().flatten() {
+        for group in layers.iter().flatten() {
             let Some(module_ids) = group.get("modules").and_then(Value::as_array) else {
                 continue;
             };
@@ -1858,16 +2007,21 @@ impl Store {
             }
         }
 
-        let scoped = collect_scoped_scene_data(&groups, &modules, &self.state);
+        let flat_groups: Vec<Option<Value>> = layers
+            .iter()
+            .flat_map(|layer| layer.iter().cloned().map(Some))
+            .collect();
+        let scoped = collect_scoped_scene_data(&flat_groups, &modules, &self.state);
 
         let mut updated = scene;
         if let Value::Object(object) = &mut updated {
+            object.remove("groups");
             object.insert(
-                "groups".to_string(),
+                "layers".to_string(),
                 Value::Array(
-                    groups
+                    layers
                         .into_iter()
-                        .map(|group| group.unwrap_or(Value::Null))
+                        .map(|groups| json!({ "groups": groups }))
                         .collect(),
                 ),
             );
@@ -1884,6 +2038,43 @@ impl Store {
         self.deltas.push("scenes/ADD_SCENE", updated.clone());
         self.persist_best_effort();
         Ok(json!({ "scene": updated }))
+    }
+
+    /// Bucket flat Group snapshots into the nested Scene `layers` shape by their
+    /// `sceneRow` stamp (falling back to the live order).
+    fn groups_to_layers(groups: &[Value]) -> Value {
+        let mut max_layer = 0usize;
+        let rows: Vec<usize> = groups
+            .iter()
+            .enumerate()
+            .map(|(index, group)| {
+                let row = group
+                    .get("sceneRow")
+                    .and_then(Value::as_u64)
+                    .map(|row| row as usize)
+                    .unwrap_or(index);
+                max_layer = max_layer.max(row);
+                row
+            })
+            .collect();
+
+        let mut layers: Vec<Vec<Value>> = if groups.is_empty() {
+            Vec::new()
+        } else {
+            vec![Vec::new(); max_layer + 1]
+        };
+        for (group, row) in groups.iter().zip(rows) {
+            if let Some(layer) = layers.get_mut(row) {
+                layer.push(group.clone());
+            }
+        }
+
+        Value::Array(
+            layers
+                .into_iter()
+                .map(|groups| json!({ "groups": groups }))
+                .collect(),
+        )
     }
 
     /// `scenes/saveCurrentAsScene` (`scenes.js:1928-1954`).
@@ -1913,6 +2104,11 @@ impl Store {
         let timing = normalize_timing_config(Some(&self.scenes.performance));
         let mut scene = create_preset_from_state(&self.state);
         if let Value::Object(object) = &mut scene {
+            let groups = object
+                .remove("groups")
+                .and_then(|groups| groups.as_array().cloned())
+                .unwrap_or_default();
+            object.insert("layers".to_string(), Self::groups_to_layers(&groups));
             object.insert("id".to_string(), json!(generate_scene_id()));
             object.insert("name".to_string(), json!(name));
             object.insert("enabled".to_string(), json!(true));
@@ -2355,8 +2551,11 @@ impl Store {
         // and effects) before normalising, so both the stored Scene and its
         // re-save carry the canonical `Plane9 <Name>` name.
         modv_renderers::point10::rename_legacy_scene_names(&mut document);
+        let row_names = self.row_names();
         let Some(mut normalized) =
-            modv_engine::scenes_playlist::normalize_scene_document(&document)
+            modv_engine::scenes_playlist::normalize_scene_document_with_row_names(
+                &document, &row_names,
+            )
         else {
             return Ok(Value::Null);
         };
@@ -2557,6 +2756,156 @@ impl Store {
         ))
     }
 
+    /// `scenes/addLayer` (VmodV-only): append an empty layer to every Scene.
+    ///
+    /// Layers are a Scene-wide grid dimension, so the new layer exists in every
+    /// Scene (empty until a cell is filled). The live stack is untouched.
+    pub fn add_layer(&mut self) -> Result<Value, StoreError> {
+        for scene in &mut self.scenes.scenes {
+            if !scene.get("layers").is_some_and(Value::is_array) {
+                scene["layers"] = json!([]);
+            }
+            if let Some(layers) = scene.get_mut("layers").and_then(Value::as_array_mut) {
+                layers.push(json!({ "groups": [] }));
+            }
+        }
+        self.touch_scene_list();
+        for scene in self.scenes.scenes.clone() {
+            self.deltas.push("scenes/ADD_SCENE", scene);
+        }
+        let layers = self.layer_count()?;
+        self.deltas
+            .push("scenes/SET_ACTIVE_ROWS", self.live_scene_rows());
+        self.persist_best_effort();
+        Ok(json!({ "layers": layers }))
+    }
+
+    /// `scenes/removeLayer` (VmodV-only): remove one layer from every Scene.
+    ///
+    /// Higher layers shift up, and the live Groups are remapped to match. The
+    /// change is destructive across the whole Scene list.
+    pub fn remove_layer(&mut self, params: &Map<String, Value>) -> Result<Value, StoreError> {
+        let Some(index) = params
+            .get("rowIndex")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize)
+        else {
+            return Ok(Value::Null);
+        };
+        self.complete_all_row_transitions();
+        self.complete_whole_scene_transition();
+
+        for scene in &mut self.scenes.scenes {
+            if let Some(layers) = scene.get_mut("layers").and_then(Value::as_array_mut)
+                && index < layers.len()
+            {
+                layers.remove(index);
+            }
+        }
+
+        let removed: Vec<String> = self
+            .state
+            .groups
+            .iter()
+            .filter(|group| group.scene_row == Some(index))
+            .map(|group| group.id.clone())
+            .collect();
+        for id in removed {
+            self.remove_live_group(&id);
+        }
+        for group in &mut self.state.groups {
+            if let Some(row) = group.scene_row
+                && row > index
+            {
+                group.scene_row = Some(row - 1);
+            }
+        }
+
+        self.touch_scene_list();
+        for scene in self.scenes.scenes.clone() {
+            self.deltas.push("scenes/ADD_SCENE", scene);
+        }
+        self.emit_group_order();
+        let layers = self.layer_count()?;
+        self.deltas
+            .push("scenes/SET_ACTIVE_ROWS", self.live_scene_rows());
+        self.persist_best_effort();
+        Ok(json!({ "removed": true, "layers": layers }))
+    }
+
+    /// `scenes/moveLayer` (VmodV-only): move one layer to a new index in every
+    /// Scene, remapping the live Groups' `sceneRow` stamps.
+    pub fn move_layer(&mut self, params: &Map<String, Value>) -> Result<Value, StoreError> {
+        let (Some(from), Some(to)) = (
+            params
+                .get("from")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize),
+            params.get("to").and_then(Value::as_u64).map(|v| v as usize),
+        ) else {
+            return Ok(Value::Null);
+        };
+        if from == to {
+            return Ok(Value::Null);
+        }
+        self.complete_all_row_transitions();
+        self.complete_whole_scene_transition();
+
+        let mut moved = false;
+        for scene in &mut self.scenes.scenes {
+            let Some(layers) = scene.get_mut("layers").and_then(Value::as_array_mut) else {
+                continue;
+            };
+            if from >= layers.len() || to >= layers.len() {
+                continue;
+            }
+            let layer = layers.remove(from);
+            layers.insert(to, layer);
+            moved = true;
+        }
+        if !moved {
+            return Ok(Value::Null);
+        }
+
+        for group in &mut self.state.groups {
+            let Some(row) = group.scene_row else {
+                continue;
+            };
+            let next = if row == from {
+                to
+            } else if from < to && row > from && row <= to {
+                row - 1
+            } else if to < from && row >= to && row < from {
+                row + 1
+            } else {
+                row
+            };
+            group.scene_row = Some(next);
+        }
+
+        self.touch_scene_list();
+        for scene in self.scenes.scenes.clone() {
+            self.deltas.push("scenes/ADD_SCENE", scene);
+        }
+        self.emit_group_order();
+        self.deltas
+            .push("scenes/SET_ACTIVE_ROWS", self.live_scene_rows());
+        self.persist_best_effort();
+        Ok(json!({ "moved": true, "layers": self.layer_count()? }))
+    }
+
+    /// The tallest Scene layer list, minimum 1.
+    fn layer_count(&self) -> Result<usize, StoreError> {
+        Ok(self
+            .scenes
+            .scenes
+            .iter()
+            .map(modv_engine::scene_rows::scene_layer_count)
+            .max()
+            .unwrap_or(0)
+            .max(1))
+    }
+
     /// `scenes/applyGroupKeyToRow` (VmodV-only): write one Group property into
     /// every saved Scene's Group on the given horizontal row.
     ///
@@ -2602,22 +2951,27 @@ impl Store {
             return Ok(Value::Null);
         };
 
-        let row_names = self.row_names();
         let mut updated: Vec<Value> = Vec::new();
         for scene in &mut self.scenes.scenes {
-            let Some(index) = get_row_group_index(scene, row, &row_names) else {
-                continue;
-            };
-            let Some(group) = scene
-                .get_mut("groups")
+            let Some(groups) = scene
+                .get_mut("layers")
                 .and_then(Value::as_array_mut)
-                .and_then(|groups| groups.get_mut(index))
-                .and_then(Value::as_object_mut)
+                .and_then(|layers| layers.get_mut(row))
+                .and_then(|layer| layer.get_mut("groups"))
+                .and_then(Value::as_array_mut)
             else {
                 continue;
             };
-            group.insert(key.to_string(), value.clone());
-            updated.push(scene.clone());
+            let mut changed = false;
+            for group in groups {
+                if let Some(group) = group.as_object_mut() {
+                    group.insert(key.to_string(), value.clone());
+                    changed = true;
+                }
+            }
+            if changed {
+                updated.push(scene.clone());
+            }
         }
 
         let count = updated.len();
@@ -2653,7 +3007,6 @@ impl Store {
             .and_then(Value::as_bool)
             .unwrap_or(true);
 
-        let row_names = self.row_names();
         let Some(scene) = self
             .scenes
             .scenes
@@ -2662,14 +3015,13 @@ impl Store {
         else {
             return Ok(json!({ "updated": false, "reason": "scene-not-found" }));
         };
-        if get_row_group_index(scene, row, &row_names).is_none() {
+        if get_layer_groups(scene, row).is_empty() {
             return Ok(json!({ "updated": false, "reason": "empty-cell" }));
         }
 
         let mut disabled = normalize_disabled_cells_for_scenes(
             self.scenes.performance.get("disabledCells"),
             &self.scenes.scenes,
-            &row_names,
         );
         set_scene_cell_disabled(&mut disabled, &scene_id, row, !enabled);
         self.set_performance_value("disabledCells", disabled_cells_json(&disabled));
@@ -2698,11 +3050,9 @@ impl Store {
             .unwrap_or_else(|| Value::Object(params.clone()));
         let mut merged = merge_performance(&self.scenes.performance, &data);
         if merged.get("disabledCells").is_some() {
-            let row_names = normalize_row_names(merged.get("rowNames"));
             let disabled = normalize_disabled_cells_for_scenes(
                 merged.get("disabledCells"),
                 &self.scenes.scenes,
-                &row_names,
             );
             if let Some(object) = merged.as_object_mut() {
                 object.insert("disabledCells".to_string(), disabled_cells_json(&disabled));
@@ -3262,24 +3612,34 @@ impl Store {
 
     /// Insert a Group at its row position without disturbing the Gallery group
     /// or Groups that belong to no Scene.
-    fn insert_group_at_row(&mut self, group: Group) {
-        let row = group.scene_row.unwrap_or(usize::MAX);
-        let user_positions: Vec<usize> = self
+    /// Insert a whole layer's Groups as one contiguous block.
+    ///
+    /// The block goes before the first remaining Scene Group whose layer is
+    /// below it, so layer order is preserved around hand-built Groups and the
+    /// Gallery group. Groups keep their order inside the layer.
+    fn insert_groups_at_layer(&mut self, layer: usize, groups: Vec<Group>) {
+        if groups.is_empty() {
+            return;
+        }
+
+        let anchor = self
             .state
             .groups
             .iter()
-            .enumerate()
-            .filter(|(_, existing)| existing.name != GALLERY_GROUP_NAME)
-            .map(|(index, _)| index)
-            .collect();
-        let index = match user_positions.get(row) {
-            Some(position) => *position,
-            None => user_positions
-                .last()
-                .map(|position| position + 1)
-                .unwrap_or(self.state.groups.len()),
-        };
-        self.state.groups.insert(index, group);
+            .position(|group| {
+                group.name != GALLERY_GROUP_NAME
+                    && group.transition_ghost != Some(true)
+                    && group.scene_row.is_some_and(|row| row > layer)
+            })
+            .or_else(|| {
+                self.state
+                    .groups
+                    .iter()
+                    .position(|group| group.name == GALLERY_GROUP_NAME)
+            })
+            .unwrap_or(self.state.groups.len());
+
+        self.state.groups.splice(anchor..anchor, groups);
     }
 
     /// Remap string `inheritFrom` targets to the freshly created Group ids
@@ -3900,7 +4260,17 @@ fn build_default_scene_document(
         document.insert("maxSeconds".to_string(), json_number(max));
     }
     document.insert("timingOverride".to_string(), json!(false));
-    document.insert("groups".to_string(), Value::Array(groups));
+    // Default Scenes ship one Group per layer, preserving their historical
+    // row layout.
+    document.insert(
+        "layers".to_string(),
+        Value::Array(
+            groups
+                .into_iter()
+                .map(|group| json!({ "groups": [group] }))
+                .collect(),
+        ),
+    );
     document.insert("modules".to_string(), Value::Object(modules));
     document.insert(
         "inputs".to_string(),
@@ -4501,7 +4871,10 @@ fn normalize_stored_scenes(entries: &[Value], performance: &Value) -> Vec<Value>
     entries
         .iter()
         .filter_map(|entry| {
-            let normalized = modv_engine::scenes_playlist::normalize_scene_document(entry)?;
+            let row_names = normalize_row_names(performance.get("rowNames"));
+            let normalized = modv_engine::scenes_playlist::normalize_scene_document_with_row_names(
+                entry, &row_names,
+            )?;
             Some(with_scene_timing(&normalized, performance))
         })
         .collect()
@@ -4614,13 +4987,9 @@ fn parse_stored_scenes(stored: &Value) -> Option<ParsedStoredScenes> {
     // VmodV-only per-cell flags: prune unknown Scenes/rows so a stale
     // `scenes.json` cannot disable a cell that no longer exists. The JS UI
     // ignores `disabledCells` and keeps it in the document.
-    let row_names = normalize_row_names(performance.get("rowNames"));
     if performance.get("disabledCells").is_some() {
-        let disabled = normalize_disabled_cells_for_scenes(
-            performance.get("disabledCells"),
-            &scenes,
-            &row_names,
-        );
+        let disabled =
+            normalize_disabled_cells_for_scenes(performance.get("disabledCells"), &scenes);
         if let Some(object) = performance.as_object_mut() {
             object.insert("disabledCells".to_string(), disabled_cells_json(&disabled));
         }
@@ -4943,8 +5312,8 @@ mod tests {
         json!({
             "id": id,
             "name": "Test Scene",
-            "groups": [
-                {
+            "layers": [
+                {"groups": [{
                     "id": "doc-bg",
                     "name": "Background",
                     "hidden": false,
@@ -4956,8 +5325,8 @@ mod tests {
                     "pipeline": false,
                     "clearing": true,
                     "compositeOperation": "normal",
-                },
-                {
+                }]},
+                {"groups": [{
                     "id": "doc-effects",
                     "name": "Effects",
                     "hidden": false,
@@ -4969,7 +5338,7 @@ mod tests {
                     "pipeline": false,
                     "clearing": true,
                     "compositeOperation": "screen",
-                },
+                }]},
             ],
             "modules": {
                 "doc-bands": {
@@ -5055,10 +5424,8 @@ mod tests {
         scene: &Value,
         link: &modv_engine::default_scenes::SceneInputLink,
     ) -> String {
-        let group = scene["groups"]
-            .as_array()
-            .expect("groups")
-            .iter()
+        let group = modv_engine::scene_rows::get_scene_groups(scene)
+            .into_iter()
             .find(|group| group["name"] == json!(link.group))
             .unwrap_or_else(|| panic!("group {}", link.group));
         let Some(module_name) = link.module.as_deref() else {
@@ -5252,10 +5619,16 @@ mod tests {
             .filter(|group| group.transition_ghost != Some(true))
             .flat_map(|group| group.modules.iter().cloned())
             .collect();
-        let expected_names: Vec<String> = imported["groups"]
+        let expected_names: Vec<String> = imported["layers"]
             .as_array()
-            .expect("imported groups")
+            .expect("imported layers")
             .iter()
+            .flat_map(|layer| {
+                layer["groups"]
+                    .as_array()
+                    .expect("imported layer groups")
+                    .iter()
+            })
             .flat_map(|group| {
                 group["modules"]
                     .as_array()
@@ -5476,7 +5849,7 @@ mod tests {
         // `inheritFrom` remappers keep the sentinel instead of degrading it
         // to the numeric `-1` fallback.
         let mut scene = two_row_scene("scene-composition-inherit");
-        scene["groups"][1]["inheritFrom"] = json!("vmodv:composition");
+        scene["layers"][1]["groups"][0]["inheritFrom"] = json!("vmodv:composition");
 
         let mut store = Store::new();
         seed_scene(&mut store, scene);
@@ -6383,22 +6756,26 @@ mod tests {
             .expect("Long Red Tunnel is seeded");
 
         // Structure: Background row (three modules) then the empty Effects row.
-        let groups = scene["groups"].as_array().expect("groups");
+        let layers = scene["layers"].as_array().expect("layers");
         assert_eq!(
-            groups.len(),
+            layers.len(),
             2,
             "one Background row and the empty Effects row"
         );
-        assert_eq!(groups[0]["name"], json!("Background"));
-        assert_eq!(groups[0]["inherit"], json!(false));
+        assert_eq!(layers[0]["groups"][0]["name"], json!("Background"));
+        assert_eq!(layers[0]["groups"][0]["inherit"], json!(false));
         assert_eq!(
-            groups[0]["modules"].as_array().map(Vec::len),
+            layers[0]["groups"][0]["modules"].as_array().map(Vec::len),
             Some(3),
             "tunnel, Bloom, Auto Levels"
         );
-        assert_eq!(groups[1]["name"], json!("Effects"));
-        assert_eq!(groups[1]["inherit"], json!(true));
-        assert!(groups[1]["modules"].as_array().is_some_and(Vec::is_empty));
+        assert_eq!(layers[1]["groups"][0]["name"], json!("Effects"));
+        assert_eq!(layers[1]["groups"][0]["inherit"], json!(true));
+        assert!(
+            layers[1]["groups"][0]["modules"]
+                .as_array()
+                .is_some_and(Vec::is_empty)
+        );
 
         // The draw link targets the swing control and reads the tween at the
         // linked input's id.
@@ -6745,13 +7122,11 @@ mod tests {
             halftone["modules"]
         );
         assert!(
-            !halftone["groups"]
-                .as_array()
-                .expect("groups")
+            !modv_engine::scene_rows::get_scene_groups(halftone)
                 .iter()
                 .any(|group| group["id"] == json!("doc-effects")),
             "the saved groups were not rebuilt: {}",
-            halftone["groups"]
+            halftone["layers"]
         );
 
         let mbox = find_default_scene(&store, "MBOX Light Tunnel");
@@ -7142,6 +7517,60 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn hydration_migrates_flat_scenes_with_row_names_to_layers() {
+        let dir = temp_dir();
+        let state_path = dir.join("engine-state.json");
+        let document = json!({
+            "version": 1,
+            "scenes": [{
+                "id": "scene-legacy",
+                "name": "Legacy",
+                "groups": [
+                    {"id": "bg", "name": "Background", "modules": []},
+                    {"id": "fx", "name": "Effects", "modules": []},
+                ],
+                "modules": {},
+            }],
+            "performance": {
+                "rowNames": ["Effects", "Background"],
+            },
+        });
+        fs::write(
+            dir.join(SCENES_STORAGE_FILENAME),
+            serde_json::to_vec(&document).unwrap(),
+        )
+        .expect("write scenes.json");
+
+        let mut store = Store::with_state_path(Some(&state_path));
+        store
+            .dispatch("scenes/hydrateScenes", json!({}))
+            .expect("hydrate");
+
+        let scene = &store.scenes_state().scenes[0];
+        assert!(scene.get("groups").is_none(), "the flat key is retired");
+        assert_eq!(scene["layers"].as_array().unwrap().len(), 2);
+        assert_eq!(scene["layers"][0]["groups"][0]["id"], json!("fx"));
+        assert_eq!(scene["layers"][1]["groups"][0]["id"], json!("bg"));
+
+        store
+            .dispatch("scenes/persistScenes", json!({}))
+            .expect("persist");
+        let saved: Value = serde_json::from_slice(
+            &fs::read(dir.join(SCENES_STORAGE_FILENAME)).expect("scenes.json"),
+        )
+        .expect("json");
+        assert_eq!(saved["version"], json!(SCENES_STORAGE_VERSION));
+        assert_eq!(saved["version"], json!(2));
+        assert!(saved["scenes"][0].get("groups").is_none());
+        assert_eq!(
+            saved["scenes"][0]["layers"][0]["groups"][0]["name"],
+            json!("Effects")
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     // ————————————————— playlist —————————————————
 
     #[test]
@@ -7272,6 +7701,97 @@ mod tests {
     // ————————————————— capture —————————————————
 
     #[test]
+    fn a_layer_with_two_groups_applies_and_captures_together() {
+        let mut store = Store::new();
+        seed_scene(
+            &mut store,
+            json!({
+                "id": "scene-layered",
+                "name": "Layered",
+                "layers": [{"groups": [
+                    {
+                        "id": "doc-top",
+                        "name": "Top",
+                        "modules": ["doc-bands"],
+                        "enabled": 1,
+                        "alpha": 1,
+                        "inherit": false,
+                        "inheritFrom": -1,
+                        "pipeline": false,
+                        "clearing": true,
+                        "compositeOperation": "normal",
+                    },
+                    {
+                        "id": "doc-also-top",
+                        "name": "Also top",
+                        "modules": ["doc-ball"],
+                        "enabled": 1,
+                        "alpha": 1,
+                        "inherit": true,
+                        "inheritFrom": "doc-top",
+                        "pipeline": false,
+                        "clearing": true,
+                        "compositeOperation": "screen",
+                    },
+                ]}],
+                "modules": {
+                    "doc-bands": {
+                        "$id": "doc-bands",
+                        "$moduleName": "Bands",
+                        "meta": { "name": "Bands", "enabled": true },
+                        "props": {},
+                        "data": {},
+                        "$props": {},
+                    },
+                    "doc-ball": {
+                        "$id": "doc-ball",
+                        "$moduleName": "Ball",
+                        "meta": { "name": "Ball", "enabled": true },
+                        "props": { "amount": 3 },
+                        "data": {},
+                        "$props": {},
+                    },
+                },
+            }),
+        );
+
+        store
+            .dispatch("scenes/applyScene", json!({ "sceneId": "scene-layered" }))
+            .expect("applyScene dispatches");
+
+        let live: Vec<&Group> = store
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.scene_row == Some(0))
+            .collect();
+        assert_eq!(live.len(), 2, "both Groups in the layer are live");
+        assert_eq!(live[0].name, "Top");
+        assert_eq!(live[1].name, "Also top");
+        assert_eq!(live[0].scene_id.as_deref(), Some("scene-layered"));
+        assert_eq!(live[1].scene_id.as_deref(), Some("scene-layered"));
+        assert_eq!(
+            live[1].inherit_from,
+            InheritFrom::Group(live[0].id.clone()),
+            "an in-layer inheritFrom points at the incoming sibling Group"
+        );
+
+        let captured = store
+            .dispatch(
+                "scenes/captureLiveStateToScene",
+                json!({ "sceneId": "scene-layered" }),
+            )
+            .expect("captureLiveStateToScene dispatches");
+        assert!(captured.get("error").is_none(), "{captured}");
+        let groups = captured["scene"]["layers"][0]["groups"]
+            .as_array()
+            .expect("the layer keeps its Groups");
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0]["name"], json!("Top"));
+        assert_eq!(groups[1]["name"], json!("Also top"));
+    }
+
+    #[test]
     fn capture_live_state_updates_the_scene_and_refuses_during_performance() {
         let mut store = Store::new();
         seed_scene(&mut store, two_row_scene("scene-capture"));
@@ -7301,7 +7821,9 @@ mod tests {
             )
             .expect("capture");
         assert!(captured.get("error").is_none(), "{captured}");
-        let groups = captured["scene"]["groups"].as_array().expect("groups");
+        let groups = captured["scene"]["layers"][0]["groups"]
+            .as_array()
+            .expect("groups");
         assert_eq!(groups[0]["name"], json!("Renamed BG"));
         assert!(
             captured["scene"]["modules"].as_object().unwrap().len() >= 2,
@@ -7745,7 +8267,7 @@ mod tests {
         );
         assert!(saved["minSeconds"].is_number(), "{saved}");
         assert!(saved["maxSeconds"].is_number(), "{saved}");
-        let groups = saved["groups"].as_array().expect("groups");
+        let groups = modv_engine::scene_rows::get_scene_groups(&saved);
         assert!(
             groups
                 .iter()
@@ -7790,7 +8312,7 @@ mod tests {
             .expect("addEmptyScene dispatches");
         assert_eq!(empty["name"], json!("Empty"));
         assert_eq!(empty["enabled"], json!(true));
-        assert_eq!(empty["groups"], json!([]));
+        assert_eq!(empty["layers"], json!([]));
         assert!(empty["id"].as_str().is_some_and(|id| !id.is_empty()));
         assert_eq!(store.scenes_state().scenes.len(), 3);
 
@@ -7883,7 +8405,7 @@ mod tests {
                 json!({ "sceneId": "scene-a", "rowIndex": 1 }),
             )
             .expect("captureSceneRowToScene dispatches");
-        let row_modules = captured["groups"][1]["modules"]
+        let row_modules = captured["layers"][1]["groups"][0]["modules"]
             .as_array()
             .expect("row 1 modules");
         assert!(
@@ -7915,7 +8437,7 @@ mod tests {
             .expect("the row Group exists");
         assert_eq!(live.scene_id.as_deref(), Some("scene-b"));
         assert_eq!(live.scene_row, Some(0));
-        assert_eq!(live.name, "Background");
+        assert_eq!(live.name, "Layer 1");
 
         // clearSceneCell empties the saved row and prunes its snapshots.
         let cleared = store
@@ -7924,7 +8446,7 @@ mod tests {
                 json!({ "sceneId": "scene-a", "rowIndex": 1 }),
             )
             .expect("clearSceneCell dispatches");
-        assert_eq!(cleared["groups"][1]["modules"], json!([]));
+        assert_eq!(cleared["layers"][1]["groups"][0]["modules"], json!([]));
     }
 
     #[test]
@@ -7942,7 +8464,7 @@ mod tests {
                 json!({ "sceneId": "scene-a", "rowIndex": 0 }),
             )
             .expect("clearSceneCell dispatches");
-        assert_eq!(cleared["groups"][0]["modules"], json!([]));
+        assert_eq!(cleared["layers"][0]["groups"][0]["modules"], json!([]));
 
         let updated = store
             .dispatch(
@@ -7952,13 +8474,13 @@ mod tests {
             .expect("addModuleToCell dispatches");
 
         assert_eq!(
-            updated["groups"][0]["modules"]
+            updated["layers"][0]["groups"][0]["modules"]
                 .as_array()
                 .map(|modules| modules.len()),
             Some(1),
             "the empty cell ends up with exactly one module: {updated}"
         );
-        let module_id = updated["groups"][0]["modules"][0]
+        let module_id = updated["layers"][0]["groups"][0]["modules"][0]
             .as_str()
             .expect("module id");
         assert_eq!(
@@ -8009,14 +8531,14 @@ mod tests {
             .expect("addModuleToCell dispatches");
 
         assert_eq!(
-            updated["groups"][0]["modules"]
+            updated["layers"][0]["groups"][0]["modules"]
                 .as_array()
                 .map(|modules| modules.len()),
             Some(2),
             "the occupied cell keeps its old module and gains the new one: {updated}"
         );
         let snapshots = updated["modules"].as_object().expect("module snapshots");
-        let names: Vec<&str> = updated["groups"][0]["modules"]
+        let names: Vec<&str> = updated["layers"][0]["groups"][0]["modules"]
             .as_array()
             .expect("row 0 modules")
             .iter()
@@ -8115,9 +8637,9 @@ mod tests {
                 json!({ "sceneId": "scene-a", "rowIndex": 1 }),
             )
             .expect("captureSceneRowToScene dispatches");
-        assert_eq!(captured["groups"][1]["modules"], json!([]));
+        assert_eq!(captured["layers"][1]["groups"][0]["modules"], json!([]));
         let snapshots = captured["modules"].as_object().expect("module snapshots");
-        for module_id in captured["groups"][1]["modules"]
+        for module_id in captured["layers"][1]["groups"][0]["modules"]
             .as_array()
             .expect("row modules")
             .iter()
@@ -8292,7 +8814,7 @@ mod tests {
         }
         // Give Alpha's Background a module snapshot the copy can carry.
         let alpha = find_default_scene(&store, "Alpha");
-        let source_group = alpha["groups"][0].clone();
+        let source_group = alpha["layers"][0]["groups"][0].clone();
         let source_modules = alpha["modules"].as_object().expect("modules").clone();
         let source_module_id = source_modules
             .keys()
@@ -8313,7 +8835,7 @@ mod tests {
             .expect("copySceneCellToScene dispatches");
         assert_ne!(copied, Value::Null, "the copy succeeded");
         let beta = find_default_scene(&store, "Beta");
-        assert_eq!(beta["groups"][0]["name"], source_group["name"]);
+        assert_eq!(beta["layers"][0]["groups"][0]["name"], source_group["name"]);
         assert!(
             beta["modules"]
                 .as_object()
@@ -8323,7 +8845,7 @@ mod tests {
             beta["modules"]
         );
         // Beta's own row 1 is untouched.
-        assert_eq!(beta["groups"][1]["name"], "Effects");
+        assert_eq!(beta["layers"][1]["groups"][0]["name"], "Effects");
 
         // An empty source cell returns null.
         let empty = store
@@ -8348,12 +8870,12 @@ mod tests {
         seed_scene(&mut store, scene);
 
         let original = find_default_scene(&store, "Alpha");
-        let source_group = original["groups"][0].clone();
+        let source_group = original["layers"][0]["groups"][0].clone();
         let source_modules = original["modules"].clone();
         let source_module_id = source_group["modules"][0].as_str().unwrap();
         let source_module = &source_modules[source_module_id];
         assert_ne!(
-            original["groups"][0], original["groups"][1],
+            original["layers"][0]["groups"][0], original["layers"][1]["groups"][0],
             "the fixture has distinct rows"
         );
 
@@ -8375,11 +8897,14 @@ mod tests {
         );
 
         let alpha = find_default_scene(&store, "Alpha").clone();
-        assert_eq!(alpha["groups"][0], source_group, "row 0 is untouched");
+        assert_eq!(
+            alpha["layers"][0]["groups"][0], source_group,
+            "row 0 is untouched"
+        );
 
         // Both rows share the Scene's Group/Module maps, so the copy must mint
         // fresh ids instead of aliasing the source row's entries.
-        let copied_group = &alpha["groups"][1];
+        let copied_group = &alpha["layers"][1]["groups"][0];
         let copied_group_id = copied_group["id"].as_str().expect("copied Group id");
         assert_ne!(
             copied_group_id,
@@ -8479,7 +9004,7 @@ mod tests {
                 json!({ "sceneId": "scene-b", "rowIndex": 1, "moduleName": "Ball" }),
             )
             .expect("addModuleToCell dispatches");
-        let source_module_ids: Vec<String> = source["groups"][1]["modules"]
+        let source_module_ids: Vec<String> = source["layers"][1]["groups"][0]["modules"]
             .as_array()
             .expect("source group modules")
             .iter()
@@ -8499,7 +9024,7 @@ mod tests {
 
         // The target cell is occupied: Alpha row 0 still holds "doc-bands".
         assert_eq!(
-            find_default_scene(&store, "Alpha")["groups"][0]["modules"],
+            find_default_scene(&store, "Alpha")["layers"][0]["groups"][0]["modules"],
             json!(["doc-bands"])
         );
 
@@ -8518,7 +9043,7 @@ mod tests {
             "the updated Scene is returned: {updated}"
         );
 
-        let row_modules: Vec<&str> = updated["groups"][0]["modules"]
+        let row_modules: Vec<&str> = updated["layers"][0]["groups"][0]["modules"]
             .as_array()
             .expect("row 0 modules")
             .iter()
@@ -8551,6 +9076,45 @@ mod tests {
     }
 
     #[test]
+    fn layer_actions_add_move_and_remove_across_every_scene() {
+        let mut store = Store::new();
+        for (id, name) in [("scene-a", "Alpha"), ("scene-b", "Beta")] {
+            let mut scene = two_row_scene(id);
+            scene["name"] = json!(name);
+            seed_scene(&mut store, scene);
+        }
+
+        store
+            .dispatch("scenes/addLayer", json!({}))
+            .expect("addLayer");
+        for scene in &store.scenes_state().scenes {
+            let layers = scene["layers"].as_array().expect("layers");
+            assert_eq!(layers.len(), 3);
+            assert!(layers[2]["groups"].as_array().unwrap().is_empty());
+        }
+
+        store
+            .dispatch("scenes/moveLayer", json!({ "from": 2, "to": 0 }))
+            .expect("moveLayer");
+        for scene in &store.scenes_state().scenes {
+            let layers = scene["layers"].as_array().expect("layers");
+            assert!(layers[0]["groups"].as_array().unwrap().is_empty());
+            assert_eq!(layers[1]["groups"][0]["name"], json!("Background"));
+            assert_eq!(layers[2]["groups"][0]["name"], json!("Effects"));
+        }
+
+        store
+            .dispatch("scenes/removeLayer", json!({ "rowIndex": 0 }))
+            .expect("removeLayer");
+        for scene in &store.scenes_state().scenes {
+            let layers = scene["layers"].as_array().expect("layers");
+            assert_eq!(layers.len(), 2);
+            assert_eq!(layers[0]["groups"][0]["name"], json!("Background"));
+            assert_eq!(layers[1]["groups"][0]["name"], json!("Effects"));
+        }
+    }
+
+    #[test]
     fn apply_group_key_to_row_updates_only_matching_saved_groups_and_persists() {
         let dir = temp_dir();
         let state_path = dir.join("engine-state.json");
@@ -8564,25 +9128,25 @@ mod tests {
 
         let mut alpha = two_row_scene("scene-a");
         alpha["name"] = json!("Alpha");
-        alpha["groups"][0]["alpha"] = json!(0.25);
-        alpha["groups"][1]["alpha"] = json!(0.5);
+        alpha["layers"][0]["groups"][0]["alpha"] = json!(0.25);
+        alpha["layers"][1]["groups"][0]["alpha"] = json!(0.5);
         let mut beta = two_row_scene("scene-b");
         beta["name"] = json!("Beta");
-        beta["groups"][0]["alpha"] = json!(0.8);
-        beta["groups"][1]["alpha"] = json!(0.9);
+        beta["layers"][0]["groups"][0]["alpha"] = json!(0.8);
+        beta["layers"][1]["groups"][0]["alpha"] = json!(0.9);
         let mut hole = two_row_scene("scene-hole");
         hole["name"] = json!("Hole");
-        hole["groups"][0] = Value::Null;
-        hole["groups"][1]["alpha"] = json!(0.3);
+        hole["layers"][0]["groups"] = json!([]);
+        hole["layers"][1]["groups"][0]["alpha"] = json!(0.3);
         for scene in [alpha, beta, hole] {
             seed_scene(&mut store, scene);
         }
         let before = store.scenes_state().scenes.clone();
-        let row_names = vec!["Background".to_string(), "Effects".to_string()];
-        fn group_at<'a>(scene: &'a Value, row: usize, row_names: &[String]) -> &'a Value {
-            let index = get_row_group_index(scene, row, row_names)
-                .unwrap_or_else(|| panic!("scene {} has Group at row {row}", scene["id"]));
-            &scene["groups"][index]
+        fn group_at(scene: &Value, row: usize) -> &Value {
+            scene["layers"]
+                .get(row)
+                .and_then(|layer| layer["groups"].get(0))
+                .unwrap_or_else(|| panic!("scene {} has Group at row {row}", scene["id"]))
         }
 
         store
@@ -8606,21 +9170,21 @@ mod tests {
                 .iter()
                 .find(|scene| scene["id"] == json!(id))
                 .expect("previous scene exists");
-            let target = group_at(scene, 0, &row_names);
+            let target = group_at(scene, 0);
             assert_eq!(
                 target["alpha"],
                 json!(0.65),
                 "{id}'s Background Group receives the row-wide value"
             );
-            let mut expected_target = group_at(previous, 0, &row_names).clone();
+            let mut expected_target = group_at(previous, 0).clone();
             expected_target["alpha"] = json!(0.65);
             assert_eq!(
                 target, &expected_target,
                 "{id}'s other Background settings are untouched"
             );
             assert_eq!(
-                group_at(scene, 1, &row_names),
-                group_at(previous, 1, &row_names),
+                group_at(scene, 1),
+                group_at(previous, 1),
                 "{id}'s Effects row is a different horizontal layer"
             );
         }
@@ -8641,8 +9205,10 @@ mod tests {
 
         let mut expected = before;
         for scene in &mut expected {
-            if let Some(index) = get_row_group_index(scene, 0, &row_names) {
-                scene["groups"][index]["alpha"] = json!(0.65);
+            if let Some(groups) = scene["layers"][0]["groups"].as_array_mut() {
+                for group in groups {
+                    group["alpha"] = json!(0.65);
+                }
             }
         }
         assert_eq!(store.scenes_state().scenes, expected);
@@ -8726,7 +9292,7 @@ mod tests {
                 json!({ "sceneId": "scene-b", "rowIndex": 1, "moduleName": "Ball" }),
             )
             .expect("addModuleToCell dispatches");
-        let source_module_ids: Vec<String> = source["groups"][1]["modules"]
+        let source_module_ids: Vec<String> = source["layers"][1]["groups"][0]["modules"]
             .as_array()
             .expect("source group modules")
             .iter()
@@ -8741,7 +9307,7 @@ mod tests {
                 json!({ "sceneId": "scene-a", "rowIndex": 0 }),
             )
             .expect("clearSceneCell dispatches");
-        assert_eq!(cleared["groups"][0]["modules"], json!([]));
+        assert_eq!(cleared["layers"][0]["groups"][0]["modules"], json!([]));
 
         let updated = store
             .dispatch(
@@ -8758,7 +9324,7 @@ mod tests {
             "the updated Scene is returned: {updated}"
         );
 
-        let row_modules: Vec<&str> = updated["groups"][0]["modules"]
+        let row_modules: Vec<&str> = updated["layers"][0]["groups"][0]["modules"]
             .as_array()
             .expect("row 0 modules")
             .iter()
@@ -9031,7 +9597,10 @@ mod tests {
                 json!("scene-source"),
                 "the copy gets a fresh id"
             );
-            assert_eq!(copy["groups"], source_groups, "the row payload is cloned");
+            assert_eq!(
+                copy["layers"][0]["groups"], source_groups,
+                "the row payload is cloned"
+            );
             assert_eq!(
                 copy["modules"], source_modules,
                 "the module payload is cloned"

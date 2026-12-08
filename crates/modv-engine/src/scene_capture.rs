@@ -41,18 +41,41 @@ use crate::engine_state::{EngineState, GALLERY_GROUP_NAME, Group};
 /// materialised by a capture either.
 pub use crate::scene_rows::MAX_SCENE_ROWS as MAX_CAPTURED_ROWS;
 
-/// A Scene's `groups` array: a snapshot per row, `None` for a row hole.
+/// A Scene's layer list: one Group snapshot list per layer. An empty list is
+/// a preserved empty layer.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct SceneGroups {
-    /// One entry per grid row; `None` is the JS `null` hole.
-    pub groups: Vec<Option<Value>>,
+pub struct SceneLayers {
+    /// One Group list per layer, in layer order.
+    pub layers: Vec<Vec<Value>>,
+}
+
+impl SceneLayers {
+    /// The number of captured layers.
+    pub fn len(&self) -> usize {
+        self.layers.len()
+    }
+
+    /// `true` when nothing was captured.
+    pub fn is_empty(&self) -> bool {
+        self.layers.is_empty()
+    }
+
+    /// Serialise as the Scene's `layers` value.
+    pub fn to_value(&self) -> Value {
+        Value::Array(
+            self.layers
+                .iter()
+                .map(|groups| serde_json::json!({ "groups": Value::Array(groups.clone()) }))
+                .collect(),
+        )
+    }
 }
 
 /// Result of [`collect_scene_groups`].
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct CollectedSceneGroups {
+pub struct CollectedSceneLayers {
     /// The snapshot to save.
-    pub groups: Vec<Option<Value>>,
+    pub layers: Vec<Vec<Value>>,
     /// `true` when the snapshot came from the live layer stack rather than the
     /// applied Scene's stamped Groups (`scene-capture.js:113-137`).
     pub from_live: bool,
@@ -96,32 +119,32 @@ fn group_snapshot(group: &Group) -> Value {
     }
 }
 
-/// `fillRowHoles` (`scene-capture.js:18-26`): every unset row becomes `None`,
-/// materialised up to the last row that was actually captured.
+/// `fillRowHoles` (`scene-capture.js:18-26`): every unset layer becomes an
+/// empty list, materialised up to the last layer that was actually captured.
 ///
-/// The JS kept a sparse array; the engine builds the rows sparsely too (a
+/// The JS kept a sparse array; the engine builds the layers sparsely too (a
 /// `BTreeMap`) so a corrupt `sceneRow` cannot size an allocation, then
-/// materialises only `0..=last_row`.
-fn rows_from_sparse(rows: BTreeMap<usize, Value>) -> SceneGroups {
-    let Some(last_row) = rows.keys().next_back().copied() else {
-        return SceneGroups::default();
+/// materialises only `0..=last_layer`.
+fn layers_from_sparse(layers: BTreeMap<usize, Vec<Value>>) -> SceneLayers {
+    let Some(last_layer) = layers.keys().next_back().copied() else {
+        return SceneLayers::default();
     };
 
-    let mut groups = vec![None; last_row + 1];
+    let mut result = vec![Vec::new(); last_layer + 1];
 
-    for (row, group) in rows {
-        if let Some(slot) = groups.get_mut(row) {
-            *slot = Some(group);
+    for (layer, groups) in layers {
+        if let Some(slot) = result.get_mut(layer) {
+            *slot = groups;
         }
     }
 
-    SceneGroups { groups }
+    SceneLayers { layers: result }
 }
 
-/// Record a snapshot at `row`, ignoring an out-of-range index.
-fn insert_row(rows: &mut BTreeMap<usize, Value>, row: usize, group: Value) {
-    if row < MAX_CAPTURED_ROWS {
-        rows.insert(row, group);
+/// Record a snapshot at `layer`, ignoring an out-of-range index.
+fn insert_layer(layers: &mut BTreeMap<usize, Vec<Value>>, layer: usize, group: Value) {
+    if layer < MAX_CAPTURED_ROWS {
+        layers.entry(layer).or_default().push(group);
     }
 }
 
@@ -131,7 +154,7 @@ fn insert_row(rows: &mut BTreeMap<usize, Value>, row: usize, group: Value) {
 /// rebuilds the row-indexed array. Returns `None` when the Scene is not
 /// applied, so a stale document is never overwritten with another Scene's
 /// Groups.
-pub fn build_captured_groups(scene_id: &str, groups: &[Group]) -> Option<SceneGroups> {
+pub fn build_captured_groups(scene_id: &str, groups: &[Group]) -> Option<SceneLayers> {
     let mut captured: Vec<&Group> = groups
         .iter()
         .filter(|group| {
@@ -151,23 +174,24 @@ pub fn build_captured_groups(scene_id: &str, groups: &[Group]) -> Option<SceneGr
         return None;
     }
 
-    let mut rows: BTreeMap<usize, Value> = BTreeMap::new();
+    let mut layers: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
 
     for group in captured {
-        // The filter above guarantees the row.
+        // The filter above guarantees the layer index. The stable sort keeps
+        // live order inside a multi-Group layer.
         if let Some(row) = group.scene_row {
-            insert_row(&mut rows, row, group_snapshot(group));
+            insert_layer(&mut layers, row, group_snapshot(group));
         }
     }
 
-    Some(rows_from_sparse(rows))
+    Some(layers_from_sparse(layers))
 }
 
 /// `buildCapturedGroupsFromLive` (`scene-capture.js:68-93`).
 ///
 /// Collects every live user Group (no Gallery, no transition ghosts). Used for
 /// an empty Scene column, which has no stamped Groups to match.
-pub fn build_captured_groups_from_live(groups: &[Group]) -> Option<SceneGroups> {
+pub fn build_captured_groups_from_live(groups: &[Group]) -> Option<SceneLayers> {
     let captured: Vec<&Group> = groups
         .iter()
         .filter(|group| group.transition_ghost != Some(true) && !is_gallery_group(group))
@@ -177,26 +201,37 @@ pub fn build_captured_groups_from_live(groups: &[Group]) -> Option<SceneGroups> 
         return None;
     }
 
-    let mut rows: BTreeMap<usize, Value> = BTreeMap::new();
+    let mut layers: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
 
     for (index, group) in captured.iter().enumerate() {
         // `Number.isFinite(group.sceneRow) && group.sceneRow >= 0
         //   ? Math.trunc(group.sceneRow) : i`; a `sceneRow` past the bound is
         // treated like a missing one and falls back to the live index.
-        let row = group
+        let layer = group
             .scene_row
             .filter(|row| *row < MAX_CAPTURED_ROWS)
             .unwrap_or(index);
 
-        insert_row(&mut rows, row, group_snapshot(group));
+        insert_layer(&mut layers, layer, group_snapshot(group));
     }
 
-    Some(rows_from_sparse(rows))
+    Some(layers_from_sparse(layers))
 }
 
 /// `sceneHasGroups` (`scene-capture.js:100-110`): a Scene with no Groups at
 /// all is safe to fill from the live layer stack.
 pub fn scene_has_groups(scene: &Value) -> bool {
+    if crate::scene_rows::has_nested_layers(scene) {
+        return crate::scene_rows::get_scene_layers(scene)
+            .iter()
+            .any(|layer| {
+                layer
+                    .get("groups")
+                    .and_then(Value::as_array)
+                    .is_some_and(|groups| !groups.is_empty())
+            });
+    }
+
     match scene.get("groups") {
         Some(Value::Array(groups)) => groups.iter().any(|group| !group.is_null()),
         _ => match scene.get("layers") {
@@ -212,14 +247,14 @@ pub fn scene_has_groups(scene: &Value) -> bool {
 /// An empty Scene captures the whole live layer stack instead
 /// (`from_live: true`). A populated Scene that is not applied yields `None` so
 /// the caller refuses to overwrite it.
-pub fn collect_scene_groups(scene: &Value, live_groups: &[Group]) -> Option<CollectedSceneGroups> {
+pub fn collect_scene_groups(scene: &Value, live_groups: &[Group]) -> Option<CollectedSceneLayers> {
     let scene_id = scene.get("id").and_then(Value::as_str).unwrap_or_default();
 
     if !scene_id.is_empty()
         && let Some(stamped) = build_captured_groups(scene_id, live_groups)
     {
-        return Some(CollectedSceneGroups {
-            groups: stamped.groups,
+        return Some(CollectedSceneLayers {
+            layers: stamped.layers,
             from_live: false,
         });
     }
@@ -228,8 +263,8 @@ pub fn collect_scene_groups(scene: &Value, live_groups: &[Group]) -> Option<Coll
         return None;
     }
 
-    build_captured_groups_from_live(live_groups).map(|live| CollectedSceneGroups {
-        groups: live.groups,
+    build_captured_groups_from_live(live_groups).map(|live| CollectedSceneLayers {
+        layers: live.layers,
         from_live: true,
     })
 }
@@ -254,9 +289,9 @@ pub fn can_capture_scene(scene: &Value, live_groups: &[Group]) -> bool {
 pub fn capture_live_state(
     state: &EngineState,
     scene_id: &str,
-    row_count: usize,
+    layer_count: usize,
     performance_running: bool,
-) -> Result<SceneGroups, CaptureError> {
+) -> Result<SceneLayers, CaptureError> {
     if performance_running {
         return Err(CaptureError::PerformanceRunning);
     }
@@ -264,10 +299,10 @@ pub fn capture_live_state(
     let mut captured =
         build_captured_groups(scene_id, &state.groups).ok_or(CaptureError::SceneNotApplied)?;
 
-    let row_count = row_count.min(MAX_CAPTURED_ROWS);
+    let layer_count = layer_count.min(MAX_CAPTURED_ROWS);
 
-    if captured.groups.len() < row_count {
-        captured.groups.resize(row_count, None);
+    if captured.layers.len() < layer_count {
+        captured.layers.resize(layer_count, Vec::new());
     }
 
     Ok(captured)
@@ -320,11 +355,19 @@ mod tests {
         json!({"id": id, "name": id, "groups": groups})
     }
 
-    fn ids(captured: &SceneGroups) -> Vec<Option<&str>> {
+    fn ids(captured: &SceneLayers) -> Vec<Option<&str>> {
         captured
-            .groups
+            .layers
             .iter()
-            .map(|group| group.as_ref().and_then(|group| group["id"].as_str()))
+            .map(|groups| groups.first().and_then(|group| group["id"].as_str()))
+            .collect()
+    }
+
+    fn layer_ids(captured: &SceneLayers) -> Vec<Vec<Option<&str>>> {
+        captured
+            .layers
+            .iter()
+            .map(|groups| groups.iter().map(|group| group["id"].as_str()).collect())
             .collect()
     }
 
@@ -352,9 +395,9 @@ mod tests {
         ];
         let captured = build_captured_groups("s1", &live).unwrap();
 
-        assert_eq!(captured.groups.len(), 1);
-        assert_eq!(captured.groups[0].as_ref().unwrap()["id"], json!("g2"));
-        assert_eq!(captured.groups[0].as_ref().unwrap()["alpha"], json!(0.5));
+        assert_eq!(captured.layers.len(), 1);
+        assert_eq!(captured.layers[0][0]["id"], json!("g2"));
+        assert_eq!(captured.layers[0][0]["alpha"], json!(0.5));
     }
 
     #[test]
@@ -382,7 +425,7 @@ mod tests {
         ];
         let captured = build_captured_groups("s1", &live).unwrap();
 
-        assert_eq!(captured.groups.len(), 3);
+        assert_eq!(captured.layers.len(), 3);
         assert_eq!(ids(&captured), vec![Some("g0"), None, Some("g2")]);
     }
 
@@ -417,9 +460,9 @@ mod tests {
 
         let live = [stamped("edge", "Edge", "s1", MAX_CAPTURED_ROWS - 1)];
         let captured = build_captured_groups("s1", &live).unwrap();
-        assert_eq!(captured.groups.len(), MAX_CAPTURED_ROWS);
+        assert_eq!(captured.layers.len(), MAX_CAPTURED_ROWS);
         assert_eq!(
-            captured.groups[MAX_CAPTURED_ROWS - 1].as_ref().unwrap()["id"],
+            captured.layers[MAX_CAPTURED_ROWS - 1][0]["id"],
             json!("edge")
         );
     }
@@ -434,7 +477,7 @@ mod tests {
         live.extra.insert("readFromSwap".to_string(), json!(false));
 
         let captured = build_captured_groups("s1", &[live.clone()]).unwrap();
-        let snapshot = captured.groups[0].as_ref().unwrap();
+        let snapshot = &captured.layers[0][0];
 
         assert!(snapshot.get("context").is_none());
         assert!(snapshot.get("writeToSwap").is_none());
@@ -529,12 +572,66 @@ mod tests {
         live.extra.insert("readFromSwap".to_string(), json!(false));
 
         let captured = build_captured_groups_from_live(&[live.clone()]).unwrap();
-        let snapshot = captured.groups[0].as_ref().unwrap();
+        let snapshot = &captured.layers[0][0];
 
         assert!(snapshot.get("context").is_none());
         assert!(snapshot.get("writeToSwap").is_none());
         assert!(snapshot.get("readFromSwap").is_none());
         assert_eq!(live.name, "Real");
+    }
+
+    #[test]
+    fn build_captured_groups_keeps_multiple_groups_in_their_layer() {
+        let live = [
+            stamped("a", "Top", "s1", 0),
+            stamped("b", "Also top", "s1", 0),
+            stamped("c", "Below", "s1", 2),
+        ];
+        let captured = build_captured_groups("s1", &live).unwrap();
+
+        assert_eq!(
+            layer_ids(&captured),
+            vec![vec![Some("a"), Some("b")], vec![], vec![Some("c")]]
+        );
+    }
+
+    #[test]
+    fn build_captured_groups_from_live_buckets_stamped_groups_by_layer() {
+        let mut top_a = live_group("a", "Top A");
+        top_a.scene_row = Some(0);
+        let mut top_b = live_group("b", "Top B");
+        top_b.scene_row = Some(0);
+
+        let captured = build_captured_groups_from_live(&[top_a, top_b]).unwrap();
+
+        assert_eq!(layer_ids(&captured), vec![vec![Some("a"), Some("b")]]);
+    }
+
+    #[test]
+    fn capture_live_state_preserves_empty_layers() {
+        let state = state_with(vec![
+            stamped("g0", "Top", "s1", 0),
+            stamped("g2", "Bottom", "s1", 2),
+        ]);
+        let captured = capture_live_state(&state, "s1", 4, false).unwrap();
+
+        assert_eq!(captured.layers.len(), 4);
+        assert_eq!(captured.layers[0][0]["id"], json!("g0"));
+        assert!(captured.layers[1].is_empty());
+        assert_eq!(captured.layers[2][0]["id"], json!("g2"));
+        assert!(captured.layers[3].is_empty());
+    }
+
+    #[test]
+    fn scene_has_groups_reads_nested_layers() {
+        assert!(!scene_has_groups(&json!({
+            "id": "s",
+            "layers": [{"groups": []}, {"groups": []}]
+        })));
+        assert!(scene_has_groups(&json!({
+            "id": "s",
+            "layers": [{"groups": []}, {"groups": [{"id": "g"}]}]
+        })));
     }
 
     // ————————————————— sceneHasGroups —————————————————
@@ -568,8 +665,8 @@ mod tests {
 
         assert!(!collected.from_live);
         assert_eq!(
-            ids(&SceneGroups {
-                groups: collected.groups
+            ids(&SceneLayers {
+                layers: collected.layers
             }),
             vec![Some("g1")]
         );
@@ -586,8 +683,8 @@ mod tests {
 
         assert!(collected.from_live);
         assert_eq!(
-            ids(&SceneGroups {
-                groups: collected.groups
+            ids(&SceneLayers {
+                layers: collected.layers
             }),
             vec![Some("g1"), Some("g2")]
         );
@@ -658,9 +755,9 @@ mod tests {
         let state = state_with(vec![stamped("g0", "Background", "s1", 0)]);
         let captured = capture_live_state(&state, "s1", 4, false).unwrap();
 
-        assert_eq!(captured.groups.len(), 4);
-        assert_eq!(captured.groups[0].as_ref().unwrap()["id"], json!("g0"));
-        assert!(captured.groups[1..].iter().all(Option::is_none));
+        assert_eq!(captured.layers.len(), 4);
+        assert_eq!(captured.layers[0][0]["id"], json!("g0"));
+        assert!(captured.layers[1..].iter().all(Vec::is_empty));
     }
 
     #[test]
@@ -668,7 +765,7 @@ mod tests {
         let state = state_with(vec![stamped("g0", "Background", "s1", 0)]);
         let captured = capture_live_state(&state, "s1", usize::MAX, false).unwrap();
 
-        assert_eq!(captured.groups.len(), MAX_CAPTURED_ROWS);
+        assert_eq!(captured.layers.len(), MAX_CAPTURED_ROWS);
     }
 
     #[test]

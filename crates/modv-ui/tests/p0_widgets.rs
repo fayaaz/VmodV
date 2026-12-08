@@ -3,6 +3,7 @@
 //!
 //! These are interaction/smoke tests, not golden images. The lavapipe and
 //! reference-GPU frame traces are the separate P0 performance evidence.
+use modv_ui::{SceneCellGroupView, SceneLayerView};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -178,9 +179,12 @@ fn shell_scene_grid_renders_scene_columns_and_cells() {
         name: "Lone Chrome".to_string(),
         enabled: true,
         timing: Some((4.0, 8.0)),
-        cells: vec![modv_ui::SceneCellView {
+        layers: vec![SceneLayerView {
             row: 0,
-            module_names: vec!["Bands".to_string()],
+            groups: vec![SceneCellGroupView {
+                name: "Background".to_string(),
+                module_names: vec!["Bands".to_string()],
+            }],
             disabled: false,
         }],
     });
@@ -198,7 +202,6 @@ fn shell_scene_grid_renders_scene_columns_and_cells() {
     harness.run();
     harness.get_by_label("Lone Chrome");
     harness.get_by_label("+ Scene");
-    // Both the Groups panel and the Scenes grid now add a Group.
-    assert_eq!(harness.query_all_by_label("+ Group").count(), 2);
-    harness.get_by_label("Group names");
+    // The Scenes grid adds a Layer; Groups are created from the Groups panel.
+    assert!(harness.query_all_by_label("+ Layer").count() >= 1);
 }

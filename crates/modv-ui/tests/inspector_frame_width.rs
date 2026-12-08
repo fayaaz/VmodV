@@ -27,6 +27,7 @@ use modv_ui::{EngineSnapshot, GroupView, InputLinkView, ModuleView, PropView, Ui
 
 fn snapshot_without_link() -> EngineSnapshot {
     let group = GroupView {
+        layer: 0,
         id: "group-1".to_string(),
         name: "Effects".to_string(),
         enabled: GROUP_ENABLED,

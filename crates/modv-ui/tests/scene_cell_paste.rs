@@ -7,12 +7,13 @@
 //! cell's menu and asserts that a Paste item exists and emits the same
 //! `scenes/copySceneCellToScene` action (with the same four payload keys) that
 //! a Ctrl+drag drop emits.
+use modv_ui::{SceneCellGroupView, SceneLayerView};
 
 use egui::{Modifiers, PointerButton};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use modv_ui::panels::CellRef;
-use modv_ui::{EngineSnapshot, PerformanceView, SceneCellView, SceneView, UiState};
+use modv_ui::{EngineSnapshot, PerformanceView, SceneView, UiState};
 
 fn scene(id: &str, name: &str) -> SceneView {
     SceneView {
@@ -20,15 +21,21 @@ fn scene(id: &str, name: &str) -> SceneView {
         name: name.to_string(),
         enabled: true,
         timing: None,
-        cells: vec![
-            SceneCellView {
+        layers: vec![
+            SceneLayerView {
                 row: 0,
-                module_names: vec!["Bands".to_string()],
+                groups: vec![SceneCellGroupView {
+                    name: "Background".to_string(),
+                    module_names: vec!["Bands".to_string()],
+                }],
                 disabled: false,
             },
-            SceneCellView {
+            SceneLayerView {
                 row: 1,
-                module_names: vec!["Ball".to_string()],
+                groups: vec![SceneCellGroupView {
+                    name: "Background".to_string(),
+                    module_names: vec!["Ball".to_string()],
+                }],
                 disabled: false,
             },
         ],

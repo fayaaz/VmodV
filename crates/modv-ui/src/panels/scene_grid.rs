@@ -14,7 +14,7 @@ use web_time::Instant;
 
 use crate::gallery_drag::GalleryDrag;
 use crate::group_drag::GroupDrag;
-use crate::layout::{LayoutState, WINDOW_PERFORMANCE_ROW_NAMES, WINDOW_SCENE_TIMING};
+use crate::layout::{LayoutState, WINDOW_SCENE_TIMING};
 use crate::model::{
     COMPOSITE_OPERATIONS, EngineSnapshot, GroupView, InheritTarget, PERFORMANCE_ORDERS,
     PreviewRequest, SceneCellView, SceneView, TimingUnit, performance_order_label,
@@ -69,8 +69,6 @@ pub struct SceneGridState {
     pub rename_focus: bool,
     /// Per-Scene timing override editor.
     pub timing_edit: Option<TimingEdit>,
-    /// The row-name list editor.
-    pub row_names_edit: Option<Vec<String>>,
     /// Column drag: the Scene id under the pointer.
     pub scene_drag: Option<String>,
     /// Column drop target highlighted while dragging.
@@ -89,10 +87,6 @@ pub struct SceneGridState {
     pub row_drag: Option<usize>,
     /// Row drop target highlighted while dragging.
     pub row_drop_target: Option<usize>,
-    /// Inline row-name editor: `(row_index, draft)`.
-    pub row_renaming: Option<(usize, String)>,
-    /// One-shot focus request for the inline row editor.
-    pub row_rename_focus: bool,
     /// The gutter row whose Group options panel is expanded, if any.
     pub expanded_row: Option<usize>,
     /// Inline Group-name editor for the expanded gutter row:
@@ -100,6 +94,8 @@ pub struct SceneGridState {
     pub group_name_draft: Option<(String, String)>,
     /// The pending `Apply to All Scenes` destructive confirmation, if any.
     pub apply_all_edit: Option<ApplyAllEdit>,
+    /// The layer index a `Delete Layer` confirmation is open for, if any.
+    pub delete_layer: Option<usize>,
 }
 
 /// A pending `Apply to All Scenes` confirmation: the row and Group key/value
@@ -205,12 +201,6 @@ impl SceneGridState {
         self.rename_focus = true;
     }
 
-    /// Begin inline renaming of a row label.
-    pub fn begin_row_rename(&mut self, row: usize, draft: String) {
-        self.row_renaming = Some((row, draft));
-        self.row_rename_focus = true;
-    }
-
     /// Begin dragging a Scene column header.
     pub fn begin_scene_drag(&mut self, scene_id: impl Into<String>) {
         self.scene_drag = Some(scene_id.into());
@@ -249,16 +239,14 @@ impl SceneGridState {
 
     /// Finish a row drag over `target`: splice the row name out of `names` and
     /// back in at the target, matching `Scenes.vue`'s `onRowDrop`.
-    pub fn drop_row(&mut self, names: &mut Vec<String>, target: usize) -> Option<UiAction> {
+    pub fn drop_row(&mut self, names: &[String], target: usize) -> Option<UiAction> {
         let source = self.row_drag.take()?;
         self.row_drop_target = None;
         if source == target || source >= names.len() {
             return None;
         }
         let target = target.min(names.len().saturating_sub(1));
-        let name = names.remove(source);
-        names.insert(target, name);
-        Some(set_row_names_action(names.clone()))
+        Some(move_layer_action(source, target))
     }
 
     /// Begin editing a Scene's timing override.
@@ -344,8 +332,8 @@ impl SceneGridState {
                 .scenes
                 .iter()
                 .find(|scene| scene.id == cell.scene_id)
-                .and_then(|scene| scene.cell(cell.row))
-                .is_some_and(|saved| !saved.is_empty() && saved.module_names == *module_names)
+                .and_then(|scene| scene.layer(cell.row))
+                .is_some_and(|saved| !saved.is_empty() && saved.module_names() == *module_names)
         });
     }
 
@@ -457,7 +445,7 @@ pub(crate) fn grid_row_count(snapshot: &EngineSnapshot) -> usize {
     snapshot
         .scenes
         .iter()
-        .map(|scene| scene.cells.len())
+        .map(|scene| scene.layers.len())
         .max()
         .unwrap_or(1)
         .max(snapshot.scene_rows.len())
@@ -472,20 +460,6 @@ fn grid_row_names(snapshot: &EngineSnapshot, row_count: usize) -> Vec<String> {
     names
 }
 
-fn row_display_name(snapshot: &EngineSnapshot, row: usize) -> String {
-    snapshot
-        .scene_rows
-        .get(row)
-        .map(|name| {
-            if name.trim().is_empty() {
-                format!("Group {}", row + 1)
-            } else {
-                name.clone()
-            }
-        })
-        .unwrap_or_else(|| format!("Group {}", row + 1))
-}
-
 /// The name of the Scene currently live in `row`, if the snapshot names one.
 fn live_scene_name(snapshot: &EngineSnapshot, row: usize) -> Option<&str> {
     let scene_id = snapshot.active_scene_rows.get(&row)?;
@@ -496,26 +470,15 @@ fn live_scene_name(snapshot: &EngineSnapshot, row: usize) -> Option<&str> {
         .map(|scene| scene.name.as_str())
 }
 
-/// `Scenes.vue`'s `addRow`: append a blank name and start renaming it.
-fn add_row_action(names: &[String]) -> UiAction {
-    let mut next = names.to_vec();
-    next.push(String::new());
-    set_row_names_action(next)
+/// Append an empty layer to every Scene.
+fn add_row_action(_names: &[String]) -> UiAction {
+    UiAction::new("scenes/addLayer", serde_json::json!({}))
 }
 
-fn remove_row_from(names: &[String], row: usize) -> Option<UiAction> {
-    if row >= names.len() {
-        return None;
-    }
-    let mut next = names.to_vec();
-    next.remove(row);
-    Some(set_row_names_action(next))
-}
-
-fn set_row_names_action(names: Vec<String>) -> UiAction {
+fn move_layer_action(from: usize, to: usize) -> UiAction {
     UiAction::new(
-        "scenes/setRowNames",
-        serde_json::json!({ "rowNames": names }),
+        "scenes/moveLayer",
+        serde_json::json!({ "from": from, "to": to }),
     )
 }
 
@@ -596,6 +559,49 @@ pub fn draw_scene_grid(
     }
 
     scene_dialogs(ui, snapshot, grid, actions, layout);
+    delete_layer_dialog(ui, grid, actions);
+}
+
+/// Confirm deleting a whole layer from every Scene.
+fn delete_layer_dialog(ui: &mut egui::Ui, grid: &mut SceneGridState, actions: &mut Vec<UiAction>) {
+    let Some(row) = grid.delete_layer else {
+        return;
+    };
+    let mut confirmed = false;
+    let mut cancelled = false;
+    let window = egui::Window::new("Delete Layer")
+        .id(egui::Id::unique("scene_delete_layer"))
+        .collapsible(false)
+        .resizable(false)
+        .show(ui.ctx(), |ui| {
+            ui.label(format!(
+                "Delete Layer {} from every Scene? Its Groups and saved modules will be removed.",
+                row + 1
+            ));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .button(egui::RichText::new("Delete Layer").color(theme::DANGER))
+                    .clicked()
+                {
+                    confirmed = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancelled = true;
+                }
+            });
+        });
+    let _ = window;
+
+    if confirmed {
+        actions.push(UiAction::new(
+            "scenes/removeLayer",
+            serde_json::json!({ "rowIndex": row }),
+        ));
+        grid.delete_layer = None;
+    } else if cancelled {
+        grid.delete_layer = None;
+    }
 }
 
 /// Draw one Scene column: its header plus one cell per grid row.
@@ -770,7 +776,7 @@ fn draw_scene_column(
 
         ui.add_space(HEADER_GAP);
         for row in 0..row_count {
-            let cell = scene.cell(row).cloned().unwrap_or_default();
+            let cell = scene.layer(row).cloned().unwrap_or_default();
             let _ = draw_scene_cell(ui, scene, row, &cell, snapshot, grid, live_preview, actions);
             ui.add_space(ROW_GAP);
         }
@@ -858,13 +864,13 @@ fn row_label_column(
     ui.spacing_mut().item_spacing.y = 0.0;
     let (header, header_response) =
         ui.allocate_exact_size(Vec2::new(ROW_LABEL_WIDTH, HEADER_HEIGHT), Sense::hover());
-    header_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "Groups"));
+    header_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "Layers"));
     ui.painter()
         .rect_filled(header, CornerRadius::same(0), theme::GROUPS_GUTTER);
     ui.painter().text(
         header.left_center() + egui::vec2(4.0, 0.0),
         Align2::LEFT_CENTER,
-        "Groups",
+        "Layers",
         FontId::proportional(12.0),
         theme::MUTED,
     );
@@ -1226,75 +1232,13 @@ fn row_label_cell(
         StrokeKind::Inside,
     );
 
-    let renaming = grid
-        .row_renaming
-        .as_ref()
-        .filter(|(index, _)| *index == row)
-        .map(|(_, draft)| draft.clone());
-    if let Some(mut draft) = renaming {
-        painter.text(
-            rect.left_top() + egui::vec2(6.0, 4.0),
-            Align2::LEFT_TOP,
-            format!("Group {}", row + 1),
-            FontId::monospace(11.0),
-            theme::MUTED,
-        );
-        let edit_rect = egui::Rect::from_min_size(
-            rect.left_top() + egui::vec2(4.0, 22.0),
-            Vec2::new(rect.width() - 8.0, 22.0),
-        );
-        let edit = ui.place(
-            edit_rect,
-            egui::TextEdit::singleline(&mut draft)
-                .font(egui::TextStyle::Small)
-                .hint_text("Group name"),
-        );
-        if grid.row_rename_focus {
-            edit.request_focus();
-            grid.row_rename_focus = false;
-        }
-        let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
-        let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
-        if escape {
-            grid.row_renaming = None;
-        } else if enter || edit.lost_focus() {
-            grid.row_renaming = None;
-            let mut next = names.to_vec();
-            if let Some(slot) = next.get_mut(row) {
-                *slot = draft.trim().to_string();
-            }
-            if next != names {
-                actions.push(set_row_names_action(next));
-            }
-        } else {
-            grid.row_renaming = Some((row, draft));
-        }
-        return rect;
-    }
-
     painter.text(
         rect.left_top() + egui::vec2(6.0, 4.0),
         Align2::LEFT_TOP,
-        format!("Group {}", row + 1),
+        format!("Layer {}", row + 1),
         FontId::monospace(11.0),
         theme::MUTED,
     );
-    let label = snapshot
-        .scene_rows
-        .get(row)
-        .map(|name| name.trim())
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| row_display_name(snapshot, row));
-    let clipped = painter.with_clip_rect(rect.shrink2(egui::vec2(8.0, 2.0)));
-    clipped.text(
-        rect.left_top() + egui::vec2(6.0, 24.0),
-        Align2::LEFT_TOP,
-        &label,
-        FontId::proportional(13.0),
-        theme::FOREGROUND,
-    );
-
     // The row's live Scene name sits under the row name, in the strip left of
     // the monitor thumbnail. The full name is also in the accessible label so
     // kittest can assert it without reading pixels.
@@ -1322,8 +1266,8 @@ fn row_label_cell(
     draw_row_monitor(ui, snapshot, row, rect);
 
     let accessible_label = match live_scene_name(snapshot, row) {
-        Some(scene_name) => format!("Group {}: {label} (live {scene_name})", row + 1),
-        None => format!("Group {}: {label}", row + 1),
+        Some(scene_name) => format!("Layer {} (live {scene_name})", row + 1),
+        None => format!("Layer {}", row + 1),
     };
     let row_enabled = ui.is_enabled();
     response.widget_info(move || {
@@ -1340,20 +1284,13 @@ fn row_label_cell(
         // uncommitted Group-name draft.
         grid.group_name_draft = None;
     }
-    if response.double_clicked() {
-        // egui cannot tell on the first click that a second one is coming, so
-        // the two clicks of a double-click toggle the panel twice and cancel
-        // out; the rename editor then takes over. There is no flicker-free
-        // way to suppress that without delaying every gutter click.
-        grid.begin_row_rename(row, names.get(row).cloned().unwrap_or_default());
-    }
     if response.drag_started() {
         grid.begin_row_drag(row);
     }
     if grid.row_drag.is_some() && grid.row_drag != Some(row) && response.contains_pointer() {
         grid.row_drop_target = Some(row);
     }
-    let response = response.on_hover_text("Double-click to rename. Drag to reorder Groups.");
+    let response = response.on_hover_text("Drag to reorder Layers.");
     response.context_menu(|ui| row_label_menu(ui, names, row, grid, actions));
     rect
 }
@@ -1387,10 +1324,9 @@ fn finish_drags(
     }
 
     if grid.row_drag.is_some() {
-        let mut next = names.to_vec();
         match grid.row_drop_target {
             Some(target) => {
-                if let Some(action) = grid.drop_row(&mut next, target) {
+                if let Some(action) = grid.drop_row(names, target) {
                     actions.push(action);
                 }
             }
@@ -1407,43 +1343,23 @@ fn row_label_menu(
     grid: &mut SceneGridState,
     actions: &mut Vec<UiAction>,
 ) {
-    if ui.button("Rename Group").clicked() {
-        grid.begin_row_rename(row, names.get(row).cloned().unwrap_or_default());
+    if row > 0 && ui.button("Move Layer up").clicked() {
+        actions.push(move_layer_action(row, row - 1));
         ui.close();
     }
-    if row > 0 {
-        let mut next = names.to_vec();
-        if row < next.len() {
-            let name = next.remove(row);
-            next.insert(row - 1, name);
-            if ui.button("Move Group up").clicked() {
-                actions.push(set_row_names_action(next));
-                ui.close();
-            }
-        }
-    }
-    if row + 1 < names.len() {
-        let mut next = names.to_vec();
-        if row < next.len() {
-            let name = next.remove(row);
-            next.insert(row + 1, name);
-            if ui.button("Move Group down").clicked() {
-                actions.push(set_row_names_action(next));
-                ui.close();
-            }
-        }
+    if row + 1 < names.len() && ui.button("Move Layer down").clicked() {
+        actions.push(move_layer_action(row, row + 1));
+        ui.close();
     }
     ui.separator();
     if ui
         .add_enabled(
             row < names.len(),
-            egui::Button::new(egui::RichText::new("Delete Group").color(theme::DANGER)),
+            egui::Button::new(egui::RichText::new("Delete Layer").color(theme::DANGER)),
         )
         .clicked()
     {
-        if let Some(action) = remove_row_from(names, row) {
-            actions.push(action);
-        }
+        grid.delete_layer = Some(row);
         ui.close();
     }
 }
@@ -1751,22 +1667,11 @@ fn grid_controls(
                 .size(12.0)
                 .color(theme::MUTED),
         );
-        if !snapshot.scene_rows.is_empty() {
-            ui.label(
-                egui::RichText::new(format!(
-                    "groups: {}",
-                    snapshot
-                        .scene_rows
-                        .iter()
-                        .take(5)
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(" | ")
-                ))
+        ui.label(
+            egui::RichText::new(format!("layers: {row_count}"))
                 .size(12.0)
                 .color(theme::MUTED),
-            );
-        }
+        );
         if !snapshot.performance.available_transitions.is_empty() {
             ui.separator();
             ui.label("Transition");
@@ -1801,9 +1706,6 @@ fn grid_controls(
             }
         }
         ui.separator();
-        if ui.button("Group names").clicked() {
-            grid.row_names_edit = Some(grid_row_names(snapshot, row_count));
-        }
         if ui.button("+ Scene").clicked() {
             // `+ Scene` opens a name editor; the engine add is queued only
             // once a non-empty name is confirmed.
@@ -1811,10 +1713,9 @@ fn grid_controls(
             grid.add_scene_focus = true;
         }
         scene_name_editor(ui, grid, snapshot.scenes.len(), actions);
-        if ui.button("+ Group").clicked() {
+        if ui.button("+ Layer").clicked() {
             let names = grid_row_names(snapshot, row_count);
             actions.push(add_row_action(&names));
-            grid.begin_row_rename(names.len(), String::new());
         }
     });
 }
@@ -1952,89 +1853,6 @@ fn scene_dialogs(
         }
     }
 
-    if let Some(mut names) = grid.row_names_edit.take() {
-        let mut open = true;
-        let mut save = false;
-        let window = layout.apply_window(
-            egui::Window::new("Performance Group names")
-                .id(egui::Id::unique("modv-window:performance_row_names"))
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(true)
-                .min_width(320.0)
-                .min_height(220.0)
-                .default_size([460.0, 360.0]),
-            WINDOW_PERFORMANCE_ROW_NAMES,
-        );
-        let response = window.show(ui.ctx(), |ui| {
-            ui.label(
-                egui::RichText::new("A named Group matches its name; empty names use position.")
-                    .size(12.0)
-                    .color(theme::MUTED),
-            );
-            let mut remove: Option<usize> = None;
-            let mut swap: Option<(usize, usize)> = None;
-            for index in 0..names.len() {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(format!("Group {index}"))
-                            .monospace()
-                            .size(12.0)
-                            .color(theme::MUTED),
-                    );
-                    ui.text_edit_singleline(&mut names[index]);
-                    if ui
-                        .add_enabled(index > 0, egui::Button::new("↑").small())
-                        .on_hover_text("Move Group up")
-                        .clicked()
-                    {
-                        swap = Some((index, index - 1));
-                    }
-                    if ui
-                        .add_enabled(index + 1 < names.len(), egui::Button::new("↓").small())
-                        .on_hover_text("Move Group down")
-                        .clicked()
-                    {
-                        swap = Some((index, index + 1));
-                    }
-                    if ui
-                        .add(
-                            egui::Button::new(egui::RichText::new("×").color(theme::DANGER))
-                                .small(),
-                        )
-                        .on_hover_text("Delete Group")
-                        .clicked()
-                    {
-                        remove = Some(index);
-                    }
-                });
-            }
-            if let Some((from, to)) = swap {
-                names.swap(from, to);
-            }
-            if let Some(index) = remove {
-                names.remove(index);
-            }
-            if ui.button("Add Group").clicked() {
-                names.push(String::new());
-            }
-            if ui.button("Save").clicked() {
-                save = true;
-            }
-        });
-        if let Some(response) = response {
-            layout.record_window_rect(WINDOW_PERFORMANCE_ROW_NAMES, response.response.rect);
-        }
-        if save {
-            actions.push(UiAction::new(
-                "scenes/setRowNames",
-                serde_json::json!({ "rowNames": names }),
-            ));
-        } else if open {
-            grid.row_names_edit = Some(names);
-        }
-    }
-
     if let Some(edit) = grid.clear_cell_edit.take() {
         let mut open = true;
         let mut confirm = false;
@@ -2116,8 +1934,9 @@ fn scene_dialogs(
         );
         let response = window.show(ui.ctx(), |ui| {
             ui.label(format!(
-                "Overwrite the {row_name} cell of {} with Group {}? Its saved modules will be replaced.",
-                edit.scene_name, edit.drag.group_name
+                "Overwrite the {row_name} cell of {} with {}? Its saved modules will be replaced.",
+                edit.scene_name,
+                edit.drag.group_names().join(", ")
             ));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -2308,7 +2127,7 @@ fn draw_scene_cell(
     if hovered {
         grid.hovered = Some(target.clone());
         if !cell.is_empty() {
-            grid.keep_preview(&target, &cell.module_names);
+            grid.keep_preview(&target, &cell.module_names());
         }
     }
 
@@ -2379,11 +2198,7 @@ fn draw_scene_cell(
     }
 
     // Row label (top-left), scene name (bottom-left) and module summary.
-    let row_name = snapshot
-        .scene_rows
-        .get(row)
-        .map(String::as_str)
-        .unwrap_or("Group");
+    let row_name = format!("Layer {}", row + 1);
     painter.text(
         rect.left_top() + egui::vec2(6.0, 3.0),
         Align2::LEFT_TOP,
@@ -2639,7 +2454,7 @@ fn scene_cell_menu(
             scene_id: scene.id.clone(),
             row,
             scene_name: scene.name.clone(),
-            module_names: cell.module_names.clone(),
+            module_names: cell.module_names(),
         });
         ui.close();
     }
@@ -2841,6 +2656,7 @@ pub(crate) fn copy_payload(source: &CellRef, target: &CellRef) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{SceneCellGroupView, SceneLayerView};
 
     #[test]
     fn groups_gutter_is_wider_and_uses_a_distinct_surface_from_scene_cells() {
@@ -2850,10 +2666,13 @@ mod tests {
                 name: "Alpha".to_string(),
                 enabled: true,
                 timing: None,
-                cells: (0..2)
-                    .map(|row| SceneCellView {
+                layers: (0..2)
+                    .map(|row| SceneLayerView {
                         row,
-                        module_names: vec!["Bands".to_string()],
+                        groups: vec![SceneCellGroupView {
+                            name: "Background".to_string(),
+                            module_names: vec!["Bands".to_string()],
+                        }],
                         disabled: false,
                     })
                     .collect(),
@@ -3043,17 +2862,33 @@ mod tests {
 
         let one = SceneCellView {
             row: 0,
-            module_names: vec!["Bands".to_string()],
+            groups: vec![SceneCellGroupView {
+                name: "Background".to_string(),
+                module_names: vec!["Bands".to_string()],
+            }],
             disabled: false,
         };
-        assert_eq!(one.label(), "Bands");
+        assert_eq!(one.label(), "Background");
 
         let many = SceneCellView {
             row: 0,
-            module_names: vec!["A".into(), "B".into(), "C".into()],
+            groups: vec![
+                SceneCellGroupView {
+                    name: "Background".to_string(),
+                    module_names: vec!["A".into()],
+                },
+                SceneCellGroupView {
+                    name: "Foreground".to_string(),
+                    module_names: vec!["B".into()],
+                },
+                SceneCellGroupView {
+                    name: "Effects".to_string(),
+                    module_names: vec!["C".into()],
+                },
+            ],
             disabled: false,
         };
-        assert_eq!(many.label(), "A +2");
+        assert_eq!(many.label(), "Background +2");
     }
 
     #[test]
@@ -3063,13 +2898,16 @@ mod tests {
         // `preview/scene` row that cannot render.
         let empty = SceneCellView {
             row: 0,
-            module_names: Vec::new(),
+            groups: Vec::new(),
             disabled: false,
         };
         assert!(!should_request_preview(&empty, true));
         let populated = SceneCellView {
             row: 1,
-            module_names: vec!["Bands".to_string()],
+            groups: vec![SceneCellGroupView {
+                name: "Background".to_string(),
+                module_names: vec!["Bands".to_string()],
+            }],
             disabled: false,
         };
         assert!(should_request_preview(&populated, true));
@@ -3093,23 +2931,10 @@ mod tests {
     }
 
     #[test]
-    fn add_row_appends_a_blank_name_for_the_renamer() {
+    fn add_layer_queues_an_empty_layer_in_every_scene() {
         let names = vec!["WEBCAM".to_string(), "Effects".to_string()];
         let action = add_row_action(&names);
-        assert_eq!(action.action, "scenes/setRowNames");
-        assert_eq!(
-            action.payload["rowNames"],
-            serde_json::json!(["WEBCAM", "Effects", ""])
-        );
-        assert_eq!(names, vec!["WEBCAM", "Effects"], "the input is not mutated");
-    }
-
-    #[test]
-    fn remove_row_splices_the_name_out() {
-        let names = vec!["A".to_string(), "B".to_string(), "C".to_string()];
-        let action = remove_row_from(&names, 1).expect("row exists");
-        assert_eq!(action.payload["rowNames"], serde_json::json!(["A", "C"]));
-        assert_eq!(remove_row_from(&names, 9), None);
+        assert_eq!(action.action, "scenes/addLayer");
     }
 
     #[test]
@@ -3123,18 +2948,15 @@ mod tests {
     }
 
     #[test]
-    fn dropping_a_row_reorders_the_names() {
+    fn dropping_a_layer_queues_a_move_layer() {
         let mut grid = SceneGridState::default();
-        let mut names = vec!["A".to_string(), "B".to_string(), "C".to_string()];
+        let names = vec!["A".to_string(), "B".to_string(), "C".to_string()];
         grid.begin_row_drag(0);
         grid.row_drop_target = Some(2);
-        let action = grid.drop_row(&mut names, 2).expect("row drop");
-        assert_eq!(action.action, "scenes/setRowNames");
-        assert_eq!(
-            action.payload["rowNames"],
-            serde_json::json!(["B", "C", "A"])
-        );
-        assert_eq!(names, vec!["B", "C", "A"]);
+        let action = grid.drop_row(&names, 2).expect("layer drop");
+        assert_eq!(action.action, "scenes/moveLayer");
+        assert_eq!(action.payload["from"], serde_json::json!(0));
+        assert_eq!(action.payload["to"], serde_json::json!(2));
         assert!(grid.row_drag.is_none());
     }
 

@@ -240,6 +240,11 @@ pub type TapClock = Arc<dyn Fn() -> Instant + Send + Sync>;
 /// The durable VmodV UI state.
 pub struct UiState {
     pub selected_group: Option<String>,
+    /// The multi-Group selection used for copy-dragging Groups into a Layer.
+    /// `selected_group` remains the Inspector's single primary selection.
+    pub group_selection: Vec<String>,
+    /// The anchor a Shift-click range selection extends from.
+    pub group_selection_anchor: Option<String>,
     pub selected_module: Option<String>,
     pub selected_scene: Option<String>,
     pub selected_gallery_module: Option<String>,
@@ -1285,6 +1290,8 @@ impl UiState {
         inspector_probe.tween = true;
         Self {
             selected_group: None,
+            group_selection: Vec::new(),
+            group_selection_anchor: None,
             selected_module: None,
             selected_scene: None,
             selected_gallery_module: None,
@@ -2233,6 +2240,7 @@ mod tests {
             ..Default::default()
         };
         let group = crate::GroupView {
+            layer: 0,
             name: "Background".to_string(),
             alpha_input_id: Some("in-group-alpha".to_string()),
             ..Default::default()
@@ -2274,11 +2282,13 @@ mod tests {
         let snapshot = EngineSnapshot {
             groups: vec![
                 crate::GroupView {
+                    layer: 0,
                     id: "gallery".to_string(),
                     name: crate::model::GALLERY_GROUP_NAME.to_string(),
                     ..Default::default()
                 },
                 crate::GroupView {
+                    layer: 0,
                     id: "group-bg".to_string(),
                     name: "Background".to_string(),
                     ..Default::default()

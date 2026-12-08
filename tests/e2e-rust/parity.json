@@ -1134,7 +1134,7 @@
           "status": "covered",
           "rust": [
             "crates/modv-app/src/scene_ops.rs:copy_scene_cell_copies_a_row_between_scenes",
-            "crates/modv-engine/src/scene_cells.rs:copy_pads_missing_rows_with_holes_and_trims_trailing_holes",
+            "crates/modv-engine/src/scene_cells.rs:copy_pads_the_target_with_empty_layers",
             "crates/modv-ui/src/panels/scene_grid.rs:copy_drag_emits_the_engine_payload"
           ],
           "notes": ""

@@ -178,9 +178,7 @@ fn seeds_the_version_3_scenes_with_every_module_intact() {
     for definition in batch {
         let scene = seeded_by_name(&scenes, &definition.name)
             .unwrap_or_else(|| panic!("{} was not seeded", definition.name));
-        let group_names: Vec<&str> = scene["groups"]
-            .as_array()
-            .expect("groups array")
+        let group_names: Vec<&str> = modv_engine::scene_rows::get_scene_groups(scene)
             .iter()
             .filter_map(|group| group["name"].as_str())
             .collect();
@@ -193,7 +191,7 @@ fn seeds_the_version_3_scenes_with_every_module_intact() {
             );
         }
 
-        for group in scene["groups"].as_array().expect("groups array") {
+        for group in modv_engine::scene_rows::get_scene_groups(scene) {
             let group_name = group["name"].as_str().expect("group name");
             let definition_group = definition.group(group_name).unwrap_or_else(|| {
                 panic!("{}: {group_name} is not in the definition", definition.name)

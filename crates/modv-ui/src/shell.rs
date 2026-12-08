@@ -127,7 +127,6 @@ fn handle_shortcuts(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut Ui
         || state.tween_editor.is_some()
         || state.draw_editor.is_some()
         || state.scene_grid.timing_edit.is_some()
-        || state.scene_grid.row_names_edit.is_some()
         || state.scene_grid.clear_cell_edit.is_some()
         || state.show_search
         || state.show_shortcuts
@@ -195,7 +194,6 @@ fn handle_shortcuts(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut Ui
         state.show_plugin_consent = false;
         state.scene_grid.renaming = None;
         state.scene_grid.timing_edit = None;
-        state.scene_grid.row_names_edit = None;
     }
     if apply && !typing {
         let scene_id = state
@@ -703,6 +701,47 @@ fn group_enabled_control(ui: &mut egui::Ui, enabled: i64) -> egui::Response {
     })
 }
 
+/// Update the multi-Group selection: plain click selects one, Ctrl/Cmd-click
+/// toggles one, Shift-click extends from the anchor in stack order.
+fn select_group(
+    state: &mut UiState,
+    snapshot: &EngineSnapshot,
+    group_id: &str,
+    shift: bool,
+    toggle: bool,
+) {
+    state.selected_group = Some(group_id.to_string());
+
+    if toggle {
+        if let Some(position) = state.group_selection.iter().position(|id| id == group_id) {
+            state.group_selection.remove(position);
+        } else {
+            state.group_selection.push(group_id.to_string());
+        }
+        state.group_selection_anchor = Some(group_id.to_string());
+        return;
+    }
+
+    if shift
+        && let Some(anchor) = state.group_selection_anchor.as_deref()
+        && let Some(from) = snapshot.groups.iter().position(|group| group.id == anchor)
+        && let Some(to) = snapshot
+            .groups
+            .iter()
+            .position(|group| group.id == group_id)
+    {
+        let (start, end) = if from <= to { (from, to) } else { (to, from) };
+        state.group_selection = snapshot.groups[start..=end]
+            .iter()
+            .map(|group| group.id.clone())
+            .collect();
+        return;
+    }
+
+    state.group_selection = vec![group_id.to_string()];
+    state.group_selection_anchor = Some(group_id.to_string());
+}
+
 fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiState) {
     let reserved = reserved_side_width(state, state.tab_drag.is_some());
     let max_width = (ui.available_width() - reserved - MIN_CENTRE_WIDTH).max(MIN_GROUPS_WIDTH);
@@ -750,9 +789,40 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                         .iter()
                         .map(|group| group.id.clone())
                         .collect();
+                    let mut last_layer: Option<usize> = None;
                     for (index, group) in snapshot.groups.iter().enumerate() {
-                        let selected = state.selected_group.as_deref() == Some(group.id.as_str());
+                        if last_layer != Some(group.layer) {
+                            last_layer = Some(group.layer);
+                            ui.add_space(4.0);
+                            let (rect, response) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), 18.0),
+                                Sense::hover(),
+                            );
+                            let layer_label = format!("Layer {}", group.layer + 1);
+                            response.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::Label,
+                                    true,
+                                    layer_label.clone(),
+                                )
+                            });
+                            ui.painter().rect_filled(
+                                egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
+                                CornerRadius::ZERO,
+                                theme::ACCENT_DIM,
+                            );
+                            ui.painter().text(
+                                rect.left_center() + egui::vec2(9.0, 0.0),
+                                Align2::LEFT_CENTER,
+                                format!("Layer {}", group.layer + 1),
+                                egui::FontId::monospace(11.0),
+                                theme::MUTED,
+                            );
+                        }
+                        let selected = state.group_selection.contains(&group.id)
+                            || state.selected_group.as_deref() == Some(group.id.as_str());
                         let header = ui.horizontal(|ui| {
+                            ui.add_space(8.0);
                             if group_enabled_control(ui, group.enabled).clicked() {
                                 let alt = ui.input(|input| input.modifiers.alt);
                                 let next = next_group_enabled(group.enabled, alt);
@@ -778,13 +848,32 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                             // start leaves the existing click/double-click
                             // select/rename behaviour untouched.
                             if response.drag_started() {
-                                response.dnd_set_drag_payload(GroupDrag::new(
-                                    group.id.clone(),
-                                    group.name.clone(),
-                                ));
+                                let dragged: Vec<(String, String)> =
+                                    if state.group_selection.contains(&group.id) {
+                                        snapshot
+                                            .groups
+                                            .iter()
+                                            .filter(|candidate| {
+                                                state.group_selection.contains(&candidate.id)
+                                            })
+                                            .map(|candidate| {
+                                                (candidate.id.clone(), candidate.name.clone())
+                                            })
+                                            .collect()
+                                    } else {
+                                        vec![(group.id.clone(), group.name.clone())]
+                                    };
+                                response.dnd_set_drag_payload(GroupDrag::from_groups(dragged));
                             }
                             if response.clicked() {
-                                state.selected_group = Some(group.id.clone());
+                                let modifiers = ui.input(|input| input.modifiers);
+                                select_group(
+                                    state,
+                                    snapshot,
+                                    &group.id,
+                                    modifiers.shift,
+                                    modifiers.command || modifiers.ctrl,
+                                );
                                 state.selected_module = None;
                                 state.focus_help_topic(HelpTopic::Groups);
                             }
@@ -802,6 +891,7 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                                         state.selected_group = None;
                                         state.selected_module = None;
                                     }
+                                    state.group_selection.retain(|id| id != &group.id);
                                 }
                                 if ui
                                     .add_enabled(
@@ -841,6 +931,15 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                                 );
                             });
                         });
+
+                        // A thin bracket down each Group header makes the
+                        // layer section's extent visible without changing the
+                        // list's layout.
+                        ui.painter().vline(
+                            header.response.rect.left() + 2.0,
+                            header.response.rect.y_range(),
+                            Stroke::new(1.0, theme::ACCENT_DIM),
+                        );
 
                         if selected {
                             ui.indent(("group-controls", &group.id), |ui| {

@@ -7,8 +7,8 @@ use egui_kittest::Harness;
 use modv_ui::model::{GROUP_ENABLED, InheritTarget};
 use modv_ui::{
     AudioDeviceView, AudioSelectionView, AudioView, EngineHealth, EngineSnapshot, GroupView,
-    ModuleMetaView, ModuleView, PerformanceView, PropView, SceneCellView, SceneView, TimingUnit,
-    UiState,
+    ModuleMetaView, ModuleView, PerformanceView, PropView, SceneCellGroupView, SceneLayerView,
+    SceneView, TimingUnit, UiState,
 };
 
 fn meta(name: &str, module_type: &str, category: &str) -> ModuleMetaView {
@@ -66,6 +66,7 @@ fn demo_modules() -> Vec<ModuleMetaView> {
 
 fn demo_snapshot() -> EngineSnapshot {
     let group = GroupView {
+        layer: 0,
         id: "group-foreground".to_string(),
         name: "Foreground".to_string(),
         enabled: GROUP_ENABLED,
@@ -124,15 +125,21 @@ fn demo_snapshot() -> EngineSnapshot {
         name: "Lone Chrome".to_string(),
         enabled: true,
         timing: Some((4.0, 8.0)),
-        cells: vec![
-            SceneCellView {
+        layers: vec![
+            SceneLayerView {
                 row: 0,
-                module_names: vec!["Bands".to_string()],
+                groups: vec![SceneCellGroupView {
+                    name: "Background".to_string(),
+                    module_names: vec!["Bands".to_string()],
+                }],
                 disabled: false,
             },
-            SceneCellView {
+            SceneLayerView {
                 row: 1,
-                module_names: vec!["Chromatic Line".to_string()],
+                groups: vec![SceneCellGroupView {
+                    name: "Foreground".to_string(),
+                    module_names: vec!["Chromatic Line".to_string()],
+                }],
                 disabled: true,
             },
         ],

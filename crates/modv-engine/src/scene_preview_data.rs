@@ -14,16 +14,22 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::scene_rows::{get_row_group, is_row_cell_empty};
+use crate::scene_rows::{get_layer_groups, is_layer_cell_empty};
 
-/// The saved Group/module snapshots for one grid cell
-/// (`scene-preview-data.js:25-41`).
+/// One Group's saved snapshots inside a previewed layer.
 #[derive(Clone, Debug, PartialEq)]
-pub struct SceneRowPreview<'a> {
+pub struct SceneLayerGroupPreview<'a> {
     /// The Group snapshot saved in the Scene document.
     pub group: &'a Value,
     /// The Module snapshots its `modules` list points at, in draw order.
     pub modules: Vec<&'a Value>,
+}
+
+/// The saved Group/module snapshots for one grid cell (one layer).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneLayerPreview<'a> {
+    /// Every renderable Group in the layer, in render order.
+    pub groups: Vec<SceneLayerGroupPreview<'a>>,
 }
 
 /// `getModuleIds` (`scene-preview-data.js:6-18`): array-shaped lists as-is,
@@ -39,33 +45,41 @@ fn get_module_ids(group: &Value) -> Vec<String> {
     }
 }
 
-/// `getSceneRowPreview` (`scene-preview-data.js:25-41`).
+/// `getSceneRowPreview` (`scene-preview-data.js:25-41`), extended to a whole
+/// layer.
 ///
-/// Returns `None` for a missing/empty cell or a cell whose Module snapshots are
-/// all missing. Module ids without a snapshot are skipped, not treated as an
-/// error.
-pub fn get_scene_row_preview<'a>(
+/// Returns `None` for a missing/empty layer or a layer whose Module snapshots
+/// are all missing. Groups without renderable Modules are skipped, and Module
+/// ids without a snapshot are skipped rather than treated as an error.
+pub fn get_scene_layer_preview<'a>(
     scene: &'a Value,
-    row_index: usize,
-    row_names: &[String],
-) -> Option<SceneRowPreview<'a>> {
-    if is_row_cell_empty(scene, row_index, row_names) {
+    layer_index: usize,
+) -> Option<SceneLayerPreview<'a>> {
+    if is_layer_cell_empty(scene, layer_index) {
         return None;
     }
 
-    let group = get_row_group(scene, row_index, row_names)?;
     let module_snapshots = scene.get("modules").and_then(Value::as_object);
+    let mut groups = Vec::new();
 
-    let modules: Vec<&Value> = get_module_ids(group)
-        .into_iter()
-        .filter_map(|module_id| module_snapshots.and_then(|snapshots| snapshots.get(&module_id)))
-        .collect();
+    for group in get_layer_groups(scene, layer_index) {
+        let modules: Vec<&Value> = get_module_ids(group)
+            .into_iter()
+            .filter_map(|module_id| {
+                module_snapshots.and_then(|snapshots| snapshots.get(&module_id))
+            })
+            .collect();
 
-    if modules.is_empty() {
+        if !modules.is_empty() {
+            groups.push(SceneLayerGroupPreview { group, modules });
+        }
+    }
+
+    if groups.is_empty() {
         return None;
     }
 
-    Some(SceneRowPreview { group, modules })
+    Some(SceneLayerPreview { groups })
 }
 
 /// Merge object `source` into `target` the way a JS object spread does:
@@ -229,7 +243,7 @@ mod tests {
         })
     }
 
-    // ————————————————— getSceneRowPreview —————————————————
+    // ————————————————— getSceneLayerPreview —————————————————
 
     #[test]
     fn preview_returns_the_group_and_its_module_snapshots() {
@@ -241,10 +255,11 @@ mod tests {
             "modules": {"scene-module": module_snapshot.clone()},
         });
 
-        let preview = get_scene_row_preview(&scene, 0, &[]).unwrap();
+        let preview = get_scene_layer_preview(&scene, 0).unwrap();
 
-        assert_eq!(preview.group, &scene["groups"][0]);
-        assert_eq!(preview.modules, vec![&module_snapshot]);
+        assert_eq!(preview.groups.len(), 1);
+        assert_eq!(preview.groups[0].group, &scene["groups"][0]);
+        assert_eq!(preview.groups[0].modules, vec![&module_snapshot]);
     }
 
     #[test]
@@ -256,19 +271,18 @@ mod tests {
             "modules": {"scene-module": module_snapshot.clone()},
         });
 
-        let preview = get_scene_row_preview(&scene, 0, &[]).unwrap();
-        assert_eq!(preview.modules, vec![&module_snapshot]);
+        let preview = get_scene_layer_preview(&scene, 0).unwrap();
+        assert_eq!(preview.groups[0].modules, vec![&module_snapshot]);
     }
 
     #[test]
     fn preview_returns_none_for_missing_or_empty_cells() {
         // scene-preview-data.test.js:71-79
-        assert!(get_scene_row_preview(&json!({"groups": []}), 0, &[]).is_none());
+        assert!(get_scene_layer_preview(&json!({"groups": []}), 0).is_none());
         assert!(
-            get_scene_row_preview(
+            get_scene_layer_preview(
                 &json!({"groups": [{"name": "Empty", "modules": []}], "modules": {}}),
-                0,
-                &[]
+                0
             )
             .is_none()
         );
@@ -283,27 +297,53 @@ mod tests {
         });
 
         assert_eq!(
-            get_scene_row_preview(&scene, 0, &[]).unwrap().modules.len(),
+            get_scene_layer_preview(&scene, 0)
+                .unwrap()
+                .groups
+                .first()
+                .unwrap()
+                .modules
+                .len(),
             1
         );
     }
 
     #[test]
-    fn preview_honours_named_rows() {
+    fn preview_materialises_every_group_in_a_layer() {
+        let first = snapshot();
+        let second = snapshot();
         let scene = json!({
-            "groups": [
-                {"name": "Effects", "modules": ["m-effects"]},
-                {"name": "Background", "modules": ["m-background"]},
-            ],
-            "modules": {
-                "m-effects": snapshot(),
-                "m-background": snapshot(),
-            },
+            "id": "scene",
+            "layers": [{"groups": [
+                {"name": "Top", "modules": ["m-top"]},
+                {"name": "Also top", "modules": ["m-also"]},
+            ]}],
+            "modules": {"m-top": first.clone(), "m-also": second.clone()},
         });
-        let row_names = vec!["".to_string(), "".to_string(), "Background".to_string()];
 
-        let preview = get_scene_row_preview(&scene, 2, &row_names).unwrap();
-        assert_eq!(preview.group["name"], json!("Background"));
+        let preview = get_scene_layer_preview(&scene, 0).unwrap();
+
+        assert_eq!(preview.groups.len(), 2);
+        assert_eq!(preview.groups[0].group["name"], json!("Top"));
+        assert_eq!(preview.groups[1].group["name"], json!("Also top"));
+        assert_eq!(preview.groups[0].modules, vec![&first]);
+        assert_eq!(preview.groups[1].modules, vec![&second]);
+    }
+
+    #[test]
+    fn preview_skips_a_group_with_no_renderable_modules() {
+        let scene = json!({
+            "layers": [{"groups": [
+                {"name": "Empty", "modules": []},
+                {"name": "Live", "modules": ["m1"]},
+            ]}],
+            "modules": {"m1": snapshot()},
+        });
+
+        let preview = get_scene_layer_preview(&scene, 0).unwrap();
+
+        assert_eq!(preview.groups.len(), 1);
+        assert_eq!(preview.groups[0].group["name"], json!("Live"));
     }
 
     // ————————————————— createPreviewModule —————————————————

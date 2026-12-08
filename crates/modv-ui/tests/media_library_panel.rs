@@ -96,6 +96,7 @@ fn library() -> Arc<MediaLibraryView> {
 fn module_snapshot(prop_type: &str) -> EngineSnapshot {
     EngineSnapshot {
         groups: vec![GroupView {
+            layer: 0,
             id: "group-1".to_string(),
             name: "Effects".to_string(),
             enabled: GROUP_ENABLED,

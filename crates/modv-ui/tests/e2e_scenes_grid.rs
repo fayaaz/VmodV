@@ -29,6 +29,7 @@
 //!   already: a Gallery tile dropped on a Group block queues
 //!   `ui/addModuleToGroup` (`tests/gallery_drag_drop.rs`), and a Library asset
 //!   can be dragged onto its texture prop.
+use modv_ui::SceneCellGroupView;
 
 use std::sync::{Arc, Mutex};
 
@@ -42,20 +43,26 @@ use modv_ui::{
     EngineSnapshot, GroupView, PerformanceView, PreviewRequest, PreviewTexture, SceneCellView,
     SceneView, UiAction, UiState, scene_preview_key,
 };
-fn scene(id: &str, name: &str, cells: Vec<SceneCellView>) -> SceneView {
+fn scene(id: &str, name: &str, layers: Vec<SceneCellView>) -> SceneView {
     SceneView {
         id: id.to_string(),
         name: name.to_string(),
         enabled: true,
         timing: None,
-        cells,
+        layers,
     }
 }
 
 fn populated(row: usize, names: &[&str]) -> SceneCellView {
     SceneCellView {
         row,
-        module_names: names.iter().map(|name| (*name).to_string()).collect(),
+        groups: names
+            .iter()
+            .map(|name| SceneCellGroupView {
+                name: (*name).to_string(),
+                module_names: vec![(*name).to_string()],
+            })
+            .collect(),
         disabled: false,
     }
 }
@@ -63,13 +70,14 @@ fn populated(row: usize, names: &[&str]) -> SceneCellView {
 fn empty(row: usize) -> SceneCellView {
     SceneCellView {
         row,
-        module_names: Vec::new(),
+        groups: Vec::new(),
         disabled: false,
     }
 }
 
 fn group(id: &str, name: &str, alpha: f32) -> GroupView {
     GroupView {
+        layer: 0,
         id: id.to_string(),
         name: name.to_string(),
         enabled: 1,
@@ -161,9 +169,11 @@ fn apply(snapshot: &Arc<Mutex<EngineSnapshot>>, action: &UiAction) {
             let scene_id = action.payload["sceneId"].as_str().unwrap_or_default();
             let row = action.payload["rowIndex"].as_u64().unwrap_or_default() as usize;
             if let Some(scene) = snapshot.scenes.iter_mut().find(|s| s.id == scene_id)
-                && let Some(cell) = scene.cells.get_mut(row)
+                && let Some(cell) = scene.layers.get_mut(row)
             {
-                cell.module_names.clear();
+                for group in &mut cell.groups {
+                    group.module_names.clear();
+                }
             }
         }
         _ => {}
@@ -362,7 +372,7 @@ fn hovering_a_cell_previews_the_saved_group_and_keeps_the_still() {
 
     // Editing the saved cell drops its still; the cached frame no longer
     // matches what the Scene holds.
-    snapshot.lock().unwrap().scenes[0].cells[1].module_names = vec!["Ball".to_string()];
+    snapshot.lock().unwrap().scenes[0].layers[1].groups[0].module_names = vec!["Ball".to_string()];
     harness.run();
     assert!(
         !harness
@@ -381,7 +391,7 @@ fn hovering_a_cell_previews_the_saved_group_and_keeps_the_still() {
 
     // Clearing the cell drops its still; the Scene no longer has a preview to
     // show.
-    snapshot.lock().unwrap().scenes[0].cells[0]
+    snapshot.lock().unwrap().scenes[0].layers[0].groups[0]
         .module_names
         .clear();
     harness.run();
@@ -419,7 +429,7 @@ fn the_grid_adds_a_named_empty_scene_and_scrolls_to_it() {
     let header_top = harness.get_by_label("Scene 01").rect().top();
     assert!(
         controls_bottom <= header_top,
-        "the grid controls sit above the cells: {controls_bottom} <= {header_top}"
+        "the grid controls sit above the layers: {controls_bottom} <= {header_top}"
     );
     let horizontal_scrollbar = harness
         .get_all_by_role(egui::Role::ScrollBar)
@@ -451,7 +461,7 @@ fn the_grid_adds_a_named_empty_scene_and_scrolls_to_it() {
     assert_eq!(scenes.scenes.len(), 11);
     let added = &scenes.scenes[10];
     assert_eq!(added.name, "Night Drive", "the name is trimmed");
-    assert!(added.cells.is_empty(), "a new Scene has no cells");
+    assert!(added.layers.is_empty(), "a new Scene has no cells");
     drop(scenes);
     assert!(
         harness.query_by_label("Scene name").is_none(),
@@ -464,7 +474,7 @@ fn the_grid_adds_a_named_empty_scene_and_scrolls_to_it() {
     harness.run_steps(3);
     let last_after = harness.get_by_label("Scene 10").rect();
     let added_header = harness.get_by_label("Night Drive").rect();
-    let gutter = harness.get_by_label("Groups").rect();
+    let gutter = harness.get_by_label("Layers").rect();
     assert!(
         last_after.left() < last_before.left() - 100.0,
         "creating the new Scene scrolls the existing columns left: \
@@ -537,7 +547,7 @@ fn clearing_a_cell_asks_for_confirmation_first() {
         "the confirmation dialog is open"
     );
     assert_eq!(
-        snapshot.lock().unwrap().scenes[0].cells[0].module_names,
+        snapshot.lock().unwrap().scenes[0].layers[0].module_names(),
         ["Ball", "Bands"],
         "Cancel is available before anything is written"
     );
@@ -573,8 +583,8 @@ fn clearing_a_cell_asks_for_confirmation_first() {
         serde_json::json!({ "sceneId": "scene-a", "rowIndex": 0 })
     );
     assert!(
-        snapshot.lock().unwrap().scenes[0].cells[0]
-            .module_names
+        snapshot.lock().unwrap().scenes[0].layers[0]
+            .module_names()
             .is_empty(),
         "the saved cell no longer lists Ball/Bands"
     );
@@ -652,7 +662,7 @@ fn renaming_a_scene_column_updates_the_grid_and_the_scene() {
 fn editing_an_empty_cell_creates_a_group() {
     let (mut harness, snapshot) = build();
     // Make row 2 empty so the double-click has an empty cell to create in.
-    snapshot.lock().unwrap().scenes[0].cells[1] = empty(1);
+    snapshot.lock().unwrap().scenes[0].layers[1] = empty(1);
     harness.run();
 
     let cell = harness.get_by_label("Alpha Group 2").rect();
@@ -676,9 +686,9 @@ fn editing_an_empty_cell_creates_a_group() {
 #[test]
 fn clicking_a_group_row_opens_options_to_the_right_and_escape_closes_them() {
     let (mut harness, _snapshot) = build();
-    let row_rect = harness.get_by_label("Group 1: Background").rect();
+    let row_rect = harness.get_by_label("Layer 1").rect();
 
-    harness.get_by_label("Group 1: Background").click();
+    harness.get_by_label("Layer 1").click();
     harness.run();
     let actions = harness.state_mut().take_actions();
     assert!(
@@ -747,7 +757,7 @@ fn clicking_a_group_row_opens_options_to_the_right_and_escape_closes_them() {
 #[test]
 fn editing_gutter_hidden_updates_the_rows_live_group() {
     let (mut harness, snapshot) = build();
-    harness.get_by_label("Group 2: Foreground").click();
+    harness.get_by_label("Layer 2").click();
     harness.run();
 
     let hidden = harness.query_by_role_and_label(Role::CheckBox, "Hidden");
@@ -774,7 +784,7 @@ fn editing_gutter_hidden_updates_the_rows_live_group() {
 #[test]
 fn applying_a_gutter_key_to_all_scenes_requires_confirmation() {
     let (mut harness, snapshot) = build();
-    harness.get_by_label("Group 2: Foreground").click();
+    harness.get_by_label("Layer 2").click();
     harness.run();
 
     let alpha = harness.query_by_role_and_label(Role::Slider, "Alpha");
@@ -833,7 +843,7 @@ fn applying_a_gutter_key_to_all_scenes_requires_confirmation() {
         .query_by_role_and_label(Role::Slider, "Alpha")
         .is_none()
     {
-        harness.get_by_label("Group 2: Foreground").click();
+        harness.get_by_label("Layer 2").click();
         harness.run();
     }
     let alpha_rect = harness
@@ -889,7 +899,7 @@ fn gutter_inherit_combo<'a>(harness: &'a Harness<'static, UiState>) -> egui_kitt
 #[test]
 fn gutter_inherit_from_selector_edits_the_rows_live_group() {
     let (mut harness, _snapshot) = build_with(inheriting_snapshot());
-    harness.get_by_label("Group 1: Background").click();
+    harness.get_by_label("Layer 1").click();
     harness.run();
 
     assert_eq!(
@@ -933,7 +943,7 @@ fn gutter_inherit_from_can_be_applied_to_all_scenes_in_the_row() {
     let mut initial = inheriting_snapshot();
     initial.groups[1].inherit_from = InheritTarget::Group("group-foreground".to_string());
     let (mut harness, snapshot) = build_with(initial);
-    harness.get_by_label("Group 1: Background").click();
+    harness.get_by_label("Layer 1").click();
     harness.run();
 
     let combo_center = gutter_inherit_combo(&harness).rect().center();
@@ -966,8 +976,8 @@ fn gutter_inherit_from_can_be_applied_to_all_scenes_in_the_row() {
 #[test]
 fn clicking_the_gutter_panel_padding_does_not_apply_the_cell_underneath() {
     let (mut harness, _snapshot) = build();
-    let row_rect = harness.get_by_label("Group 1: Background").rect();
-    harness.get_by_label("Group 1: Background").click();
+    let row_rect = harness.get_by_label("Layer 1").rect();
+    harness.get_by_label("Layer 1").click();
     harness.run();
     assert!(
         harness
@@ -1002,7 +1012,7 @@ fn clicking_the_gutter_panel_padding_does_not_apply_the_cell_underneath() {
 #[test]
 fn closing_or_switching_rows_discards_an_uncommitted_group_name_draft() {
     let (mut harness, snapshot) = build();
-    harness.get_by_label("Group 1: Background").click();
+    harness.get_by_label("Layer 1").click();
     harness.run();
     let name = harness.get_by_role_and_label(Role::TextInput, "Group name");
     name.focus();
@@ -1012,7 +1022,7 @@ fn closing_or_switching_rows_discards_an_uncommitted_group_name_draft() {
     // Escape dismisses the panel and retires its half-typed draft.
     harness.key_press(egui::Key::Escape);
     harness.run();
-    harness.get_by_label("Group 1: Background").click();
+    harness.get_by_label("Layer 1").click();
     harness.run();
     assert_eq!(
         harness
@@ -1033,7 +1043,7 @@ fn closing_or_switching_rows_discards_an_uncommitted_group_name_draft() {
     name.focus();
     name.set_text_value_accesskit("Still uncommitted");
     harness.run();
-    harness.get_by_label("Group 2: Foreground").click();
+    harness.get_by_label("Layer 2").click();
     harness.run();
     assert_eq!(
         harness
@@ -1042,7 +1052,7 @@ fn closing_or_switching_rows_discards_an_uncommitted_group_name_draft() {
         Some("Foreground".to_string()),
         "switching rows binds the editor to the new row's Group"
     );
-    harness.get_by_label("Group 1: Background").click();
+    harness.get_by_label("Layer 1").click();
     harness.run();
     assert_eq!(
         harness

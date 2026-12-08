@@ -12,33 +12,38 @@ use std::collections::BTreeMap;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use modv_ui::panels::scene_grid::{SceneCellHighlight, scene_cell_highlight};
-use modv_ui::{EngineSnapshot, PerformanceView, SceneCellView, SceneView, UiState};
+use modv_ui::{
+    EngineSnapshot, PerformanceView, SceneCellGroupView, SceneLayerView, SceneView, UiState,
+};
 
 const ROW_NAMES: [&str; 3] = ["Background", "Foreground", "Effects"];
 
-fn populated(row: usize, name: &str) -> SceneCellView {
-    SceneCellView {
+fn populated(row: usize, name: &str) -> SceneLayerView {
+    SceneLayerView {
         row,
-        module_names: vec![name.to_string()],
+        groups: vec![SceneCellGroupView {
+            name: name.to_string(),
+            module_names: vec![name.to_string()],
+        }],
         disabled: false,
     }
 }
 
-fn empty(row: usize) -> SceneCellView {
-    SceneCellView {
+fn empty(row: usize) -> SceneLayerView {
+    SceneLayerView {
         row,
-        module_names: Vec::new(),
+        groups: Vec::new(),
         disabled: false,
     }
 }
 
-fn scene(id: &str, name: &str, cells: Vec<SceneCellView>) -> SceneView {
+fn scene(id: &str, name: &str, layers: Vec<SceneLayerView>) -> SceneView {
     SceneView {
         id: id.to_string(),
         name: name.to_string(),
         enabled: true,
         timing: None,
-        cells,
+        layers,
     }
 }
 
@@ -158,12 +163,10 @@ fn only_each_rows_live_cell_is_marked() {
 fn the_gutter_names_each_rows_live_scene() {
     let harness = harness([700.0, 480.0]);
 
-    harness.get_by_label("Group 1: Background (live Aurora)");
-    harness.get_by_label("Group 2: Foreground (live Basalt)");
+    harness.get_by_label("Layer 1 (live Aurora)");
+    harness.get_by_label("Layer 2 (live Basalt)");
     assert!(
-        harness
-            .query_by_label("Group 3: Effects (live Cinder)")
-            .is_none(),
+        harness.query_by_label("Layer 3 (live Cinder)").is_none(),
         "row 2 has no live Scene to name"
     );
     assert_eq!(

@@ -113,7 +113,10 @@ impl HelpTopic {
             }
             Self::Groups => {
                 "Groups contain Modules. Modules within Groups can be rearranged to change \
-                the drawing order. Groups can also be rearranged by dragging their title bar."
+                the drawing order. Groups are stacked into Layers: each Layer can hold one or \
+                more Groups, and the panel's layer outline shows which Groups belong together. \
+                Select several Groups with Ctrl/Cmd- or Shift-click and drag them onto a Scene \
+                cell to copy the whole selection into that Layer."
             }
             Self::Modules => {
                 "Modules are the visuals that render inside a Group. Drag a tile from the \
@@ -166,13 +169,13 @@ impl HelpTopic {
             Self::Scenes => {
                 "Scenes are full snapshots of the app: every Group, Module, Input Link, \
                 Expression, Tween and MIDI device is saved using the same JSON format as a preset. \
-                The grid shows Scenes as columns and Groups as lanes: click a column header to apply \
-                a whole Scene, or a cell to swap just that Group. Auto mode runs through the \
-                enabled Scenes, in order or randomly, switching on musical phrase changes detected \
-                from the bass audio band and crossfading the Groups between Scenes. Each Group \
-                independently waits a random time between the default min and max cell times before \
-                it advances, so Groups change on their own schedule rather than all at once. \
-                Ctrl-drag a grid cell onto another Scene to copy its Group exactly. A Scene JSON can \
+                The grid shows Scenes as columns and Layers as lanes: click a column header to apply \
+                a whole Scene, or a cell to swap that Layer and every Group in it. Auto mode runs \
+                through the enabled Scenes, in order or randomly, switching on musical phrase changes \
+                detected from the bass audio band and crossfading the Layers between Scenes. Each \
+                Layer independently waits a random time between the default min and max cell times \
+                before it advances, so Layers change on their own schedule rather than all at once. \
+                Ctrl-drag a grid cell onto another Scene to copy its Layer exactly. A Scene JSON can \
                 be opened like a preset, and all Scenes can be exported and imported as a playlist JSON."
             }
             Self::LiveOutput => {
@@ -262,16 +265,15 @@ mod tests {
 
     #[test]
     fn help_text_calls_groups_groups() {
-        // The legacy Info View said "layers" and "rows" for what VmodV now
-        // consistently calls Groups. None of that old wording may leak into
-        // the new documentation.
+        // Layers are user-facing terminology now (a Layer holds Groups); the
+        // legacy "row" wording must still never leak into the documentation.
         for topic in HelpTopic::ALL {
             let lower = topic.body().to_ascii_lowercase();
             let words: Vec<&str> = lower
                 .split(|c: char| !c.is_ascii_alphabetic())
                 .filter(|word| !word.is_empty())
                 .collect();
-            for forbidden in ["layer", "layers", "row", "rows"] {
+            for forbidden in ["row", "rows"] {
                 assert!(
                     !words.contains(&forbidden),
                     "{topic:?} still says \"{forbidden}\": {}",

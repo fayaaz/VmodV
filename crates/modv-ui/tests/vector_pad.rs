@@ -19,6 +19,7 @@ const MAX: f64 = 1.0;
 
 fn snapshot() -> EngineSnapshot {
     let group = GroupView {
+        layer: 0,
         id: "group-1".to_string(),
         name: "Effects".to_string(),
         enabled: GROUP_ENABLED,

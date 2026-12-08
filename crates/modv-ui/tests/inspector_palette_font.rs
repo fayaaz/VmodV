@@ -20,6 +20,7 @@ const MODULE_ID: &str = "ball-5678";
 
 fn snapshot() -> EngineSnapshot {
     let group = GroupView {
+        layer: 0,
         id: "group-1".to_string(),
         name: "Effects".to_string(),
         enabled: GROUP_ENABLED,

@@ -8,6 +8,7 @@
 //! the full shell so the missing drag source / drop target / confirmation is a
 //! missing-behaviour failure rather than a reference to a not-yet-existing
 //! payload type.
+use modv_ui::SceneCellGroupView;
 
 use egui::{Modifiers, PointerButton};
 use egui_kittest::Harness;
@@ -17,6 +18,7 @@ use modv_ui::{EngineSnapshot, GroupView, PerformanceView, SceneCellView, SceneVi
 
 fn group(id: &str, name: &str) -> GroupView {
     GroupView {
+        layer: 0,
         id: id.to_string(),
         name: name.to_string(),
         enabled: GROUP_ENABLED,
@@ -36,7 +38,13 @@ fn group(id: &str, name: &str) -> GroupView {
 fn populated(row: usize, names: &[&str]) -> SceneCellView {
     SceneCellView {
         row,
-        module_names: names.iter().map(|name| (*name).to_string()).collect(),
+        groups: names
+            .iter()
+            .map(|name| SceneCellGroupView {
+                name: (*name).to_string(),
+                module_names: vec![(*name).to_string()],
+            })
+            .collect(),
         disabled: false,
     }
 }
@@ -44,7 +52,7 @@ fn populated(row: usize, names: &[&str]) -> SceneCellView {
 fn empty(row: usize) -> SceneCellView {
     SceneCellView {
         row,
-        module_names: Vec::new(),
+        groups: Vec::new(),
         disabled: false,
     }
 }
@@ -58,7 +66,7 @@ fn snapshot() -> EngineSnapshot {
             enabled: true,
             timing: None,
             // Row 0 is occupied (needs confirmation); row 1 is empty (no dialog).
-            cells: vec![populated(0, &["Ball", "Bands"]), empty(1)],
+            layers: vec![populated(0, &["Ball", "Bands"]), empty(1)],
         }],
         scene_rows: vec!["Row A".to_string(), "Row B".to_string()],
         performance: PerformanceView {
@@ -117,7 +125,7 @@ fn group_header(harness: &Harness<'static, UiState>) -> egui::Pos2 {
 fn overwrite_actions(actions: &[modv_ui::UiAction]) -> Vec<&modv_ui::UiAction> {
     actions
         .iter()
-        .filter(|action| action.action == "scenes/setSceneCellGroup")
+        .filter(|action| action.action == "scenes/setSceneCellGroups")
         .collect()
 }
 
@@ -173,7 +181,7 @@ fn confirming_overwrites_the_cell() {
     assert_eq!(overwrites.len(), 1, "one overwrite action: {actions:?}");
     assert_eq!(
         overwrites[0].payload,
-        serde_json::json!({ "sceneId": "scene-a", "rowIndex": 0, "groupId": "group-a" })
+        serde_json::json!({ "sceneId": "scene-a", "rowIndex": 0, "groupIds": ["group-a"] })
     );
 }
 
@@ -201,6 +209,6 @@ fn dragging_a_group_onto_an_empty_cell_overwrites_without_confirmation() {
     );
     assert_eq!(
         overwrites[0].payload,
-        serde_json::json!({ "sceneId": "scene-a", "rowIndex": 1, "groupId": "group-a" })
+        serde_json::json!({ "sceneId": "scene-a", "rowIndex": 1, "groupIds": ["group-a"] })
     );
 }

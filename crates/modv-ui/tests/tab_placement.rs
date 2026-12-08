@@ -34,6 +34,7 @@ fn app() -> Harness<'static, UiState> {
 fn app_with_module() -> Harness<'static, UiState> {
     let snapshot = EngineSnapshot {
         groups: vec![GroupView {
+            layer: 0,
             id: "group-1".to_string(),
             name: "Effects".to_string(),
             enabled: GROUP_ENABLED,

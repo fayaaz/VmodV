@@ -6,12 +6,13 @@
 //! into another Playlist. These tests assert the widgets and the exact
 //! `scenes/*` payloads the next phase must build; they fail today because the
 //! dropdown, naming dialog and copy menu do not exist yet.
+use modv_ui::{SceneCellGroupView, SceneLayerView};
 
 use accesskit::Role;
 use egui::{Modifiers, PointerButton};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use modv_ui::{EngineSnapshot, PlaylistsView, SceneCellView, SceneView, UiAction, UiState};
+use modv_ui::{EngineSnapshot, PlaylistsView, SceneView, UiAction, UiState};
 
 /// Two Playlists (`Default` active, `Chill` inactive) and one Scene so the
 /// full shell has a populated Scenes grid and the copy menu has a header to
@@ -23,9 +24,12 @@ fn snapshot() -> EngineSnapshot {
             name: "Alpha".to_string(),
             enabled: true,
             timing: None,
-            cells: vec![SceneCellView {
+            layers: vec![SceneLayerView {
                 row: 0,
-                module_names: vec!["Bands".to_string()],
+                groups: vec![SceneCellGroupView {
+                    name: "Background".to_string(),
+                    module_names: vec!["Bands".to_string()],
+                }],
                 disabled: false,
             }],
         }],

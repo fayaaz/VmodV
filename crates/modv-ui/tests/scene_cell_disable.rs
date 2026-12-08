@@ -9,6 +9,7 @@
 //!
 //! The disabled decoration is asserted through the pure draw-state helper and
 //! the `scene_grid_row_monitor` golden (row 1 is disabled).
+use modv_ui::SceneCellGroupView;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,9 +34,12 @@ fn snapshot_with(disabled: bool, module_names: Vec<String>) -> EngineSnapshot {
             name: "Lone Chrome".to_string(),
             enabled: true,
             timing: None,
-            cells: vec![SceneCellView {
+            layers: vec![SceneCellView {
                 row: 0,
-                module_names,
+                groups: vec![SceneCellGroupView {
+                    name: "Background".to_string(),
+                    module_names,
+                }],
                 disabled,
             }],
         }],

@@ -2195,6 +2195,9 @@ pub fn group_enabled_indicator(enabled: i64) -> &'static str {
 pub struct GroupView {
     pub id: String,
     pub name: String,
+    /// The layer index the Group belongs to (`sceneRow`), numbered from the
+    /// top of the live stack. Hand-built Groups fall back to their position.
+    pub layer: usize,
     /// The raw engine `enabled` value: `0` not drawn, `1` drawn, `2` drawn but
     /// not to the output canvas.
     pub enabled: i64,
@@ -2401,41 +2404,85 @@ pub struct SceneView {
     /// Per-Scene timing override as `(min, max)` in the performance timing
     /// unit (`performance.timing_unit`), when the Scene sets one.
     pub timing: Option<(f64, f64)>,
-    /// Cells by performance row. A `null` Scene row is represented by an
-    /// empty cell (`module_names` empty).
-    pub cells: Vec<SceneCellView>,
+    /// Cells (layers) in top-to-bottom order.
+    pub layers: Vec<SceneLayerView>,
 }
 
 impl SceneView {
-    /// The cell at `row`, if the Scene defines one.
-    pub fn cell(&self, row: usize) -> Option<&SceneCellView> {
-        self.cells.get(row)
+    /// The layer at `index`, if the Scene defines one.
+    pub fn layer(&self, index: usize) -> Option<&SceneLayerView> {
+        self.layers.get(index)
     }
 }
 
-/// One Scene-grid cell (a Group snapshot).
+/// One Scene-grid cell: every Group saved in one layer.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct SceneCellView {
+pub struct SceneLayerView {
     pub row: usize,
-    pub module_names: Vec<String>,
+    /// The Groups in render order inside the layer.
+    pub groups: Vec<SceneCellGroupView>,
     /// Disabled in performance mode only; a manual Scene/cell apply still
     /// renders it. Persisted in `scenes.json` as `performance.disabledCells`.
     pub disabled: bool,
 }
 
-impl SceneCellView {
+impl SceneLayerView {
     pub fn is_empty(&self) -> bool {
-        self.module_names.is_empty()
+        self.groups.iter().all(SceneCellGroupView::is_empty)
     }
 
+    /// The Layer cell's label: the Group names, not the Module names.
     pub fn label(&self) -> String {
-        match self.module_names.as_slice() {
+        let names: Vec<&str> = self
+            .groups
+            .iter()
+            .map(|group| group.name.as_str())
+            .filter(|name| !name.is_empty())
+            .collect();
+
+        match names.as_slice() {
             [] => "Empty".to_string(),
-            [one] => one.clone(),
+            [one] => (*one).to_string(),
             [first, rest @ ..] => format!("{first} +{}", rest.len()),
         }
     }
+
+    pub fn module_count(&self) -> usize {
+        self.groups
+            .iter()
+            .map(|group| group.module_names.len())
+            .sum()
+    }
+
+    /// Every Module name across the layer's Groups, in draw order.
+    pub fn module_names(&self) -> Vec<String> {
+        self.groups
+            .iter()
+            .flat_map(|group| group.module_names.iter().cloned())
+            .collect()
+    }
+
+    /// The layer's Group names, in draw order.
+    pub fn group_names(&self) -> Vec<String> {
+        self.groups.iter().map(|group| group.name.clone()).collect()
+    }
 }
+
+/// One Group inside a Scene layer cell.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SceneCellGroupView {
+    pub name: String,
+    pub module_names: Vec<String>,
+}
+
+impl SceneCellGroupView {
+    pub fn is_empty(&self) -> bool {
+        self.module_names.is_empty()
+    }
+}
+
+/// Backwards-compatible alias for the old single-Group cell name.
+pub type SceneCellView = SceneLayerView;
 
 /// One registered module definition (Gallery metadata).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -4212,14 +4259,17 @@ mod tests {
     fn group_enabled_is_the_raw_tri_state() {
         // 0 not drawn, 1 drawn, 2 drawn but skipped on the output canvas.
         let off = GroupView {
+            layer: 0,
             enabled: 0,
             ..Default::default()
         };
         let on = GroupView {
+            layer: 0,
             enabled: GROUP_ENABLED,
             ..Default::default()
         };
         let partial = GroupView {
+            layer: 0,
             enabled: GROUP_DRAW_TO_OUTPUT,
             ..Default::default()
         };
@@ -4252,11 +4302,13 @@ mod tests {
     #[test]
     fn inherit_targets_serialise_as_number_and_uuid() {
         let background = GroupView {
+            layer: 0,
             id: "group-bg".to_string(),
             name: "Background".to_string(),
             ..Default::default()
         };
         let effects = GroupView {
+            layer: 0,
             id: "group-fx".to_string(),
             name: "Effects".to_string(),
             ..Default::default()
@@ -4282,10 +4334,12 @@ mod tests {
     #[test]
     fn the_gallery_group_is_not_a_user_group() {
         let gallery = GroupView {
+            layer: 0,
             name: GALLERY_GROUP_NAME.to_string(),
             ..Default::default()
         };
         let user = GroupView {
+            layer: 0,
             name: "Background".to_string(),
             ..Default::default()
         };

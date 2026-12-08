@@ -8,7 +8,8 @@
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use modv_ui::{
-    AudioView, EngineSnapshot, PerformanceView, SceneCellView, SceneView, TimingUnit, UiState,
+    AudioView, EngineSnapshot, PerformanceView, SceneCellGroupView, SceneLayerView, SceneView,
+    TimingUnit, UiState,
 };
 
 fn scene(timing: Option<(f64, f64)>) -> SceneView {
@@ -17,9 +18,12 @@ fn scene(timing: Option<(f64, f64)>) -> SceneView {
         name: "Lone Chrome".to_string(),
         enabled: true,
         timing,
-        cells: vec![SceneCellView {
+        layers: vec![SceneLayerView {
             row: 0,
-            module_names: vec!["Bands".to_string()],
+            groups: vec![SceneCellGroupView {
+                name: "Foreground".to_string(),
+                module_names: vec!["Bands".to_string()],
+            }],
             disabled: false,
         }],
     }

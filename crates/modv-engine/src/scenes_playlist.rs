@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{Map, Value, json};
 
 use crate::preset::SCENES_PLAYLIST_TYPE;
-use crate::scene_rows::normalize_row_names;
+use crate::scene_rows::{assign_scene_row_indexes, normalize_row_names};
 use crate::scene_timing::{normalize_scene_timing_values, normalize_timing_config};
 
 /// The playlist document version (`scenes.js:264`).
@@ -280,33 +280,64 @@ pub fn merge_performance(current: &Value, imported: &Value) -> Value {
     Value::Object(merged)
 }
 
-/// `normalizeScene` (`scenes.js:1603-1631`).
+/// `normalizeScene` (`scenes.js:1603-1631`), migrated to the nested layer
+/// shape.
 ///
-/// A Scene with a `groups` array is already current and is returned as a copy.
-/// The legacy shape (a single `group` plus a flat `layers` array of Modules) is
-/// converted to one Group carrying every layer id. Anything else is `None`.
+/// The canonical document is `layers: [{ groups: [...] }]`:
+///
+/// - A nested `layers` document is returned with every entry normalised to a
+///   layer object and the retired scene-level `groups` key dropped.
+/// - A current flat `groups` document becomes one Group per layer at the
+///   Group's document position.
+/// - The legacy 1.x shape (a single `group` plus a flat `layers` array of
+///   Modules) becomes one layer holding one Group with every module id.
+///
+/// Anything else is `None`.
 pub fn normalize_scene_document(scene: &Value) -> Option<Value> {
+    normalize_scene_document_with_row_names(scene, &[])
+}
+
+/// [`normalize_scene_document`] with the performance grid's legacy `rowNames`.
+///
+/// Only the flat `groups` migration uses the names: a named row pins its Group
+/// to that layer, so a Scene saved with its Groups out of row order keeps its
+/// look. `rowNames` is not written into the document.
+pub fn normalize_scene_document_with_row_names(
+    scene: &Value,
+    row_names: &[String],
+) -> Option<Value> {
     if !scene.is_object() {
         return None;
     }
 
     let id = scene.get("id").filter(|id| is_truthy(id))?.clone();
 
-    if scene.get("groups").is_some_and(Value::is_array) {
-        return Some(scene.clone());
+    if let Some(layers) = scene.get("layers").and_then(Value::as_array)
+        && (layers
+            .iter()
+            .any(|layer| layer.get("groups").is_some_and(Value::is_array))
+            || (layers.is_empty() && scene.get("group").is_none()))
+    {
+        let mut normalized = scene.as_object().cloned().unwrap_or_default();
+        normalized.remove("groups");
+        normalized.insert(
+            "layers".to_string(),
+            Value::Array(layers.iter().map(normalize_layer).collect()),
+        );
+        return Some(Value::Object(normalized));
     }
 
-    let layers = scene.get("layers").and_then(Value::as_array)?;
-
-    let mut modules = Map::new();
-
-    for layer in layers {
-        if let Some(layer_id) = layer.get("$id").filter(|id| is_truthy(id))
-            && let Some(layer_id) = layer_id.as_str()
-        {
-            modules.insert(layer_id.to_string(), layer.clone());
-        }
+    if let Some(groups) = scene.get("groups").and_then(Value::as_array) {
+        let mut normalized = scene.as_object().cloned().unwrap_or_default();
+        normalized.remove("groups");
+        normalized.insert(
+            "layers".to_string(),
+            Value::Array(flat_groups_to_layers(groups, row_names)),
+        );
+        return Some(Value::Object(normalized));
     }
+
+    let modules = legacy_module_layers(scene)?;
 
     let mut group = scene
         .get("group")
@@ -329,12 +360,67 @@ pub fn normalize_scene_document(scene: &Value) -> Option<Value> {
         scene.get("name").cloned().unwrap_or(Value::Null),
     );
     normalized.insert(
-        "groups".to_string(),
-        Value::Array(vec![Value::Object(group)]),
+        "layers".to_string(),
+        Value::Array(vec![json!({ "groups": [Value::Object(group)] })]),
     );
     normalized.insert("modules".to_string(), Value::Object(modules));
 
     Some(Value::Object(normalized))
+}
+
+/// One layer object: its `groups` array (defaulted/emptied) plus any other
+/// keys the document carried, so a future layer field is not silently lost.
+fn normalize_layer(layer: &Value) -> Value {
+    let mut object = layer.as_object().cloned().unwrap_or_default();
+    let groups = match object.get("groups") {
+        Some(Value::Array(groups)) => Value::Array(groups.clone()),
+        _ => json!([]),
+    };
+    object.insert("groups".to_string(), groups);
+    Value::Object(object)
+}
+
+/// Wrap each flat Group in its own layer, honouring legacy named rows.
+fn flat_groups_to_layers(groups: &[Value], row_names: &[String]) -> Vec<Value> {
+    let indexes = assign_scene_row_indexes(groups, row_names);
+    let layer_count = indexes
+        .iter()
+        .flatten()
+        .copied()
+        .max()
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let mut layers: Vec<Vec<Value>> = vec![Vec::new(); layer_count];
+
+    for (group, index) in groups.iter().zip(indexes) {
+        let Some(layer) = index.and_then(|index| layers.get_mut(index)) else {
+            continue;
+        };
+        if !group.is_null() {
+            layer.push(group.clone());
+        }
+    }
+
+    layers
+        .into_iter()
+        .map(|groups| json!({ "groups": groups }))
+        .collect()
+}
+
+/// The legacy 1.x `layers` array of Modules, keyed by `$id`.
+fn legacy_module_layers(scene: &Value) -> Option<Map<String, Value>> {
+    let layers = scene.get("layers").and_then(Value::as_array)?;
+    let mut modules = Map::new();
+
+    for layer in layers {
+        if let Some(layer_id) = layer.get("$id").filter(|id| is_truthy(id))
+            && let Some(layer_id) = layer_id.as_str()
+        {
+            modules.insert(layer_id.to_string(), layer.clone());
+        }
+    }
+
+    Some(modules)
 }
 
 /// A JS `!!` test for the values a Scene id can take.
@@ -422,7 +508,9 @@ pub fn import_playlist_with(
             candidate["id"] = json!(generate_scene_id());
         }
 
-        let Some(mut normalized) = normalize_scene_document(&candidate) else {
+        let row_names = normalize_row_names(performance_for_timing.get("rowNames"));
+        let Some(mut normalized) = normalize_scene_document_with_row_names(&candidate, &row_names)
+        else {
             skipped += 1;
             continue;
         };
@@ -723,10 +811,15 @@ mod tests {
     // ————————————————— normalizeScene —————————————————
 
     #[test]
-    fn normalize_scene_document_keeps_a_current_document() {
-        // scenes.js:1608-1610
+    fn normalize_scene_document_migrates_a_flat_document_to_layers() {
+        // scenes.js:1608-1610; the flat `groups` shape becomes one layer per
+        // Group and the retired key is dropped.
         let value = scene("a", "Scene A");
-        assert_eq!(normalize_scene_document(&value), Some(value));
+        let normalized = normalize_scene_document(&value).unwrap();
+
+        assert!(normalized.get("groups").is_none());
+        assert_eq!(normalized["layers"].as_array().unwrap().len(), 1);
+        assert_eq!(normalized["layers"][0]["groups"], value["groups"]);
     }
 
     #[test]
@@ -745,9 +838,16 @@ mod tests {
 
         let normalized = normalize_scene_document(&legacy).unwrap();
         assert_eq!(normalized["id"], json!("legacy"));
-        assert_eq!(normalized["groups"][0]["name"], json!("Legacy Scene"));
-        assert_eq!(normalized["groups"][0]["modules"], json!(["m1", "m2"]));
-        assert_eq!(normalized["groups"][0]["alpha"], json!(0.5));
+        assert_eq!(normalized["layers"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            normalized["layers"][0]["groups"][0]["name"],
+            json!("Legacy Scene")
+        );
+        assert_eq!(
+            normalized["layers"][0]["groups"][0]["modules"],
+            json!(["m1", "m2"])
+        );
+        assert_eq!(normalized["layers"][0]["groups"][0]["alpha"], json!(0.5));
         assert!(normalized["modules"].get("m1").is_some());
         assert!(normalized["modules"].get("m2").is_some());
     }
@@ -925,7 +1025,10 @@ mod tests {
 
         import_playlist(&mut current, &playlist, ImportMode::Merge).unwrap();
 
-        assert_eq!(current[0]["groups"][0]["modules"], json!(["m1"]));
+        assert_eq!(
+            current[0]["layers"][0]["groups"][0]["modules"],
+            json!(["m1"])
+        );
         assert!(current[0]["modules"].get("m1").is_some());
     }
 
@@ -1028,12 +1131,116 @@ mod tests {
         {
             assert_eq!(before["id"], after["id"]);
             assert_eq!(before["name"], after["name"]);
-            assert_eq!(before["groups"], after["groups"]);
+            // The flat scene fixture round-trips through the nested migration.
+            assert_eq!(before["groups"], after["layers"][0]["groups"]);
             assert_eq!(before["modules"], after["modules"]);
             assert_eq!(before["inputs"], after["inputs"]);
             assert_eq!(before["expressions"], after["expressions"]);
             assert_eq!(before["tweens"], after["tweens"]);
         }
+    }
+
+    // ————————————————— nested layers —————————————————
+
+    fn layer_names(scene: &Value, layer: usize) -> Vec<String> {
+        scene["layers"][layer]["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|group| group["name"].as_str())
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn normalizing_flat_groups_writes_one_group_per_layer() {
+        let flat = json!({
+            "id": "s",
+            "name": "Scene",
+            "groups": [
+                {"id": "g0", "name": "Background"},
+                {"id": "g1", "name": "Effects"}
+            ],
+            "modules": {}
+        });
+
+        let scene = normalize_scene_document(&flat).expect("normalised");
+
+        assert!(scene.get("groups").is_none(), "the flat key is retired");
+        assert_eq!(scene["layers"].as_array().unwrap().len(), 2);
+        assert_eq!(layer_names(&scene, 0), vec!["Background"]);
+        assert_eq!(layer_names(&scene, 1), vec!["Effects"]);
+        assert_eq!(scene["layers"][0]["groups"][0]["id"], json!("g0"));
+    }
+
+    #[test]
+    fn normalizing_flat_groups_places_named_rows_on_their_layers() {
+        let flat = json!({
+            "id": "s",
+            "name": "Scene",
+            "groups": [
+                {"id": "bg", "name": "Background"},
+                {"id": "fx", "name": "Effects"}
+            ]
+        });
+
+        let scene = normalize_scene_document_with_row_names(
+            &flat,
+            &["Effects".to_string(), "Background".to_string()],
+        )
+        .expect("normalised");
+
+        assert_eq!(scene["layers"].as_array().unwrap().len(), 2);
+        assert_eq!(layer_names(&scene, 0), vec!["Effects"]);
+        assert_eq!(layer_names(&scene, 1), vec!["Background"]);
+    }
+
+    #[test]
+    fn normalizing_a_nested_scene_preserves_layers_and_empty_layers() {
+        let nested = json!({
+            "id": "s",
+            "name": "Scene",
+            "layers": [
+                {"groups": [{"id": "a", "name": "Top"}]},
+                {"groups": []},
+                {"groups": [
+                    {"id": "b", "name": "Mid"},
+                    {"id": "c", "name": "Bottom"}
+                ]}
+            ],
+            "groups": [{"id": "stale", "name": "Stale"}]
+        });
+
+        let scene = normalize_scene_document(&nested).expect("normalised");
+
+        assert!(scene.get("groups").is_none(), "stale flat key is dropped");
+        assert_eq!(scene["layers"].as_array().unwrap().len(), 3);
+        assert_eq!(layer_names(&scene, 0), vec!["Top"]);
+        assert!(layer_names(&scene, 1).is_empty());
+        assert_eq!(layer_names(&scene, 2), vec!["Mid", "Bottom"]);
+    }
+
+    #[test]
+    fn normalizing_legacy_group_and_module_layers_writes_one_layer_one_group() {
+        let legacy = json!({
+            "id": "s",
+            "name": "Legacy",
+            "group": {"id": "g", "name": "Group"},
+            "layers": [
+                {"$id": "m1", "name": "Bloom"},
+                {"$id": "m2", "name": "Blur"}
+            ]
+        });
+
+        let scene = normalize_scene_document(&legacy).expect("normalised");
+
+        assert_eq!(scene["layers"].as_array().unwrap().len(), 1);
+        assert_eq!(layer_names(&scene, 0), vec!["Legacy"]);
+        assert_eq!(
+            scene["layers"][0]["groups"][0]["modules"],
+            json!(["m1", "m2"])
+        );
+        assert_eq!(scene["modules"]["m1"]["name"], json!("Bloom"));
     }
 
     #[test]

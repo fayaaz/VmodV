@@ -14,7 +14,9 @@
 use egui::{Pos2, Rect, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use modv_ui::{EngineSnapshot, PerformanceView, SceneCellView, SceneView, UiState};
+use modv_ui::{
+    EngineSnapshot, PerformanceView, SceneCellGroupView, SceneCellView, SceneView, UiState,
+};
 
 const ROW_NAMES: [&str; 5] = ["WEBCAM", "Background", "Foreground", "Effects", "Master"];
 
@@ -37,7 +39,13 @@ const EPSILON: f32 = 0.1;
 fn populated(row: usize, names: &[&str], disabled: bool) -> SceneCellView {
     SceneCellView {
         row,
-        module_names: names.iter().map(|name| (*name).to_string()).collect(),
+        groups: names
+            .iter()
+            .map(|name| SceneCellGroupView {
+                name: (*name).to_string(),
+                module_names: vec![(*name).to_string()],
+            })
+            .collect(),
         disabled,
     }
 }
@@ -45,18 +53,23 @@ fn populated(row: usize, names: &[&str], disabled: bool) -> SceneCellView {
 fn empty(row: usize) -> SceneCellView {
     SceneCellView {
         row,
-        module_names: Vec::new(),
+        groups: Vec::new(),
         disabled: false,
     }
 }
 
-fn scene(id: &str, name: &str, timing: Option<(f64, f64)>, cells: Vec<SceneCellView>) -> SceneView {
+fn scene(
+    id: &str,
+    name: &str,
+    timing: Option<(f64, f64)>,
+    layers: Vec<SceneCellView>,
+) -> SceneView {
     SceneView {
         id: id.to_string(),
         name: name.to_string(),
         enabled: true,
         timing,
-        cells,
+        layers,
     }
 }
 
@@ -148,12 +161,7 @@ fn cell_rect(harness: &Harness<'_, UiState>, scene: &str, row: usize) -> Rect {
 }
 
 fn layer_rect(harness: &Harness<'_, UiState>, row: usize) -> Rect {
-    harness
-        .get_by_label(&format!(
-            "Group {row}: {}",
-            ROW_NAMES[row.saturating_sub(1)]
-        ))
-        .rect()
+    harness.get_by_label(&format!("Layer {row}")).rect()
 }
 
 fn assert_close(actual: f32, expected: f32, what: &str) {
@@ -184,7 +192,7 @@ fn every_row_has_one_fixed_pitch_in_the_gutter_and_every_scene_column() {
     // in the accessibility tree, but keeping them visible makes failures read
     // as layout errors rather than culling.
     let harness = harness([640.0, 620.0]);
-    let layers_header = harness.get_by_label("Groups").rect();
+    let layers_header = harness.get_by_label("Layers").rect();
 
     let mut previous: Option<(f32, Vec<f32>)> = None;
     let mut column_lefts: Vec<f32> = Vec::new();

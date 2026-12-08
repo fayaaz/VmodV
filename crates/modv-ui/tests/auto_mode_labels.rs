@@ -3,10 +3,11 @@
 //! The header button reads "Start Auto mode" when stopped and "Stop Auto
 //! mode" while running, and the running chip reads "AUTO MODE". The legacy
 //! performance labels must not appear anywhere in the shell.
+use modv_ui::{SceneCellGroupView, SceneLayerView};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use modv_ui::{EngineSnapshot, SceneCellView, SceneView, UiState};
+use modv_ui::{EngineSnapshot, SceneView, UiState};
 
 fn snapshot(enabled: bool) -> EngineSnapshot {
     let mut snapshot = EngineSnapshot::default();
@@ -16,9 +17,12 @@ fn snapshot(enabled: bool) -> EngineSnapshot {
         name: "Lone Chrome".to_string(),
         enabled: true,
         timing: Some((8.0, 16.0)),
-        cells: vec![SceneCellView {
+        layers: vec![SceneLayerView {
             row: 0,
-            module_names: vec!["Bands".to_string()],
+            groups: vec![SceneCellGroupView {
+                name: "Background".to_string(),
+                module_names: vec!["Bands".to_string()],
+            }],
             disabled: false,
         }],
     });

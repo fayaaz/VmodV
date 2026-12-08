@@ -278,7 +278,7 @@ fn live_state_capture_and_save_current_as_scene_work_over_the_socket() {
         "the live rows are captured: {captured}"
     );
     assert_eq!(
-        captured["scene"]["groups"][0]["id"],
+        captured["scene"]["layers"][0]["groups"][0]["id"],
         json!(live_id),
         "the captured Scene holds the live Group: {captured}"
     );

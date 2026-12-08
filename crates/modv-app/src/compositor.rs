@@ -4468,9 +4468,8 @@ impl Compositor {
     /// This is the engine side of the renderer's
     /// `window.engine.requestScenePreview({ sceneId, rowIndex, width, height })`
     /// (WS-8 / WS-14): `scene` is the Scene document the caller resolved from
-    /// the store, `row_names` the current grid row mapping, and `revision` the
-    /// store's Scene-list revision (bumped by any Scene mutation). The live
-    /// Groups and Modules are never touched.
+    /// the store and `revision` the store's Scene-list revision (bumped by any
+    /// Scene mutation). The live Groups and Modules are never touched.
     ///
     /// The cell's single Group renders through a private [`Compositor`] at the
     /// requested size (clamped to 480 per edge), so every module kind and the
@@ -4484,7 +4483,6 @@ impl Compositor {
     pub fn render_scene_preview(
         &mut self,
         scene: &Value,
-        row_names: &[String],
         scene_id: &str,
         row_index: usize,
         width: u32,
@@ -4498,9 +4496,7 @@ impl Compositor {
         let previews = self
             .scene_previews
             .get_or_insert_with(|| ScenePreviews::new(&device, &queue, registry));
-        previews.render(
-            scene, row_names, scene_id, row_index, width, height, revision, &frame,
-        )
+        previews.render(scene, scene_id, row_index, width, height, revision, &frame)
     }
 
     /// [`Self::render_scene_preview`] without waiting for the read-back map.
@@ -4509,7 +4505,6 @@ impl Compositor {
     pub(crate) fn render_scene_preview_pending(
         &mut self,
         scene: &Value,
-        row_names: &[String],
         scene_id: &str,
         row_index: usize,
         width: u32,
@@ -4523,9 +4518,7 @@ impl Compositor {
         let previews = self
             .scene_previews
             .get_or_insert_with(|| ScenePreviews::new(&device, &queue, registry));
-        previews.render_pending(
-            scene, row_names, scene_id, row_index, width, height, revision, &frame,
-        )
+        previews.render_pending(scene, scene_id, row_index, width, height, revision, &frame)
     }
 
     /// The Scene hover-preview cache (tests/diagnostics).
@@ -5724,8 +5717,8 @@ void main() { gl_FragColor = vec4(0.25, 0.5, 0.75, 1.0); }
                 let transition = store.row_transition(row)?;
                 Some(RowFadeInfo {
                     row,
-                    group_id: transition.group_id.clone(),
-                    ghost_group_id: transition.ghost_group_id.clone(),
+                    group_id: transition.group_ids[0].clone(),
+                    ghost_group_id: transition.ghost_group_ids[0].clone(),
                     from_alpha: transition.from_alpha,
                     target_alpha: transition.target_alpha,
                     progress: transition.progress(),

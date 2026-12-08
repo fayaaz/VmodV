@@ -1041,6 +1041,10 @@ impl Store {
             "scenes/exportPlaylist" => Ok(self.export_playlist_action()),
             "scenes/removeScene" => self.remove_scene_action(params),
             "scenes/setRowNames" => self.set_row_names(params),
+            "scenes/setSceneCellGroups" => self.set_scene_cell_groups(params),
+            "scenes/addLayer" => self.add_layer(),
+            "scenes/removeLayer" => self.remove_layer(params),
+            "scenes/moveLayer" => self.move_layer(params),
             "scenes/applyGroupKeyToRow" => self.apply_group_key_to_row(params),
             "scenes/setCellEnabled" => self.set_cell_enabled(params),
             "scenes/updatePerformance" => self.update_performance_action(params),
@@ -1089,8 +1093,10 @@ impl Store {
                         json!({
                             "sceneId": scene_id,
                             "rowIndex": row,
-                            "groupId": outcome.group_id,
-                            "ghostGroupId": outcome.ghost_group_id,
+                            "groupId": outcome.group_ids.first(),
+                            "groupIds": outcome.group_ids,
+                            "ghostGroupId": outcome.ghost_group_ids.first(),
+                            "ghostGroupIds": outcome.ghost_group_ids,
                         })
                     })
                     .unwrap_or(Value::Null))

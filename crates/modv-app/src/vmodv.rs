@@ -32,9 +32,9 @@ use modv_ui::{
     MediaSnapshot, MediaSourceView, MidiDeviceView, MidiSnapshot, ModuleMetaView, ModuleView,
     PerformanceView, PlaylistsView, PluginInfoView, PluginPropView, PluginView, PreviewRequest,
     PreviewTexture, ProjectView, PropComponentView, PropEnumMember, PropView, RowMonitorView,
-    SceneCellView, SceneView, SidePanelTab, TextureSourceView, TweenView, UiAction, UiCommand,
-    UiState, VideoSourceProblemView, VideoTransportAction, VideoTransportView, gallery_preview_key,
-    scene_preview_key,
+    SceneCellGroupView, SceneLayerView, SceneView, SidePanelTab, TextureSourceView, TweenView,
+    UiAction, UiCommand, UiState, VideoSourceProblemView, VideoTransportAction, VideoTransportView,
+    gallery_preview_key, scene_preview_key,
 };
 use serde_json::Value;
 use winit::application::ApplicationHandler;
@@ -1427,8 +1427,8 @@ impl VmodvApp {
                 .values()
                 .map(|transition| RowFadeInfo {
                     row: transition.row,
-                    group_id: transition.group_id.clone(),
-                    ghost_group_id: transition.ghost_group_id.clone(),
+                    group_id: transition.group_ids[0].clone(),
+                    ghost_group_id: transition.ghost_group_ids[0].clone(),
                     from_alpha: transition.from_alpha,
                     target_alpha: transition.target_alpha,
                     progress: transition.progress(),
@@ -3158,7 +3158,7 @@ impl VmodvApp {
                 scene_id,
                 row_index,
             } => {
-                let Some((scene, row_names)) = self.store.scene_preview_document(&scene_id) else {
+                let Some(scene) = self.store.scene_preview_document(&scene_id) else {
                     self.record_preview_error(&key, "the Scene is no longer in the store");
                     return;
                 };
@@ -3168,7 +3168,6 @@ impl VmodvApp {
                     kind: crate::preview_worker::PreviewJobKind::Scene {
                         registry: self.store.registry_arc(),
                         scene,
-                        row_names,
                         scene_id,
                         row_index,
                         width,
@@ -3533,7 +3532,12 @@ impl VmodvApp {
             })
             .collect();
 
-        let groups = state.groups.iter().map(group_view).collect();
+        let groups = state
+            .groups
+            .iter()
+            .enumerate()
+            .map(|(index, group)| group_view(group, index))
+            .collect();
 
         let registered = registered_modules(&registry);
         let scenes_state = self.store.scenes_state();
@@ -3541,7 +3545,6 @@ impl VmodvApp {
         let disabled_cells = modv_engine::scene_rows::normalize_disabled_cells_for_scenes(
             scenes_state.performance.get("disabledCells"),
             &scenes_state.scenes,
-            &row_names,
         );
         let mut performance = performance_view(
             &scenes_state.performance,
@@ -4618,10 +4621,11 @@ fn live_row_groups(state: &modv_engine::engine_state::EngineState) -> Vec<(usize
     rows
 }
 
-fn group_view(group: &Group) -> GroupView {
+fn group_view(group: &Group, layer: usize) -> GroupView {
     GroupView {
         id: group.id.clone(),
         name: group.name.clone(),
+        layer: group.scene_row.unwrap_or(layer),
         // Keep the raw tri-state: 0 off, 1 drawn, 2 drawn but not to the
         // output canvas. The UI decides how to render 2.
         enabled: group.enabled,
@@ -4681,7 +4685,7 @@ fn registered_modules(registry: &crate::module_registry::ModuleRegistry) -> Vec<
 fn scene_view(
     scene: &Value,
     index: usize,
-    row_names: &[String],
+    _row_names: &[String],
     disabled_cells: &std::collections::BTreeMap<String, Vec<usize>>,
     timing_fallback: (f64, f64),
 ) -> SceneView {
@@ -4696,9 +4700,6 @@ fn scene_view(
         .map(str::to_string)
         .unwrap_or_else(|| format!("Scene {}", index + 1));
     let enabled = scene.get("enabled").map(js_truthy).unwrap_or(true);
-    // An override carries its own minimum *and* maximum (in the active timing
-    // unit); the old view exposed only `maxSeconds`, so the Scenes dialog
-    // opened with the minimum replaced by the maximum.
     let timing = if scene
         .get("timingOverride")
         .and_then(Value::as_bool)
@@ -4716,61 +4717,71 @@ fn scene_view(
     } else {
         None
     };
+
     let module_names = scene.get("modules").and_then(Value::as_object);
-    let groups = scene.get("groups").and_then(Value::as_array);
-    let row_indexes =
-        groups.map(|groups| modv_engine::scene_rows::assign_scene_row_indexes(groups, row_names));
-    let mut cells: Vec<SceneCellView> = if row_names.iter().any(|name| !name.is_empty()) {
-        vec![SceneCellView::default(); row_names.len()]
-    } else {
-        Vec::new()
-    };
-    if let Some(groups) = groups {
-        for (document_row, group) in groups.iter().enumerate() {
-            if group.is_null() {
-                continue;
-            }
-            let row = row_indexes
-                .as_ref()
-                .and_then(|indexes| indexes.get(document_row))
-                .copied()
-                .flatten()
-                .unwrap_or(document_row);
-            let names = group
-                .get("modules")
-                .and_then(Value::as_array)
-                .map(|ids| {
-                    ids.iter()
-                        .filter_map(|id| {
-                            let id = id.as_str()?;
-                            module_names?
-                                .get(id)?
-                                .get("$moduleName")?
-                                .as_str()
-                                .map(str::to_string)
+    let layers = scene
+        .get("layers")
+        .and_then(Value::as_array)
+        .map(|layers| {
+            layers
+                .iter()
+                .enumerate()
+                .map(|(row, layer)| {
+                    let groups = layer
+                        .get("groups")
+                        .and_then(Value::as_array)
+                        .map(|groups| {
+                            groups
+                                .iter()
+                                .map(|group| {
+                                    let names = group
+                                        .get("modules")
+                                        .and_then(Value::as_array)
+                                        .map(|ids| {
+                                            ids.iter()
+                                                .filter_map(|id| {
+                                                    let id = id.as_str()?;
+                                                    module_names?
+                                                        .get(id)?
+                                                        .get("$moduleName")?
+                                                        .as_str()
+                                                        .map(str::to_string)
+                                                })
+                                                .collect()
+                                        })
+                                        .unwrap_or_default();
+                                    SceneCellGroupView {
+                                        name: group
+                                            .get("name")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or_default()
+                                            .to_string(),
+                                        module_names: names,
+                                    }
+                                })
+                                .collect()
                         })
-                        .collect()
+                        .unwrap_or_default();
+                    SceneLayerView {
+                        row,
+                        groups,
+                        disabled: modv_engine::scene_rows::is_scene_cell_disabled(
+                            disabled_cells,
+                            &id,
+                            row,
+                        ),
+                    }
                 })
-                .unwrap_or_default();
-            if cells.len() <= row {
-                cells.resize(row + 1, SceneCellView::default());
-            }
-            cells[row] = SceneCellView {
-                row,
-                module_names: names,
-                disabled: modv_engine::scene_rows::is_scene_cell_disabled(disabled_cells, &id, row),
-            };
-        }
-    }
-    for (row, cell) in cells.iter_mut().enumerate() {
-        cell.row = row;
-    }
+                .collect()
+        })
+        .unwrap_or_default();
+
     SceneView {
         id,
         name,
         enabled,
         timing,
-        cells,
+        layers,
     }
 }
 
@@ -5829,7 +5840,7 @@ module.exports = {
     }
 
     #[test]
-    fn scene_views_flatten_group_module_names_and_null_holes() {
+    fn scene_views_expose_layers_with_group_names_and_empty_layers() {
         let scene = serde_json::json!({
             "id": "s1",
             "name": "Test Scene",
@@ -5837,10 +5848,10 @@ module.exports = {
             "timingOverride": true,
             "minSeconds": 4,
             "maxSeconds": 12,
-            "groups": [
-                {"modules": ["m1", "m2"]},
-                null,
-                {"modules": []}
+            "layers": [
+                {"groups": [{"name": "Top", "modules": ["m1", "m2"]}]},
+                {"groups": []},
+                {"groups": [{"name": "Empty", "modules": []}]}
             ],
             "modules": {
                 "m1": {"$moduleName": "Bands"},
@@ -5862,65 +5873,50 @@ module.exports = {
             Some((4.0, 12.0)),
             "the override exposes its own minimum, not the maximum twice"
         );
-        assert_eq!(view.cells.len(), 3);
-        assert_eq!(view.cells[0].module_names, vec!["Bands", "Bars"]);
-        // serde_json cannot represent a "hole" here; the null group has no
-        // modules key and becomes an empty cell, which is the same UI state.
-        assert!(view.cells[1].is_empty());
-        assert!(view.cells[2].is_empty());
+        assert_eq!(view.layers.len(), 3);
+        assert_eq!(view.layers[0].groups.len(), 1);
+        assert_eq!(view.layers[0].groups[0].module_names, vec!["Bands", "Bars"]);
+        assert_eq!(view.layers[0].label(), "Top");
+        assert!(view.layers[1].is_empty());
+        assert!(view.layers[2].is_empty());
+        assert_eq!(view.layers[2].label(), "Empty");
     }
 
     #[test]
-    fn scene_view_places_cells_on_their_named_rows() {
-        // User repro: `rowNames` is ["WEBCAM","Background","Foreground",
-        // "Effects",""], while "Mycelium Bloom" stores only three positional
-        // Groups (Background, Foreground, Effects) with no WEBCAM hole. The
-        // snapshot must resolve each Group to its named row; mapping by
-        // document position drew Background in the WEBCAM cell and made the
-        // grid hover a row the Scene cannot preview.
+    fn scene_view_exposes_multi_group_layer_labels_and_disabled_cells() {
         let scene = serde_json::json!({
             "id": "s1",
             "name": "Mycelium Bloom",
             "enabled": 1,
-            "groups": [
-                {"name": "Background", "modules": ["m-bg"]},
-                {"name": "Foreground", "modules": []},
-                {"name": "Effects", "modules": ["m-fx"]}
+            "layers": [
+                {"groups": [{"name": "Background", "modules": ["m-bg"]}]},
+                {"groups": []},
+                {"groups": [
+                    {"name": "Foreground", "modules": []},
+                    {"name": "Glow", "modules": ["m-fx"]}
+                ]}
             ],
             "modules": {
                 "m-bg": {"$moduleName": "Bands"},
                 "m-fx": {"$moduleName": "Ball"}
             }
         });
-        let row_names = vec![
-            "WEBCAM".to_string(),
-            "Background".to_string(),
-            "Foreground".to_string(),
-            "Effects".to_string(),
-            "".to_string(),
-        ];
 
         let mut disabled = std::collections::BTreeMap::new();
-        disabled.insert("s1".to_string(), vec![3]);
-        let view = scene_view(&scene, 0, &row_names, &disabled, (8.0, 24.0));
+        disabled.insert("s1".to_string(), vec![2]);
+        let view = scene_view(&scene, 0, &[], &disabled, (8.0, 24.0));
 
-        assert_eq!(view.cells.len(), 5, "one cell per named row");
+        assert_eq!(view.layers.len(), 3);
+        assert_eq!(view.layers[0].label(), "Background");
+        assert!(view.layers[1].is_empty());
+        assert_eq!(view.layers[2].label(), "Foreground +1");
+        assert_eq!(view.layers[2].groups.len(), 2);
+        assert_eq!(view.layers[2].groups[1].module_names, vec!["Ball"]);
+        assert_eq!(view.layers[2].module_count(), 1);
         assert!(
-            view.cells[0].is_empty(),
-            "WEBCAM has no Group; Background must not be drawn in its cell"
+            view.layers[2].disabled,
+            "the saved per-cell flag is exposed"
         );
-        assert_eq!(view.cells[1].module_names, vec!["Bands"]);
-        assert_eq!(view.cells[1].row, 1);
-        assert!(!view.cells[1].disabled);
-        assert!(
-            view.cells[2].is_empty(),
-            "the Foreground Group has no modules"
-        );
-        assert_eq!(view.cells[2].row, 2);
-        assert_eq!(view.cells[3].module_names, vec!["Ball"]);
-        assert_eq!(view.cells[3].row, 3);
-        assert!(view.cells[3].disabled, "the saved per-cell flag is exposed");
-        assert!(view.cells[4].is_empty());
     }
 
     #[test]
@@ -6539,7 +6535,7 @@ module.exports = {
             "compositeOperationInputId": "group-blend"
         }))
         .expect("group JSON");
-        let view = group_view(&group);
+        let view = group_view(&group, 0);
         assert_eq!(view.alpha_input_id.as_deref(), Some("group-alpha"));
         assert_eq!(
             view.composite_operation_input_id.as_deref(),
@@ -6566,7 +6562,7 @@ module.exports = {
             "compositeOperation": "normal",
         }))
         .expect("group JSON");
-        let view = group_view(&partial);
+        let view = group_view(&partial, 0);
         assert_eq!(view.enabled, 2);
         assert!(view.is_drawn());
         assert!(!view.draws_to_output());
@@ -6589,7 +6585,7 @@ module.exports = {
             "compositeOperation": "normal",
         }))
         .expect("group JSON");
-        let view = group_view(&previous);
+        let view = group_view(&previous, 0);
         assert_eq!(view.enabled, 1);
         assert!(view.draws_to_output());
         assert_eq!(view.inherit_from, InheritTarget::Previous);
@@ -6620,7 +6616,7 @@ module.exports = {
         }))
         .expect("group JSON");
         assert_eq!(
-            group_view(&composed).inherit_from,
+            group_view(&composed, 0).inherit_from,
             InheritTarget::Composition
         );
     }
@@ -6706,7 +6702,7 @@ module.exports = {
         let group_id = group["id"].as_str().expect("id").to_string();
 
         let state_group = store.state().find_group(&group_id).expect("group");
-        let view = group_view(state_group);
+        let view = group_view(state_group, 0);
         let alpha = view.alpha_input_id.expect("alpha input id stamped");
         let blend = view
             .composite_operation_input_id

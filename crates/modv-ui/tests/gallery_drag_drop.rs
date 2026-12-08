@@ -27,6 +27,7 @@ fn meta(name: &str) -> ModuleMetaView {
 
 fn group(id: &str, name: &str) -> GroupView {
     GroupView {
+        layer: 0,
         id: id.to_string(),
         name: name.to_string(),
         enabled: GROUP_ENABLED,

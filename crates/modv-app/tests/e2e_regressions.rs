@@ -126,11 +126,11 @@ fn live_module_names(state: &Value, group: &Value) -> Vec<String> {
 }
 
 fn cell_module_names(scene_doc: &Value, row: usize) -> Vec<String> {
-    let cell = scene_doc["groups"][row].clone();
-    cell["modules"]
+    scene_doc["layers"][row]["groups"]
         .as_array()
         .into_iter()
         .flatten()
+        .flat_map(|group| group["modules"].as_array().into_iter().flatten())
         .filter_map(Value::as_str)
         .map(|id| {
             scene_doc["modules"][id]["$moduleName"]

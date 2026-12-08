@@ -28,9 +28,69 @@ use serde_json::{Map, Value, json};
 
 use crate::inputs::{data_type_input_keys, source_uses_tween_descriptor};
 use crate::scene_rows::{
-    get_row_group, get_row_group_index, get_row_name_index, is_row_cell_empty,
+    get_layer_groups, get_scene_layers, has_nested_layers, is_layer_cell_empty,
 };
 use crate::scenes_playlist::normalize_scene_document;
+
+/// Clone a Scene's layer objects, reading an un-migrated flat `groups`
+/// document as one Group per layer (a `null` slot becomes an empty layer).
+fn scene_layer_values(scene: &Value) -> Vec<Value> {
+    if has_nested_layers(scene) {
+        return get_scene_layers(scene)
+            .iter()
+            .map(|layer| {
+                let mut object = layer.as_object().cloned().unwrap_or_default();
+                let groups = match object.get("groups") {
+                    Some(Value::Array(groups)) => Value::Array(groups.clone()),
+                    _ => json!([]),
+                };
+                object.insert("groups".to_string(), groups);
+                Value::Object(object)
+            })
+            .collect();
+    }
+
+    scene
+        .get("groups")
+        .and_then(Value::as_array)
+        .map(|groups| {
+            groups
+                .iter()
+                .map(|group| {
+                    if group.is_null() {
+                        json!({ "groups": [] })
+                    } else {
+                        json!({ "groups": [group] })
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Grow `layers` so `layer_index` exists, appending empty layers.
+fn ensure_layer(layers: &mut Vec<Value>, layer_index: usize) {
+    while layers.len() <= layer_index {
+        layers.push(json!({ "groups": [] }));
+    }
+}
+
+/// The Groups inside one cloned layer object.
+fn layer_group_values(layer: &Value) -> &[Value] {
+    layer
+        .get("groups")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+}
+
+/// Every Group across cloned layers, flattened.
+fn all_group_values(layers: &[Value]) -> Vec<&Value> {
+    layers
+        .iter()
+        .flat_map(|layer| layer_group_values(layer).iter())
+        .collect()
+}
 
 /// `getModuleIds` (`scene-cell.js:7-19`).
 fn get_module_ids(group: &Value) -> Vec<String> {
@@ -47,8 +107,9 @@ fn get_module_ids(group: &Value) -> Vec<String> {
 /// Result of [`clear_scene_cell_modules`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClearedSceneCell {
-    /// The Scene's `groups` array with the cell's `modules` emptied.
-    pub groups: Vec<Value>,
+    /// The Scene's `layers` array with every Group's `modules` emptied in the
+    /// cleared layer.
+    pub layers: Vec<Value>,
     /// The Scene's `modules` map without the removed snapshots.
     pub modules: Map<String, Value>,
     /// The Module ids that were removed from the cell.
@@ -64,30 +125,24 @@ fn clone_value(value: &Value) -> Value {
 ///
 /// Returns `None` when the cell has no Group or the Group has no Modules, so
 /// the caller can skip the update. The Scene document is not mutated.
-pub fn clear_scene_cell_modules(
-    scene: &Value,
-    row_index: usize,
-    row_names: &[String],
-) -> Option<ClearedSceneCell> {
-    let source_groups = scene
-        .get("groups")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+pub fn clear_scene_cell_modules(scene: &Value, layer_index: usize) -> Option<ClearedSceneCell> {
+    let mut layers = scene_layer_values(scene);
+    let layer = layers.get_mut(layer_index)?;
 
-    let index = get_row_group_index(scene, row_index, row_names)?;
-    let group = source_groups.get(index)?;
-    let module_ids = get_module_ids(group);
+    let module_ids: Vec<String> = layer_group_values(layer)
+        .iter()
+        .flat_map(get_module_ids)
+        .collect();
 
     if module_ids.is_empty() {
         return None;
     }
 
-    let mut groups = source_groups
-        .iter()
-        .map(clone_value)
-        .collect::<Vec<Value>>();
-    groups[index]["modules"] = json!([]);
+    if let Some(groups) = layer.get_mut("groups").and_then(Value::as_array_mut) {
+        for group in groups {
+            group["modules"] = json!([]);
+        }
+    }
 
     let mut modules = scene
         .get("modules")
@@ -100,7 +155,7 @@ pub fn clear_scene_cell_modules(
     }
 
     Some(ClearedSceneCell {
-        groups,
+        layers,
         modules,
         module_ids,
     })
@@ -182,42 +237,55 @@ fn id_key(id: &Value) -> String {
 /// `cell` is the live snapshot: `{ group, modules, inputs, expressions, tweens }`.
 /// Returns the merged Scene fields as an object, or `None` when the cell has no
 /// Group.
-pub fn merge_scene_cell(
-    scene: &Value,
-    row_index: usize,
-    row_names: &[String],
-    cell: &Value,
-) -> Option<Value> {
-    let group = cell.get("group").filter(|group| !group.is_null())?;
+pub fn merge_scene_cell(scene: &Value, layer_index: usize, cell: &Value) -> Option<Value> {
+    // A `groups` list replaces the whole layer (a multi-Group drop); a single
+    // `group` edits/merges that Group in place.
+    let replacements: Option<Vec<Value>> =
+        cell.get("groups").and_then(Value::as_array).map(|groups| {
+            groups
+                .iter()
+                .filter(|group| !group.is_null())
+                .cloned()
+                .collect()
+        });
 
-    let source_groups = scene
-        .get("groups")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let mut groups: Vec<Value> = source_groups.iter().map(clone_value).collect();
-    let group = clone_value(group);
+    let group = if replacements.is_none() {
+        Some(clone_value(
+            cell.get("group").filter(|group| !group.is_null())?,
+        ))
+    } else {
+        None
+    };
 
-    match get_row_group_index(scene, row_index, row_names) {
-        Some(index) => groups[index] = group,
-        None => {
-            if get_row_name_index(row_names, row_index).is_empty() {
-                // Unnamed rows are positional: keep the cell on its row by
-                // padding any missing rows with holes, exactly like a
-                // Ctrl+drag copy does.
-                if groups.len() < row_index {
-                    groups.resize(row_index, Value::Null);
-                }
+    let mut layers = scene_layer_values(scene);
+    ensure_layer(&mut layers, layer_index);
 
-                if groups.len() == row_index {
-                    groups.push(group);
-                } else {
-                    groups[row_index] = group;
-                }
-            } else {
-                // Named rows look their Group up by name, so it can live
-                // anywhere.
-                groups.push(group);
+    {
+        let layer = layers.get_mut(layer_index)?;
+        let groups = layer
+            .get_mut("groups")
+            .and_then(Value::as_array_mut)
+            .expect("ensure_layer writes a groups array");
+
+        if let Some(replacements) = replacements {
+            if replacements.is_empty() {
+                return None;
+            }
+            *groups = replacements;
+        } else {
+            let group = group?;
+            // Merge the edited Group back into the layer: the Group with the
+            // same id is replaced wherever it lives, a single-Group layer is
+            // replaced in place, and otherwise the edit appends to the layer's
+            // render order.
+            let matching = groups.iter().position(|existing| {
+                existing.get("id") == group.get("id") && group.get("id").is_some()
+            });
+
+            match matching {
+                Some(index) => groups[index] = group,
+                None if groups.len() == 1 => groups[0] = group,
+                None => groups.push(group),
             }
         }
     }
@@ -234,7 +302,9 @@ pub fn merge_scene_cell(
         }
     }
 
-    prune_unreferenced_modules(&groups, &mut modules);
+    let flat_groups = all_group_values(&layers);
+    let owned: Vec<Value> = flat_groups.into_iter().cloned().collect();
+    prune_unreferenced_modules(&owned, &mut modules);
 
     let base_inputs = scene
         .get("inputs")
@@ -289,7 +359,7 @@ pub fn merge_scene_cell(
     expressions.insert("assignments".to_string(), Value::Object(assignments));
 
     Some(json!({
-        "groups": groups,
+        "layers": layers,
         "modules": Value::Object(modules),
         "inputs": Value::Object(inputs),
         "expressions": Value::Object(expressions),
@@ -636,14 +706,13 @@ fn remap_module(module: &Value, fresh_id: &str, input_ids: &[(String, String)]) 
 pub fn copy_scene_cell(
     from_scene: &Value,
     to_scene: &Value,
-    from_row_index: usize,
-    to_row_index: usize,
-    row_names: &[String],
+    from_layer_index: usize,
+    to_layer_index: usize,
 ) -> Option<Value> {
     let from_id = from_scene.get("id").and_then(truthy_key)?;
     let to_id = to_scene.get("id").and_then(truthy_key)?;
 
-    if from_id == to_id && from_row_index == to_row_index {
+    if from_id == to_id && from_layer_index == to_layer_index {
         return None;
     }
 
@@ -652,9 +721,13 @@ pub fn copy_scene_cell(
     let remap = from_id == to_id;
 
     let source_scene = normalize_scene_document(from_scene)?;
-    let source_group = get_row_group(&source_scene, from_row_index, row_names)?;
+    let source_groups = get_layer_groups(&source_scene, from_layer_index);
+    let source_groups: Vec<&Value> = source_groups
+        .into_iter()
+        .filter(|group| !group.is_null())
+        .collect();
 
-    if is_row_cell_empty(&source_scene, from_row_index, row_names) {
+    if source_groups.is_empty() || is_layer_cell_empty(&source_scene, from_layer_index) {
         return None;
     }
 
@@ -666,28 +739,34 @@ pub fn copy_scene_cell(
 
     // Only Modules with a snapshot ride along; a dangling id stays in the
     // copied Group (the Group is copied verbatim) but adds no snapshot.
-    let copied_module_ids: Vec<String> = get_module_ids(source_group)
-        .into_iter()
-        .filter(|module_id| module_snapshots.get(module_id).is_some_and(is_truthy))
-        .collect();
+    let mut copied_module_ids: Vec<String> = Vec::new();
+    for source_group in &source_groups {
+        for module_id in get_module_ids(source_group) {
+            if module_snapshots.get(&module_id).is_some_and(is_truthy) {
+                push_unique(&mut copied_module_ids, module_id);
+            }
+        }
+    }
 
     // Saved input ids the copy carries with it, so inputs, links, expression
     // assignments and tweens ride along exactly.
     let mut copied_input_ids: Vec<String> = Vec::new();
 
-    for name in GROUP_INPUT_NAMES {
-        let input_id = source_group
-            .get(format!("{name}InputId"))
-            .and_then(truthy_key);
+    for source_group in &source_groups {
+        for name in GROUP_INPUT_NAMES {
+            let input_id = source_group
+                .get(format!("{name}InputId"))
+                .and_then(truthy_key);
 
-        if let Some(input_id) = input_id {
-            push_unique(&mut copied_input_ids, input_id);
+            if let Some(input_id) = input_id {
+                push_unique(&mut copied_input_ids, input_id);
+            }
         }
-    }
 
-    for module_id in &copied_module_ids {
-        if let Some(module) = module_snapshots.get(module_id) {
-            add_module_input_ids(module, &mut copied_input_ids);
+        for module_id in get_module_ids(source_group) {
+            if let Some(module) = module_snapshots.get(&module_id) {
+                add_module_input_ids(module, &mut copied_input_ids);
+            }
         }
     }
 
@@ -702,13 +781,15 @@ pub fn copy_scene_cell(
             module_id_map.push((module_id.clone(), fresh_copy_id("module")));
         }
 
-        for name in GROUP_INPUT_NAMES {
-            let input_id = source_group
-                .get(format!("{name}InputId"))
-                .and_then(truthy_key);
+        for source_group in &source_groups {
+            for name in GROUP_INPUT_NAMES {
+                let input_id = source_group
+                    .get(format!("{name}InputId"))
+                    .and_then(truthy_key);
 
-            if let Some(input_id) = input_id {
-                fresh_input_id(&mut input_id_map, &input_id);
+                if let Some(input_id) = input_id {
+                    fresh_input_id(&mut input_id_map, &input_id);
+                }
             }
         }
 
@@ -774,27 +855,23 @@ pub fn copy_scene_cell(
         }
     }
 
-    // Row holes leave space in targets that have fewer Groups; trailing holes
-    // are meaningless, so trim them.
-    let mut groups: Vec<Value> = to_scene
-        .get("groups")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    // A cell copy replaces the target layer's whole Group list; layers below
+    // it keep their places, including intentional empty layers.
+    let mut layers = scene_layer_values(to_scene);
+    ensure_layer(&mut layers, to_layer_index);
 
-    while groups.len() <= to_row_index {
-        groups.push(Value::Null);
-    }
+    let copied_groups: Vec<Value> = source_groups
+        .iter()
+        .map(|source_group| {
+            if remap {
+                remap_group(source_group, &module_id_map, &input_id_map)
+            } else {
+                (*source_group).clone()
+            }
+        })
+        .collect();
 
-    groups[to_row_index] = if remap {
-        remap_group(source_group, &module_id_map, &input_id_map)
-    } else {
-        source_group.clone()
-    };
-
-    while matches!(groups.last(), Some(Value::Null)) {
-        groups.pop();
-    }
+    layers[to_layer_index]["groups"] = Value::Array(copied_groups);
 
     // `{...sourceInputs.inputs, ...toInputs.inputs}`, then the copied ids win.
     let source_inputs = object_or_empty(source_scene.get("inputs"));
@@ -1042,7 +1119,7 @@ pub fn copy_scene_cell(
 
     let mut data = Map::new();
     data.insert("modules".to_string(), Value::Object(modules));
-    data.insert("groups".to_string(), Value::Array(groups));
+    data.insert("layers".to_string(), Value::Array(layers));
     data.insert(
         "inputs".to_string(),
         json!({
@@ -1122,11 +1199,11 @@ mod tests {
     #[test]
     fn clear_removes_the_cells_modules_and_their_snapshots() {
         // scene-cell.test.js:36-43
-        let result = clear_scene_cell_modules(&scene(json!({})), 1, &[]).unwrap();
+        let result = clear_scene_cell_modules(&scene(json!({})), 1).unwrap();
 
         assert_eq!(result.module_ids, vec!["m1", "m2"]);
-        assert_eq!(result.groups[1]["modules"], json!([]));
-        assert_eq!(result.groups[0]["modules"], json!(["m0"]));
+        assert_eq!(result.layers[1]["groups"][0]["modules"], json!([]));
+        assert_eq!(result.layers[0]["groups"][0]["modules"], json!(["m0"]));
         assert_eq!(
             result.modules.keys().cloned().collect::<Vec<_>>(),
             vec!["m0"]
@@ -1136,103 +1213,113 @@ mod tests {
     #[test]
     fn clear_returns_none_for_an_empty_cell() {
         // scene-cell.test.js:45-54
-        assert!(clear_scene_cell_modules(&scene(json!({})), 5, &[]).is_none());
+        assert!(clear_scene_cell_modules(&scene(json!({})), 5).is_none());
         assert!(
             clear_scene_cell_modules(
                 &scene(json!({"groups": [null, group("g1", "F", json!([]))]})),
-                0,
-                &[]
+                0
             )
             .is_none()
         );
     }
 
     #[test]
-    fn clear_uses_named_rows_to_find_the_cells_group() {
-        // scene-cell.test.js:56-70
-        let value = scene(json!({
-            "groups": [
-                group("ga", "Effects", json!(["m0"])),
-                group("gb", "Background", json!(["m1"])),
+    fn clear_clears_every_group_in_a_multi_group_layer() {
+        let value = json!({
+            "id": "scene-1",
+            "layers": [
+                {"groups": [
+                    group("ga", "Top", json!(["m0"])),
+                    group("gb", "Also top", json!(["m1"])),
+                ]}
             ],
             "modules": {"m0": {"id": "m0"}, "m1": {"id": "m1"}},
-        }));
-        let row_names = vec!["".to_string(), "".to_string(), "Background".to_string()];
+        });
 
-        let result = clear_scene_cell_modules(&value, 2, &row_names).unwrap();
+        let result = clear_scene_cell_modules(&value, 0).unwrap();
 
-        assert_eq!(result.groups[1]["modules"], json!([]));
-        assert_eq!(result.groups[0]["modules"], json!(["m0"]));
-        assert_eq!(Value::Object(result.modules), json!({"m0": {"id": "m0"}}));
+        assert_eq!(result.module_ids, vec!["m0", "m1"]);
+        assert_eq!(result.layers[0]["groups"][0]["modules"], json!([]));
+        assert_eq!(result.layers[0]["groups"][1]["modules"], json!([]));
+        assert!(result.modules.is_empty());
     }
 
     #[test]
     fn clear_does_not_mutate_the_scene() {
         // scene-cell.test.js:72-78
         let value = scene(json!({}));
-        let result = clear_scene_cell_modules(&value, 1, &[]).unwrap();
+        let result = clear_scene_cell_modules(&value, 1).unwrap();
 
         assert_eq!(value["groups"][1]["modules"], json!(["m1", "m2"]));
-        assert_ne!(Value::Array(result.groups), value["groups"]);
+        assert_ne!(
+            result.layers[1]["groups"][0]["modules"],
+            value["groups"][1]["modules"]
+        );
     }
 
     // ————————————————— mergeSceneCell —————————————————
 
     #[test]
-    fn merge_replaces_the_group_at_the_cells_row() {
+    fn merge_replaces_the_group_in_the_cells_layer() {
         // scene-cell.test.js:93-99
-        let result = merge_scene_cell(&scene(json!({})), 1, &[], &cell()).unwrap();
+        let result = merge_scene_cell(&scene(json!({})), 1, &cell()).unwrap();
 
-        assert_eq!(result["groups"][1]["id"], json!("live"));
-        assert_eq!(result["groups"][0]["id"], json!("g0"));
-        assert_eq!(result["groups"].as_array().unwrap().len(), 2);
+        assert_eq!(result["layers"][1]["groups"][0]["id"], json!("live"));
+        assert_eq!(result["layers"][0]["groups"][0]["id"], json!("g0"));
+        assert_eq!(result["layers"].as_array().unwrap().len(), 2);
     }
 
     #[test]
-    fn merge_appends_a_group_when_the_row_has_no_snapshot() {
+    fn merge_appends_to_an_empty_layer() {
         // scene-cell.test.js:101-106
-        let result = merge_scene_cell(&scene(json!({"groups": [null]})), 1, &[], &cell()).unwrap();
+        let result = merge_scene_cell(&scene(json!({"groups": [null]})), 1, &cell()).unwrap();
 
-        assert!(result["groups"][0].is_null());
-        assert_eq!(result["groups"][1]["id"], json!("live"));
+        assert!(result["layers"][0]["groups"].as_array().unwrap().is_empty());
+        assert_eq!(result["layers"][1]["groups"][0]["id"], json!("live"));
     }
 
     #[test]
-    fn merge_pads_positional_rows_below_the_saved_groups() {
+    fn merge_pads_layers_up_to_the_cell() {
         // scene-cell.test.js:108-116
-        let result = merge_scene_cell(&scene(json!({})), 3, &[], &cell()).unwrap();
+        let result = merge_scene_cell(&scene(json!({})), 3, &cell()).unwrap();
 
-        assert_eq!(result["groups"].as_array().unwrap().len(), 4);
-        assert_eq!(result["groups"][0]["id"], json!("g0"));
-        assert_eq!(result["groups"][1]["id"], json!("g1"));
-        assert!(result["groups"][2].is_null());
-        assert_eq!(result["groups"][3]["id"], json!("live"));
+        assert_eq!(result["layers"].as_array().unwrap().len(), 4);
+        assert_eq!(result["layers"][0]["groups"][0]["id"], json!("g0"));
+        assert_eq!(result["layers"][1]["groups"][0]["id"], json!("g1"));
+        assert!(result["layers"][2]["groups"].as_array().unwrap().is_empty());
+        assert_eq!(result["layers"][3]["groups"][0]["id"], json!("live"));
     }
 
     #[test]
-    fn merge_appends_a_named_row_cell_without_padding() {
-        // scene-cell.test.js:118-126
-        let mut named_cell = cell();
-        named_cell["group"] = group("live", "Webcam", json!(["m3"]));
-        let row_names = vec![
-            "".to_string(),
-            "".to_string(),
-            "".to_string(),
-            "".to_string(),
-            "".to_string(),
-            "Webcam".to_string(),
-        ];
+    fn merge_replaces_the_matching_group_in_a_multi_group_layer() {
+        let value = json!({
+            "id": "scene-1",
+            "layers": [{"groups": [
+                group("ga", "Top", json!(["m0"])),
+                group("gb", "Also top", json!(["m1"])),
+            ]}],
+            "modules": {"m0": {"id": "m0"}, "m1": {"id": "m1"}},
+        });
+        let mut edited = cell();
+        edited["group"] = group("gb", "Also top", json!(["m3"]));
 
-        let result = merge_scene_cell(&scene(json!({})), 5, &row_names, &named_cell).unwrap();
+        let result = merge_scene_cell(&value, 0, &edited).unwrap();
+        let groups = result["layers"][0]["groups"].as_array().unwrap();
 
-        assert_eq!(result["groups"][2]["id"], json!("live"));
-        assert_eq!(result["groups"].as_array().unwrap().len(), 3);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0]["id"], json!("ga"));
+        assert_eq!(groups[1]["id"], json!("gb"));
+        assert_eq!(groups[1]["modules"], json!(["m3"]));
+        let modules = result["modules"].as_object().unwrap();
+        assert!(modules.contains_key("m0"));
+        assert!(modules.contains_key("m3"));
+        assert!(!modules.contains_key("m1"));
     }
 
     #[test]
     fn merge_merges_module_snapshots_and_prunes_unreferenced_ones() {
         // scene-cell.test.js:128-135
-        let result = merge_scene_cell(&scene(json!({})), 1, &[], &cell()).unwrap();
+        let result = merge_scene_cell(&scene(json!({})), 1, &cell()).unwrap();
         let modules = result["modules"].as_object().unwrap();
 
         assert!(modules.contains_key("m0"));
@@ -1244,7 +1331,7 @@ mod tests {
     #[test]
     fn merge_merges_inputs_links_expressions_and_tweens() {
         // scene-cell.test.js:137-146
-        let result = merge_scene_cell(&scene(json!({})), 1, &[], &cell()).unwrap();
+        let result = merge_scene_cell(&scene(json!({})), 1, &cell()).unwrap();
 
         assert!(result["inputs"]["inputs"].get("i0").is_some());
         assert!(result["inputs"]["inputs"].get("i3").is_some());
@@ -1255,44 +1342,29 @@ mod tests {
     }
 
     #[test]
-    fn merge_uses_named_rows_to_replace_the_right_group() {
-        // scene-cell.test.js:148-161
-        let value = scene(json!({
-            "groups": [
-                group("ga", "Effects", json!(["m0"])),
-                group("gb", "Background", json!(["m1"])),
-            ],
-            "modules": {"m0": {"id": "m0"}, "m1": {"id": "m1"}},
-        }));
-        let row_names = vec!["".to_string(), "".to_string(), "Background".to_string()];
-
-        let result = merge_scene_cell(&value, 2, &row_names, &cell()).unwrap();
-
-        assert_eq!(result["groups"][1]["id"], json!("live"));
-        assert_eq!(result["groups"][0]["id"], json!("ga"));
-    }
-
-    #[test]
     fn merge_does_not_mutate_the_scene() {
         // scene-cell.test.js:163-169
         let value = scene(json!({}));
-        let result = merge_scene_cell(&value, 1, &[], &cell()).unwrap();
+        let result = merge_scene_cell(&value, 1, &cell()).unwrap();
 
         assert_eq!(value["groups"][1]["id"], json!("g1"));
-        assert_ne!(result["groups"], value["groups"]);
+        assert_ne!(
+            result["layers"][1]["groups"][0]["id"],
+            value["groups"][1]["id"]
+        );
     }
 
     #[test]
     fn merge_returns_none_without_a_cell_group() {
-        assert!(merge_scene_cell(&scene(json!({})), 0, &[], &json!({})).is_none());
-        assert!(merge_scene_cell(&scene(json!({})), 0, &[], &json!({"group": null})).is_none());
+        assert!(merge_scene_cell(&scene(json!({})), 0, &json!({})).is_none());
+        assert!(merge_scene_cell(&scene(json!({})), 0, &json!({"group": null})).is_none());
     }
 
     #[test]
     fn merge_keeps_the_tween_container_shape() {
         // scene-cell.js:37-69
         let value = scene(json!({"tweens": {"t0": {"id": "t0"}}}));
-        let result = merge_scene_cell(&value, 1, &[], &cell()).unwrap();
+        let result = merge_scene_cell(&value, 1, &cell()).unwrap();
 
         assert_eq!(
             result["tweens"],
@@ -1302,8 +1374,8 @@ mod tests {
 
     // ————————————————— copySceneCellToScene —————————————————
 
-    fn copy(source: &Value, target: &Value, from_row: usize, to_row: usize) -> Option<Value> {
-        copy_scene_cell(source, target, from_row, to_row, &[])
+    fn copy(source: &Value, target: &Value, from_layer: usize, to_layer: usize) -> Option<Value> {
+        copy_scene_cell(source, target, from_layer, to_layer)
     }
 
     fn same_scene_copy_fixture() -> Value {
@@ -1366,18 +1438,18 @@ mod tests {
         let target_group = scene["groups"][1].clone();
         assert_ne!(source_group, target_group, "the fixture has distinct rows");
 
-        let data = copy_scene_cell(&scene, &scene, 0, 1, &[]).unwrap();
+        let data = copy_scene_cell(&scene, &scene, 0, 1).unwrap();
 
         assert_ne!(
-            data["groups"][1]["id"], "g-source",
+            data["layers"][1]["groups"][0]["id"], "g-source",
             "a same-Scene copy must mint a fresh Group id"
         );
         assert_eq!(
-            data["groups"][0], source_group,
+            data["layers"][0]["groups"][0], source_group,
             "the source row is untouched"
         );
 
-        let copied_group = &data["groups"][1];
+        let copied_group = &data["layers"][1]["groups"][0];
         let copied_enabled_input_id = copied_group["enabledInputId"].as_str().unwrap();
         assert_ne!(
             copied_enabled_input_id, "i-enabled",
@@ -1490,7 +1562,7 @@ mod tests {
         assert_eq!(scene, original, "copying must not mutate the source Scene");
 
         assert!(
-            copy_scene_cell(&scene, &scene, 0, 0, &[]).is_none(),
+            copy_scene_cell(&scene, &scene, 0, 0).is_none(),
             "copying a row onto itself remains a no-op"
         );
     }
@@ -1508,8 +1580,8 @@ mod tests {
             },
         });
 
-        let data = copy_scene_cell(&scene, &scene, 0, 1, &[]).unwrap();
-        let copied_module_id = data["groups"][1]["modules"][0]
+        let data = copy_scene_cell(&scene, &scene, 0, 1).unwrap();
+        let copied_module_id = data["layers"][1]["groups"][0]["modules"][0]
             .as_str()
             .expect("copied Module id");
         assert_ne!(
@@ -1532,25 +1604,30 @@ mod tests {
     fn copy_same_scene_clear_one_row_keeps_the_other_snapshot() {
         let scene = same_scene_copy_fixture();
         let original = scene.clone();
-        let data = copy_scene_cell(&scene, &scene, 0, 1, &[]).unwrap();
+        let data = copy_scene_cell(&scene, &scene, 0, 1).unwrap();
 
         let source_module_id = scene["groups"][0]["modules"][0].as_str().unwrap();
-        let copied_module_id = data["groups"][1]["modules"][0].as_str().unwrap();
+        let copied_module_id = data["layers"][1]["groups"][0]["modules"][0]
+            .as_str()
+            .unwrap();
         assert_ne!(
             source_module_id, copied_module_id,
             "same-Scene rows must not share a Module id"
         );
 
         let mut applied = scene.clone();
-        applied["groups"] = data["groups"].clone();
+        applied["layers"] = data["layers"].clone();
         applied["modules"] = data["modules"].clone();
         let before_clear = applied.clone();
 
-        let cleared = clear_scene_cell_modules(&applied, 0, &[]).unwrap();
+        let cleared = clear_scene_cell_modules(&applied, 0).unwrap();
 
         assert_eq!(cleared.module_ids, vec![source_module_id]);
-        assert_eq!(cleared.groups[0]["modules"], json!([]));
-        assert_eq!(cleared.groups[1]["modules"], json!([copied_module_id]));
+        assert_eq!(cleared.layers[0]["groups"][0]["modules"], json!([]));
+        assert_eq!(
+            cleared.layers[1]["groups"][0]["modules"],
+            json!([copied_module_id])
+        );
         assert!(!cleared.modules.contains_key(source_module_id));
         assert!(
             cleared.modules.contains_key(copied_module_id),
@@ -1641,8 +1718,8 @@ mod tests {
         let result = copy(&from, &to, 0, 0).unwrap();
 
         // The Group is copied verbatim, including its module id list.
-        assert_eq!(result["groups"][0], from["groups"][0]);
-        assert_eq!(result["groups"].as_array().unwrap().len(), 1);
+        assert_eq!(result["layers"][0]["groups"][0], from["groups"][0]);
+        assert_eq!(result["layers"].as_array().unwrap().len(), 1);
 
         // Both snapshots ride along; the target's own Module stays, and an id
         // with no snapshot adds nothing.
@@ -1699,8 +1776,9 @@ mod tests {
     }
 
     #[test]
-    fn copy_pads_missing_rows_with_holes_and_trims_trailing_holes() {
-        // scenes.js:3631-3647
+    fn copy_pads_the_target_with_empty_layers() {
+        // A drop below the target's last layer keeps the layers in between as
+        // intentional empty layers instead of collapsing positions.
         let from = json!({
             "id": "from",
             "groups": [{"id": "g0", "name": "Background", "modules": ["m1"]}],
@@ -1714,59 +1792,58 @@ mod tests {
 
         let result = copy(&from, &to, 0, 2).unwrap();
 
-        assert_eq!(result["groups"].as_array().unwrap().len(), 3);
-        assert_eq!(result["groups"][0]["id"], json!("tg0"));
-        assert!(result["groups"][1].is_null());
-        assert_eq!(result["groups"][2]["id"], json!("g0"));
+        assert_eq!(result["layers"].as_array().unwrap().len(), 3);
+        assert_eq!(result["layers"][0]["groups"][0]["id"], json!("tg0"));
+        assert!(result["layers"][1]["groups"].as_array().unwrap().is_empty());
+        assert_eq!(result["layers"][2]["groups"][0]["id"], json!("g0"));
 
-        // Trailing holes in the target carry no meaning, so they are trimmed.
+        // Existing empty layers after the target are preserved.
         let sparse_to = json!({
             "id": "to",
-            "groups": [
-                {"id": "tg0", "name": "Effects", "modules": ["tm0"]},
-                Value::Null,
-                Value::Null,
+            "layers": [
+                {"groups": [{"id": "tg0", "name": "Effects", "modules": ["tm0"]}]},
+                {"groups": []},
+                {"groups": []},
             ],
             "modules": {"tm0": {"id": "tm0"}},
         });
 
         let result = copy(&from, &sparse_to, 0, 0).unwrap();
 
-        assert_eq!(result["groups"].as_array().unwrap().len(), 1);
-        assert_eq!(result["groups"][0]["id"], json!("g0"));
+        assert_eq!(result["layers"].as_array().unwrap().len(), 3);
+        assert_eq!(result["layers"][0]["groups"][0]["id"], json!("g0"));
+        assert!(result["layers"][1]["groups"].as_array().unwrap().is_empty());
     }
 
     #[test]
-    fn copy_uses_named_rows_for_the_source_but_writes_positionally() {
-        // scenes.js:3600-3610 and 3636-3643
+    fn copy_replaces_the_whole_source_layer() {
+        // A layer with two Groups is copied as a unit into the target layer.
         let from = json!({
             "id": "from",
-            "groups": [
-                {"id": "fg", "name": "Foreground", "modules": ["m-fg"]},
-                {"id": "fx", "name": "Effects", "modules": ["m-fx"]},
-            ],
-            "modules": {"m-fg": {"id": "m-fg"}, "m-fx": {"id": "m-fx"}},
+            "layers": [{"groups": [
+                {"id": "fa", "name": "Top", "modules": ["m-a"]},
+                {"id": "fb", "name": "Also top", "modules": ["m-b"]},
+            ]}],
+            "modules": {"m-a": {"id": "m-a"}, "m-b": {"id": "m-b"}},
         });
         let to = json!({
             "id": "to",
-            "groups": [
-                {"id": "tfx", "name": "Effects", "modules": ["tm0"]},
-                {"id": "tfg", "name": "Foreground", "modules": ["tm1"]},
+            "layers": [
+                {"groups": [{"id": "t0", "name": "Effects", "modules": ["tm0"]}]},
+                {"groups": [{"id": "t1", "name": "Foreground", "modules": ["tm1"]}]},
             ],
             "modules": {"tm0": {"id": "tm0"}, "tm1": {"id": "tm1"}},
         });
-        let row_names = vec!["Effects".to_string(), "Foreground".to_string()];
 
-        // Row 1 is named "Foreground", so the source Group comes from index 0:
-        // named lookup, not position. The write is `groups[toRowIndex]`, so it
-        // lands on row 0 even though its name is "Foreground" and the target
-        // has its own Foreground Group on row 1.
-        let result = copy_scene_cell(&from, &to, 1, 0, &row_names).unwrap();
+        let result = copy(&from, &to, 0, 1).unwrap();
 
-        assert_eq!(result["groups"][0]["id"], json!("fg"));
-        assert_eq!(result["groups"][1]["id"], json!("tfg"));
-        assert_eq!(result["groups"].as_array().unwrap().len(), 2);
-        assert!(result["modules"].get("m-fg").is_some());
+        let groups = result["layers"][1]["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0]["id"], json!("fa"));
+        assert_eq!(groups[1]["id"], json!("fb"));
+        assert_eq!(result["layers"][0]["groups"][0]["id"], json!("t0"));
+        assert!(result["modules"].get("m-a").is_some());
+        assert!(result["modules"].get("m-b").is_some());
     }
 
     #[test]

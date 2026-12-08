@@ -49,7 +49,6 @@ pub enum PreviewJobKind {
     Scene {
         registry: Arc<ModuleRegistry>,
         scene: Value,
-        row_names: Vec<String>,
         scene_id: String,
         row_index: usize,
         width: u32,
@@ -189,7 +188,6 @@ fn run(
                     PreviewJobKind::Scene {
                         registry,
                         scene,
-                        row_names,
                         scene_id,
                         row_index,
                         width,
@@ -210,8 +208,7 @@ fn run(
                         let result = {
                             let _submission = gate.acquire();
                             previews.render_pending(
-                                &scene, &row_names, &scene_id, row_index, width, height, revision,
-                                &frame,
+                                &scene, &scene_id, row_index, width, height, revision, &frame,
                             )
                         }
                         .map_err(|error| error.to_string())

@@ -63,7 +63,7 @@ use serde_json::{Map, Value, json};
 
 use modv_engine::engine_state::{EngineState, GROUP_ENABLED, Group, InheritFrom, ModuleInstance};
 use modv_engine::props::coerce_prop_value;
-use modv_engine::scene_preview_data::get_scene_row_preview;
+use modv_engine::scene_preview_data::get_scene_layer_preview;
 use modv_render::wgpu;
 
 use crate::compositor::{Compositor, FrameInfo, RetainedInstances};
@@ -217,7 +217,6 @@ impl ScenePreviews {
     pub fn render(
         &mut self,
         scene: &Value,
-        row_names: &[String],
         scene_id: &str,
         row_index: usize,
         width: u32,
@@ -225,10 +224,8 @@ impl ScenePreviews {
         revision: u64,
         frame: &FrameInfo,
     ) -> Result<Vec<u8>, PreviewError> {
-        self.render_pending(
-            scene, row_names, scene_id, row_index, width, height, revision, frame,
-        )?
-        .wait()
+        self.render_pending(scene, scene_id, row_index, width, height, revision, frame)?
+            .wait()
     }
 
     /// Render one Scene preview and start its read-back without waiting for the
@@ -237,7 +234,6 @@ impl ScenePreviews {
     pub fn render_pending(
         &mut self,
         scene: &Value,
-        row_names: &[String],
         scene_id: &str,
         row_index: usize,
         width: u32,
@@ -258,9 +254,7 @@ impl ScenePreviews {
                 }
                 0
             }
-            None => self.create_slot(
-                scene, row_names, scene_id, row_index, width, height, revision,
-            )?,
+            None => self.create_slot(scene, scene_id, row_index, width, height, revision)?,
         };
 
         let device = self.device.clone();
@@ -293,7 +287,6 @@ impl ScenePreviews {
     fn create_slot(
         &mut self,
         scene: &Value,
-        row_names: &[String],
         scene_id: &str,
         row_index: usize,
         width: u32,
@@ -311,7 +304,7 @@ impl ScenePreviews {
         }
 
         let serial = self.serial;
-        let state = build_scene_preview_state(&self.registry, scene, row_index, row_names, serial)
+        let state = build_scene_preview_state(&self.registry, scene, row_index, serial)
             .ok_or_else(|| PreviewError::SceneRowEmpty {
                 scene_id: scene_id.to_string(),
                 row: row_index,
@@ -367,13 +360,12 @@ pub fn render_scene_preview(
     width: u32,
     height: u32,
 ) -> Result<Vec<u8>, PreviewError> {
-    let Some((scene, row_names)) = store.scene_preview_document(scene_id) else {
+    let Some(scene) = store.scene_preview_document(scene_id) else {
         return Err(PreviewError::SceneNotFound(scene_id.to_string()));
     };
 
     compositor.render_scene_preview(
         &scene,
-        &row_names,
         scene_id,
         row_index,
         width,
@@ -391,13 +383,12 @@ pub fn render_scene_preview_pending(
     width: u32,
     height: u32,
 ) -> Result<PendingPreview, PreviewError> {
-    let Some((scene, row_names)) = store.scene_preview_document(scene_id) else {
+    let Some(scene) = store.scene_preview_document(scene_id) else {
         return Err(PreviewError::SceneNotFound(scene_id.to_string()));
     };
 
     compositor.render_scene_preview_pending(
         &scene,
-        &row_names,
         scene_id,
         row_index,
         width,
@@ -408,76 +399,82 @@ pub fn render_scene_preview_pending(
 
 /// Build the isolated state a Scene hover preview renders.
 ///
-/// Only the Group at `row_index` is materialised, with the Module snapshots it
-/// points at (`get_scene_row_preview`, the port of `scene-preview-data.js`).
+/// Every Group in `layer_index` is materialised, with the Module snapshots it
+/// points at (`get_scene_layer_preview`, the port of `scene-preview-data.js`).
 /// Every id is prefixed with `generation` so two materialisations can never
 /// share a shader slot, ISF renderer or Point10 scene instance.
 ///
-/// Returns `None` for an empty/out-of-range row, a Group whose Module ids all
-/// lack snapshots, or a row whose Modules are all unregistered — the caller
+/// Returns `None` for an empty/out-of-range layer, a layer whose Module ids all
+/// lack snapshots, or a layer whose Modules are all unregistered — the caller
 /// answers `scene_row_empty`.
 pub fn build_scene_preview_state(
     registry: &ModuleRegistry,
     scene: &Value,
-    row_index: usize,
-    row_names: &[String],
+    layer_index: usize,
     generation: u64,
 ) -> Option<EngineState> {
-    let preview = get_scene_row_preview(scene, row_index, row_names)?;
-
-    let group_id = format!("scene-preview:{generation}:group");
-    let mut group = Group {
-        id: group_id,
-        name: preview
-            .group
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("Scene preview")
-            .to_string(),
-        hidden: false,
-        modules: Vec::new(),
-        enabled: GROUP_ENABLED,
-        // The legacy preview painted the cell's Modules straight onto the
-        // preview canvas: the Group's own alpha/compositeOperation never
-        // applied, so the isolated Group composites at full opacity/normal.
-        alpha: 1.0,
-        // The cell is the only layer: nothing above it to inherit.
-        inherit: false,
-        inherit_from: InheritFrom::Previous(-1),
-        pipeline: false,
-        // Clear every request: a transparent background, and a 2D module that
-        // samples the canvas sees frame one (like Gallery thumbnails).
-        clearing: true,
-        composite_operation: "normal".to_string(),
-        scene_id: None,
-        scene_row: Some(row_index),
-        transition_ghost: None,
-        draw_to_canvas_id: None,
-        alpha_input_id: None,
-        enabled_input_id: None,
-        clearing_input_id: None,
-        inherit_input_id: None,
-        composite_operation_input_id: None,
-        pipeline_input_id: None,
-        extra: Map::new(),
-    };
-
+    let preview = get_scene_layer_preview(scene, layer_index)?;
     let mut state = EngineState::new();
-    for (index, snapshot) in preview.modules.iter().enumerate() {
-        let Some(module) = build_scene_preview_module(registry, snapshot, generation, index) else {
-            // An unregistered Module is skipped, exactly like
-            // `scene-preview.js` (no renderer means nothing to draw).
-            continue;
+    let mut module_index = 0usize;
+
+    for (group_index, preview_group) in preview.groups.iter().enumerate() {
+        let mut group = Group {
+            id: format!("scene-preview:{generation}:group:{group_index}"),
+            name: preview_group
+                .group
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("Scene preview")
+                .to_string(),
+            hidden: false,
+            modules: Vec::new(),
+            enabled: GROUP_ENABLED,
+            // The legacy preview painted the cell's Modules straight onto the
+            // preview canvas: Group alpha/compositeOperation never applied.
+            alpha: 1.0,
+            // Later Groups in the layer draw over the earlier ones.
+            inherit: group_index > 0,
+            inherit_from: InheritFrom::Previous(-1),
+            pipeline: false,
+            // Clear every request: a transparent background, and a 2D module
+            // that samples the canvas sees frame one (like Gallery thumbnails).
+            clearing: true,
+            composite_operation: "normal".to_string(),
+            scene_id: None,
+            scene_row: Some(layer_index),
+            transition_ghost: None,
+            draw_to_canvas_id: None,
+            alpha_input_id: None,
+            enabled_input_id: None,
+            clearing_input_id: None,
+            inherit_input_id: None,
+            composite_operation_input_id: None,
+            pipeline_input_id: None,
+            extra: Map::new(),
         };
-        group.modules.push(module.id.clone());
-        state.modules.insert(module.id.clone(), module);
+
+        for snapshot in &preview_group.modules {
+            let Some(module) =
+                build_scene_preview_module(registry, snapshot, generation, module_index)
+            else {
+                // An unregistered Module is skipped, exactly like
+                // `scene-preview.js` (no renderer means nothing to draw).
+                continue;
+            };
+            module_index += 1;
+            group.modules.push(module.id.clone());
+            state.modules.insert(module.id.clone(), module);
+        }
+
+        if !group.modules.is_empty() {
+            state.groups.push(group);
+        }
     }
 
-    if group.modules.is_empty() {
+    if state.groups.is_empty() {
         return None;
     }
 
-    state.groups.push(group);
     Some(state)
 }
 
@@ -550,7 +547,6 @@ fn build_scene_preview_module(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use modv_engine::scene_rows::normalize_row_names;
 
     use crate::compositor::FrameInfo;
     use crate::module_preview::base64_encode;
@@ -647,7 +643,7 @@ mod tests {
     #[test]
     fn builds_one_isolated_group_and_its_modules() {
         let registry = ModuleRegistry::builtin();
-        let state = build_scene_preview_state(&registry, &ball_scene(), 0, &[], 7)
+        let state = build_scene_preview_state(&registry, &ball_scene(), 0, 7)
             .expect("the Ball row materialises");
 
         assert_eq!(state.groups.len(), 1);
@@ -682,10 +678,9 @@ mod tests {
     #[test]
     fn materialisations_use_fresh_ids() {
         let registry = ModuleRegistry::builtin();
-        let first =
-            build_scene_preview_state(&registry, &ball_scene(), 0, &[], 1).expect("first build");
+        let first = build_scene_preview_state(&registry, &ball_scene(), 0, 1).expect("first build");
         let second =
-            build_scene_preview_state(&registry, &ball_scene(), 0, &[], 2).expect("second build");
+            build_scene_preview_state(&registry, &ball_scene(), 0, 2).expect("second build");
 
         assert_ne!(first.groups[0].id, second.groups[0].id);
         assert_ne!(first.groups[0].modules[0], second.groups[0].modules[0]);
@@ -699,8 +694,8 @@ mod tests {
             "modules": {}
         });
 
-        assert!(build_scene_preview_state(&registry, &scene, 0, &[], 0).is_none());
-        assert!(build_scene_preview_state(&registry, &scene, 9, &[], 0).is_none());
+        assert!(build_scene_preview_state(&registry, &scene, 0, 0).is_none());
+        assert!(build_scene_preview_state(&registry, &scene, 9, 0).is_none());
         // A row whose only Module is not registered has nothing to draw.
         assert!(
             build_scene_preview_state(
@@ -710,7 +705,6 @@ mod tests {
                     "modules": {"m": {"$moduleName": "definitely not registered"}}
                 }),
                 0,
-                &[],
                 0
             )
             .is_none()
@@ -718,23 +712,33 @@ mod tests {
     }
 
     #[test]
-    fn named_rows_resolve_through_the_row_name_mapping() {
+    fn every_group_in_a_layer_is_materialised_in_render_order() {
         let registry = ModuleRegistry::builtin();
         let scene = json!({
-            "groups": [
-                {"name": "Effects", "modules": ["m-effects"]},
-                {"name": "Background", "modules": ["m-background"]},
-            ],
+            "layers": [{"groups": [
+                {"name": "Top", "modules": ["m-top"]},
+                {"name": "Also top", "modules": ["m-also"]},
+            ]}],
             "modules": {
-                "m-effects": {"$moduleName": "Ball", "props": {}},
-                "m-background": {"$moduleName": "Ball", "props": {}},
+                "m-top": {"$moduleName": "Ball", "props": {}},
+                "m-also": {"$moduleName": "Ball", "props": {}},
             }
         });
-        let row_names = normalize_row_names(Some(&json!(["", "", "Background"])));
 
-        let state = build_scene_preview_state(&registry, &scene, 2, &row_names, 3)
-            .expect("the named row resolves");
-        assert_eq!(state.groups[0].name, "Background");
+        let state =
+            build_scene_preview_state(&registry, &scene, 0, 3).expect("the layer materialises");
+
+        assert_eq!(state.groups.len(), 2);
+        assert_eq!(state.groups[0].name, "Top");
+        assert_eq!(state.groups[1].name, "Also top");
+        assert!(!state.groups[0].inherit);
+        assert!(
+            state.groups[1].inherit,
+            "later groups draw over earlier ones"
+        );
+        assert_eq!(state.groups[0].modules.len(), 1);
+        assert_eq!(state.groups[1].modules.len(), 1);
+        assert_ne!(state.groups[0].modules[0], state.groups[1].modules[0]);
     }
 
     #[test]
@@ -810,16 +814,7 @@ mod tests {
         let mut previews = ScenePreviews::new(&device, &queue, Arc::clone(&registry));
 
         let pixels = previews
-            .render(
-                &ball_scene(),
-                &[],
-                "scene-ball",
-                0,
-                64,
-                64,
-                0,
-                &frame_info(),
-            )
+            .render(&ball_scene(), "scene-ball", 0, 64, 64, 0, &frame_info())
             .expect("Ball preview renders");
 
         assert_eq!(pixels.len(), (64 * 64 * 4) as usize);
@@ -866,14 +861,13 @@ mod tests {
         let mut previews = ScenePreviews::new(&device, &queue, registry);
 
         let tiny = previews
-            .render(&ball_scene(), &[], "scene-ball", 0, 0, 0, 0, &frame_info())
+            .render(&ball_scene(), "scene-ball", 0, 0, 0, 0, &frame_info())
             .expect("clamped preview renders");
         assert_eq!(tiny.len(), 4, "0x0 clamps to 1x1");
 
         let big = previews
             .render(
                 &ball_scene(),
-                &[],
                 "scene-ball",
                 0,
                 u32::MAX,
@@ -944,7 +938,6 @@ mod tests {
             previews
                 .render(
                     &scene,
-                    &[],
                     &format!("scene-{index}"),
                     0,
                     16,
@@ -977,7 +970,7 @@ mod tests {
         let mut previews = ScenePreviews::new(&device, &queue, registry);
 
         previews
-            .render(&ball_scene(), &[], "scene-a", 0, 16, 16, 0, &frame_info())
+            .render(&ball_scene(), "scene-a", 0, 16, 16, 0, &frame_info())
             .expect("cell A renders");
         let one_cell = previews.live_instances();
         assert!(one_cell > 0, "cell A allocated a module instance");
@@ -985,7 +978,7 @@ mod tests {
         // Rendering cell B must not dispose A's instance (the old prune keyed
         // off the rendered state only, so it did exactly that).
         previews
-            .render(&ball_scene(), &[], "scene-b", 0, 16, 16, 0, &frame_info())
+            .render(&ball_scene(), "scene-b", 0, 16, 16, 0, &frame_info())
             .expect("cell B renders");
         assert_eq!(
             previews.live_instances(),
@@ -995,7 +988,7 @@ mod tests {
 
         // Hovering back is a cache hit that reuses A's instance.
         previews
-            .render(&ball_scene(), &[], "scene-a", 0, 16, 16, 0, &frame_info())
+            .render(&ball_scene(), "scene-a", 0, 16, 16, 0, &frame_info())
             .expect("cell A renders warm");
         assert_eq!(previews.materialisations(), 2, "A is not re-materialised");
         assert_eq!(
@@ -1021,7 +1014,6 @@ mod tests {
             previews
                 .render(
                     &scene,
-                    &[],
                     &format!("scene-{index}"),
                     0,
                     16,

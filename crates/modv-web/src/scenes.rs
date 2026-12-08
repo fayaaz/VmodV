@@ -25,8 +25,7 @@ use modv_engine::scene_link_defaults::{
     get_bpm_link_range, get_feature_smoothing, is_auto_link_excluded,
 };
 use modv_engine::scene_rows::{
-    assign_scene_row_indexes, normalize_disabled_cells, normalize_disabled_cells_for_scenes,
-    normalize_row_names,
+    normalize_disabled_cells, normalize_disabled_cells_for_scenes, normalize_row_names,
 };
 use modv_engine::scene_timing::{
     TimingUnit as EngineTimingUnit, normalize_scene_timing_values, normalize_timing_config,
@@ -34,7 +33,9 @@ use modv_engine::scene_timing::{
 };
 use modv_engine::tweens::{TweenDescriptor, TweenSet};
 use modv_ui::TimingUnit;
-use modv_ui::model::{PerformanceView, SceneCellView, SceneView, normalize_performance_order};
+use modv_ui::model::{
+    PerformanceView, SceneCellGroupView, SceneLayerView, SceneView, normalize_performance_order,
+};
 
 /// The six Group controls that own an input (`groups.js:174-197`).
 const GROUP_CONTROL_INPUTS: &[(&str, &str)] = &[
@@ -270,11 +271,7 @@ impl SceneLibrary {
 
     /// Performance-disabled cells, pruned against the current Scene list.
     pub fn disabled_cells(&self) -> std::collections::BTreeMap<String, Vec<usize>> {
-        normalize_disabled_cells_for_scenes(
-            self.performance.get("disabledCells"),
-            &self.scenes,
-            &self.row_names(),
-        )
+        normalize_disabled_cells_for_scenes(self.performance.get("disabledCells"), &self.scenes)
     }
 
     /// The runtime Scene id shown by the grid (never persisted as state).
@@ -305,7 +302,6 @@ impl SceneLibrary {
         let disabled = normalize_disabled_cells_for_scenes(
             self.performance.get("disabledCells"),
             &self.scenes,
-            &row_names,
         );
         let performance = self.performance_view();
         let timing = (performance.min_value, performance.max_value);
@@ -1580,7 +1576,7 @@ fn performance_view(config: &Value) -> PerformanceView {
 fn scene_view(
     scene: &Value,
     index: usize,
-    row_names: &[String],
+    _row_names: &[String],
     disabled_cells: &std::collections::BTreeMap<String, Vec<usize>>,
     timing_fallback: (f64, f64),
 ) -> SceneView {
@@ -1616,58 +1612,61 @@ fn scene_view(
         None
     };
     let module_names = scene.get("modules").and_then(Value::as_object);
-    let groups = scene.get("groups").and_then(Value::as_array);
-    let row_indexes = groups.map(|groups| assign_scene_row_indexes(groups, row_names));
-    let mut cells: Vec<SceneCellView> = if row_names.iter().any(|name| !name.is_empty()) {
-        vec![SceneCellView::default(); row_names.len()]
-    } else {
-        Vec::new()
-    };
-    if let Some(groups) = groups {
-        for (document_row, group) in groups.iter().enumerate() {
-            if group.is_null() {
-                continue;
-            }
-            let row = row_indexes
-                .as_ref()
-                .and_then(|indexes| indexes.get(document_row))
-                .copied()
-                .flatten()
-                .unwrap_or(document_row);
-            let names = group
-                .get("modules")
-                .and_then(Value::as_array)
-                .map(|ids| {
-                    ids.iter()
-                        .filter_map(|id| {
-                            let id = id.as_str()?;
-                            module_names?
-                                .get(id)?
-                                .get("$moduleName")?
-                                .as_str()
-                                .map(str::to_string)
-                        })
-                        .collect::<Vec<_>>()
+    // The browser shell keeps its own flat `groups` documents (they never
+    // become the desktop `scenes.json` format), so read one Group per layer.
+    let layers = scene
+        .get("groups")
+        .and_then(Value::as_array)
+        .map(|groups| {
+            groups
+                .iter()
+                .enumerate()
+                .map(|(row, group)| {
+                    let mut layer_groups = Vec::new();
+                    if !group.is_null() {
+                        let names = group
+                            .get("modules")
+                            .and_then(Value::as_array)
+                            .map(|ids| {
+                                ids.iter()
+                                    .filter_map(|id| {
+                                        let id = id.as_str()?;
+                                        module_names?
+                                            .get(id)?
+                                            .get("$moduleName")?
+                                            .as_str()
+                                            .map(str::to_string)
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default();
+                        layer_groups.push(SceneCellGroupView {
+                            name: group
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string(),
+                            module_names: names,
+                        });
+                    }
+                    SceneLayerView {
+                        row,
+                        groups: layer_groups,
+                        disabled: disabled_cells
+                            .get(&id)
+                            .is_some_and(|rows| rows.contains(&row)),
+                    }
                 })
-                .unwrap_or_default();
-            while cells.len() <= row {
-                cells.push(SceneCellView::default());
-            }
-            cells[row] = SceneCellView {
-                row,
-                module_names: names,
-                disabled: disabled_cells
-                    .get(&id)
-                    .is_some_and(|rows| rows.contains(&row)),
-            };
-        }
-    }
+                .collect()
+        })
+        .unwrap_or_default();
+
     SceneView {
         id,
         name,
         enabled,
         timing,
-        cells,
+        layers,
     }
 }
 

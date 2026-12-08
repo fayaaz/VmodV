@@ -10,6 +10,7 @@ use modv_ui::{EngineSnapshot, GroupView, ModuleView, UiState};
 
 fn group(id: &str, name: &str, module_id: &str) -> GroupView {
     GroupView {
+        layer: 0,
         id: id.to_string(),
         name: name.to_string(),
         enabled: GROUP_ENABLED,
@@ -73,4 +74,35 @@ fn unselected_groups_still_show_their_modules() {
 
     harness.get_by_label("Bands  (bands-12)");
     harness.get_by_label("Ball  (ball-567)");
+}
+
+#[test]
+fn the_groups_panel_groups_groups_under_layer_headers() {
+    let mut top = group("group-top", "Top", "bands-1234");
+    top.layer = 0;
+    let mut lower = group("group-lower", "Lower", "ball-5678");
+    lower.layer = 2;
+
+    let snapshot = EngineSnapshot {
+        groups: vec![top, lower],
+        modules: vec![
+            module("bands-1234", "Bands", "group-top"),
+            module("ball-5678", "Ball", "group-lower"),
+        ],
+        ..Default::default()
+    };
+    let state = UiState::new();
+    let mut harness = Harness::builder()
+        .with_size([1280.0, 800.0])
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, state| {
+                modv_ui::shell::draw(ui, &snapshot, state);
+            },
+            state,
+        );
+    harness.run();
+
+    harness.get_by_label("Layer 1");
+    harness.get_by_label("Layer 3");
 }

@@ -25,9 +25,16 @@ fn scene_with_groups(state: &Value) -> Value {
         .iter()
         .find(|scene| {
             scene
-                .get("groups")
+                .get("layers")
                 .and_then(Value::as_array)
-                .is_some_and(|groups| !groups.is_empty())
+                .is_some_and(|layers| {
+                    layers.iter().any(|layer| {
+                        layer
+                            .get("groups")
+                            .and_then(Value::as_array)
+                            .is_some_and(|groups| !groups.is_empty())
+                    })
+                })
         })
         .cloned()
         .unwrap_or_else(|| panic!("no default Scene with Groups in {state}"))

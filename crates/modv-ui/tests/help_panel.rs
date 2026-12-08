@@ -3,17 +3,19 @@
 //! It shows a short description of the feature the user last clicked: a Group,
 //! a Module, a right-panel tab, a Gallery tile or a Scene. Module clicks also
 //! surface that module's licence. These are interaction tests, not golden images.
+use modv_ui::{SceneCellGroupView, SceneLayerView};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use modv_ui::model::{GROUP_ENABLED, InheritTarget, module_license};
 use modv_ui::{
     EngineSnapshot, GroupView, HelpTopic, ModuleMetaView, ModuleView, PerformanceView, PropView,
-    SceneCellView, SceneView, UiState,
+    SceneView, UiState,
 };
 
 fn group(id: &str, name: &str) -> GroupView {
     GroupView {
+        layer: 0,
         id: id.to_string(),
         name: name.to_string(),
         enabled: GROUP_ENABLED,
@@ -298,9 +300,12 @@ fn clicking_a_scene_cell_shows_help_about_scenes() {
             name: "Alpha".to_string(),
             enabled: true,
             timing: None,
-            cells: vec![SceneCellView {
+            layers: vec![SceneLayerView {
                 row: 0,
-                module_names: vec!["Bands".to_string()],
+                groups: vec![SceneCellGroupView {
+                    name: "Background".to_string(),
+                    module_names: vec!["Bands".to_string()],
+                }],
                 disabled: false,
             }],
         }],

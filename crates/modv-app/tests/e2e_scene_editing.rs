@@ -97,15 +97,11 @@ fn scene_in(state: &Value, scene_id: &str) -> Value {
 /// with the named rows, but a newly created cell can also be appended, so find
 /// it by its `sceneRow` stamp before falling back to the positional slot.
 fn saved_cell_group(document: &Value, row: usize) -> Value {
-    document["groups"]
-        .as_array()
-        .and_then(|groups| {
-            groups
-                .iter()
-                .find(|group| group["sceneRow"] == json!(row))
-                .cloned()
-        })
-        .or_else(|| document["groups"].get(row).cloned())
+    document["layers"]
+        .get(row)
+        .and_then(|layer| layer["groups"].as_array())
+        .and_then(|groups| groups.first())
+        .cloned()
         .unwrap_or(Value::Null)
 }
 
@@ -157,7 +153,7 @@ fn scene_list_actions_work_over_the_socket_and_persist() {
         .expect("addEmptyScene returns a new Scene")
         .to_string();
     assert_eq!(empty["name"], json!("Empty"), "{empty}");
-    assert_eq!(empty["groups"], json!([]), "{empty}");
+    assert_eq!(empty["layers"], json!([]), "{empty}");
 
     let renamed = first.dispatch(
         "scenes/updateSceneName",
