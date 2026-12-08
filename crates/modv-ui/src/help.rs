@@ -116,7 +116,8 @@ impl HelpTopic {
                 the drawing order. Groups are stacked into Layers: each Layer can hold one or \
                 more Groups, and the panel's layer outline shows which Groups belong together. \
                 Select several Groups with Ctrl/Cmd- or Shift-click and drag them onto a Scene \
-                cell to copy the whole selection into that Layer."
+                cell to copy the whole selection into that Layer. Right-click a Layer header \
+                to save the selected Groups into that Layer of the applied Scene."
             }
             Self::Modules => {
                 "Modules are the visuals that render inside a Group. Drag a tile from the \

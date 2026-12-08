@@ -742,6 +742,123 @@ fn select_group(
     state.group_selection_anchor = Some(group_id.to_string());
 }
 
+/// The Groups panel's "save into the applied Scene's Layer" menu.
+///
+/// With `explicit` this is a Group header's menu (save that Group); without
+/// it, a Layer header's menu saves the current multi-selection and can also
+/// save every Group shown in that Layer.
+fn group_save_menu(
+    ui: &mut egui::Ui,
+    snapshot: &EngineSnapshot,
+    state: &mut UiState,
+    layer: usize,
+    explicit: Option<String>,
+) {
+    let scene = snapshot
+        .applied_scene_id
+        .as_deref()
+        .and_then(|id| snapshot.scenes.iter().find(|scene| scene.id == id));
+
+    let explicit_single = explicit.is_some();
+    let selection: Vec<String> = match explicit {
+        Some(id) => vec![id],
+        None if state.group_selection.is_empty() => state
+            .selected_group
+            .iter()
+            .cloned()
+            .collect::<Vec<String>>(),
+        None => state.group_selection.clone(),
+    };
+
+    let label = if selection.len() == 1 {
+        format!("Save Group to Layer {}", layer + 1)
+    } else {
+        format!("Save {} Groups to Layer {}", selection.len(), layer + 1)
+    };
+    let response = ui.add_enabled(
+        !selection.is_empty() && scene.is_some(),
+        egui::Button::new(match scene {
+            Some(scene) => format!("{label} of {}", scene.name),
+            None => format!("{label} (apply a Scene first)"),
+        }),
+    );
+    if response.clicked() {
+        state.push_action(
+            "scenes/addGroupsToAppliedLayer",
+            serde_json::json!({ "groupIds": selection, "layer": layer }),
+        );
+        ui.close();
+    }
+
+    if !explicit_single {
+        ui.separator();
+        let layer_ids: Vec<String> = snapshot
+            .groups
+            .iter()
+            .filter(|group| group.layer == layer && !group.is_gallery())
+            .map(|group| group.id.clone())
+            .collect();
+        let all = ui.add_enabled(
+            !layer_ids.is_empty() && scene.is_some(),
+            egui::Button::new(format!(
+                "Save all Groups in this Layer ({})",
+                layer_ids.len()
+            )),
+        );
+        if all.clicked() {
+            state.push_action(
+                "scenes/addGroupsToAppliedLayer",
+                serde_json::json!({ "groupIds": layer_ids, "layer": layer }),
+            );
+            ui.close();
+        }
+    }
+}
+
+/// Drop target for reordering Groups inside a Layer.
+///
+/// `rows` are the Layer's Group-header rects in display order. The row midpoint
+/// resolves the gap, the shared module affordance paints the insertion line,
+/// and the release moves every dragged Group into that gap in the same Layer
+/// (or from another Layer).
+fn group_rows_drop_target(
+    ui: &egui::Ui,
+    rows: &[egui::Rect],
+    block: egui::Rect,
+    layer: usize,
+    state: &mut UiState,
+) {
+    if rows.is_empty()
+        || !egui::DragAndDrop::has_payload_of_type::<GroupDrag>(ui.ctx())
+        || !ui.rect_contains_pointer(block)
+    {
+        return;
+    }
+    let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) else {
+        return;
+    };
+
+    let gap = crate::module_drag::insertion_index(rows, pointer.y);
+    paint_row_insertion_marker(ui, rows, gap);
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+
+    if ui.input(|input| input.pointer.any_released()) {
+        let released = egui::DragAndDrop::take_payload::<GroupDrag>(ui.ctx());
+        if let Some(payload) = released.as_deref()
+            && !payload.is_empty()
+        {
+            state.push_action(
+                "groups/moveGroupsToLayer",
+                serde_json::json!({
+                    "groupIds": payload.group_ids(),
+                    "layer": layer,
+                    "index": gap,
+                }),
+            );
+        }
+    }
+}
+
 fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiState) {
     let reserved = reserved_side_width(state, state.tab_drag.is_some());
     let max_width = (ui.available_width() - reserved - MIN_CENTRE_WIDTH).max(MIN_GROUPS_WIDTH);
@@ -789,315 +906,377 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                         .iter()
                         .map(|group| group.id.clone())
                         .collect();
-                    let mut last_layer: Option<usize> = None;
-                    for (index, group) in snapshot.groups.iter().enumerate() {
-                        if last_layer != Some(group.layer) {
-                            last_layer = Some(group.layer);
-                            ui.add_space(4.0);
-                            let (rect, response) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), 18.0),
-                                Sense::hover(),
-                            );
-                            let layer_label = format!("Layer {}", group.layer + 1);
-                            response.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::Role::Label,
-                                    true,
-                                    layer_label.clone(),
-                                )
-                            });
-                            ui.painter().rect_filled(
-                                egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
-                                CornerRadius::ZERO,
-                                theme::ACCENT_DIM,
-                            );
-                            ui.painter().text(
-                                rect.left_center() + egui::vec2(9.0, 0.0),
-                                Align2::LEFT_CENTER,
-                                format!("Layer {}", group.layer + 1),
-                                egui::FontId::monospace(11.0),
-                                theme::MUTED,
+                    // Show every Layer, including empty ones, so a new Group
+                    // can be saved into an existing but empty Scene cell.
+                    let layer_count = snapshot
+                        .scenes
+                        .iter()
+                        .map(|scene| scene.layers.len())
+                        .chain(snapshot.groups.iter().map(|group| group.layer + 1))
+                        .max()
+                        .unwrap_or(1)
+                        .max(1);
+                    for layer in 0..layer_count {
+                        ui.add_space(4.0);
+                        let (rect, response) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 18.0),
+                            Sense::click(),
+                        );
+                        let layer_label = format!("Layer {}", layer + 1);
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Label, true, layer_label.clone())
+                        });
+                        ui.painter().rect_filled(
+                            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
+                            CornerRadius::ZERO,
+                            theme::ACCENT_DIM,
+                        );
+                        ui.painter().text(
+                            rect.left_center() + egui::vec2(9.0, 0.0),
+                            Align2::LEFT_CENTER,
+                            layer_label,
+                            egui::FontId::monospace(11.0),
+                            theme::MUTED,
+                        );
+                        response
+                            .context_menu(|ui| group_save_menu(ui, snapshot, state, layer, None));
+
+                        let layer_groups: Vec<(usize, &crate::model::GroupView)> = snapshot
+                            .groups
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, group)| group.layer == layer)
+                            .collect();
+                        if layer_groups.is_empty() {
+                            ui.label(
+                                egui::RichText::new("No Groups in this Layer")
+                                    .italics()
+                                    .size(12.0)
+                                    .color(theme::MUTED),
                             );
                         }
-                        let selected = state.group_selection.contains(&group.id)
-                            || state.selected_group.as_deref() == Some(group.id.as_str());
-                        let header = ui.horizontal(|ui| {
-                            ui.add_space(8.0);
-                            if group_enabled_control(ui, group.enabled).clicked() {
-                                let alt = ui.input(|input| input.modifiers.alt);
-                                let next = next_group_enabled(group.enabled, alt);
-                                state.push_action(
-                                    "groups/UPDATE_GROUP_BY_KEY",
-                                    serde_json::json!({
-                                        "groupId": group.id,
-                                        "key": "enabled",
-                                        "value": next,
-                                    }),
-                                );
-                            }
-                            let response = ui.add(
-                                egui::Button::selectable(
-                                    selected,
-                                    egui::RichText::new(&group.name).size(13.0),
-                                )
-                                .sense(Sense::click_and_drag()),
-                            );
-                            // A Group header is a drag source: its payload
-                            // resolves into `scenes/setSceneCellGroup` when
-                            // released over a Scene cell. Attaching on drag
-                            // start leaves the existing click/double-click
-                            // select/rename behaviour untouched.
-                            if response.drag_started() {
-                                let dragged: Vec<(String, String)> =
-                                    if state.group_selection.contains(&group.id) {
-                                        snapshot
-                                            .groups
-                                            .iter()
-                                            .filter(|candidate| {
-                                                state.group_selection.contains(&candidate.id)
-                                            })
-                                            .map(|candidate| {
-                                                (candidate.id.clone(), candidate.name.clone())
-                                            })
-                                            .collect()
-                                    } else {
-                                        vec![(group.id.clone(), group.name.clone())]
-                                    };
-                                response.dnd_set_drag_payload(GroupDrag::from_groups(dragged));
-                            }
-                            if response.clicked() {
-                                let modifiers = ui.input(|input| input.modifiers);
-                                select_group(
-                                    state,
-                                    snapshot,
-                                    &group.id,
-                                    modifiers.shift,
-                                    modifiers.command || modifiers.ctrl,
-                                );
-                                state.selected_module = None;
-                                state.focus_help_topic(HelpTopic::Groups);
-                            }
-                            if response.double_clicked() {
-                                state.group_name_draft = group.name.clone();
-                                state.group_name_draft_id = Some(group.id.clone());
-                            }
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.small_button("x").on_hover_text("Remove Group").clicked() {
+                        let mut reorder_rows: Vec<egui::Rect> = Vec::new();
+                        for (index, group) in layer_groups {
+                            let selected = state.group_selection.contains(&group.id)
+                                || state.selected_group.as_deref() == Some(group.id.as_str());
+                            let header = ui.horizontal(|ui| {
+                                ui.add_space(8.0);
+                                if group_enabled_control(ui, group.enabled).clicked() {
+                                    let alt = ui.input(|input| input.modifiers.alt);
+                                    let next = next_group_enabled(group.enabled, alt);
                                     state.push_action(
-                                        "groups/removeGroup",
-                                        serde_json::json!({ "groupId": group.id }),
+                                        "groups/UPDATE_GROUP_BY_KEY",
+                                        serde_json::json!({
+                                            "groupId": group.id,
+                                            "key": "enabled",
+                                            "value": next,
+                                        }),
                                     );
-                                    if state.selected_group.as_deref() == Some(group.id.as_str()) {
-                                        state.selected_group = None;
-                                        state.selected_module = None;
-                                    }
-                                    state.group_selection.retain(|id| id != &group.id);
                                 }
-                                if ui
-                                    .add_enabled(
-                                        index + 1 < snapshot.groups.len(),
-                                        egui::Button::new("v").small().frame(false),
+                                let response = ui.add(
+                                    egui::Button::selectable(
+                                        selected,
+                                        egui::RichText::new(&group.name).size(13.0),
                                     )
-                                    .on_hover_text("Move Group down")
-                                    .clicked()
-                                {
-                                    let mut ids = group_ids.clone();
-                                    ids.swap(index, index + 1);
-                                    state.push_action(
-                                        "groups/orderByIds",
-                                        serde_json::json!({ "ids": ids }),
-                                    );
-                                }
-                                if ui
-                                    .add_enabled(
-                                        index > 0,
-                                        egui::Button::new("^").small().frame(false),
-                                    )
-                                    .on_hover_text("Move Group up")
-                                    .clicked()
-                                {
-                                    let mut ids = group_ids.clone();
-                                    ids.swap(index, index - 1);
-                                    state.push_action(
-                                        "groups/orderByIds",
-                                        serde_json::json!({ "ids": ids }),
-                                    );
-                                }
-                                ui.label(
-                                    egui::RichText::new(format!("{}", group.module_count()))
-                                        .monospace()
-                                        .size(11.0)
-                                        .color(theme::MUTED),
+                                    .sense(Sense::click_and_drag()),
                                 );
-                            });
-                        });
-
-                        // A thin bracket down each Group header makes the
-                        // layer section's extent visible without changing the
-                        // list's layout.
-                        ui.painter().vline(
-                            header.response.rect.left() + 2.0,
-                            header.response.rect.y_range(),
-                            Stroke::new(1.0, theme::ACCENT_DIM),
-                        );
-
-                        if selected {
-                            ui.indent(("group-controls", &group.id), |ui| {
-                                if state.group_name_draft_id.as_deref() != Some(group.id.as_str()) {
+                                // A Group header is a drag source: its payload
+                                // resolves into `scenes/setSceneCellGroup` when
+                                // released over a Scene cell. Attaching on drag
+                                // start leaves the existing click/double-click
+                                // select/rename behaviour untouched.
+                                if response.drag_started() {
+                                    let dragged: Vec<(String, String)> =
+                                        if state.group_selection.contains(&group.id) {
+                                            snapshot
+                                                .groups
+                                                .iter()
+                                                .filter(|candidate| {
+                                                    state.group_selection.contains(&candidate.id)
+                                                })
+                                                .map(|candidate| {
+                                                    (candidate.id.clone(), candidate.name.clone())
+                                                })
+                                                .collect()
+                                        } else {
+                                            vec![(group.id.clone(), group.name.clone())]
+                                        };
+                                    response.dnd_set_drag_payload(GroupDrag::from_groups(dragged));
+                                }
+                                if response.clicked() {
+                                    let modifiers = ui.input(|input| input.modifiers);
+                                    select_group(
+                                        state,
+                                        snapshot,
+                                        &group.id,
+                                        modifiers.shift,
+                                        modifiers.command || modifiers.ctrl,
+                                    );
+                                    state.selected_module = None;
+                                    state.focus_help_topic(HelpTopic::Groups);
+                                }
+                                if response.double_clicked() {
                                     state.group_name_draft = group.name.clone();
                                     state.group_name_draft_id = Some(group.id.clone());
                                 }
-                                let name_response = ui.add(
-                                    egui::TextEdit::singleline(&mut state.group_name_draft)
-                                        .desired_width(ui.available_width() - 8.0)
-                                        .font(egui::TextStyle::Small),
-                                );
-                                if name_response.lost_focus()
-                                    && ui.input(|input| input.key_pressed(egui::Key::Enter))
-                                {
-                                    let name = state.group_name_draft.trim().to_string();
-                                    if !name.is_empty() && name != group.name {
+                                response.context_menu(|ui| {
+                                    group_save_menu(
+                                        ui,
+                                        snapshot,
+                                        state,
+                                        group.layer,
+                                        Some(group.id.clone()),
+                                    )
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.small_button("x").on_hover_text("Remove Group").clicked()
+                                    {
                                         state.push_action(
-                                            "groups/updateGroupName",
-                                            serde_json::json!({
-                                                "groupId": group.id,
-                                                "name": name,
-                                            }),
+                                            "groups/removeGroup",
+                                            serde_json::json!({ "groupId": group.id }),
+                                        );
+                                        if state.selected_group.as_deref()
+                                            == Some(group.id.as_str())
+                                        {
+                                            state.selected_group = None;
+                                            state.selected_module = None;
+                                        }
+                                        state.group_selection.retain(|id| id != &group.id);
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            index + 1 < snapshot.groups.len(),
+                                            egui::Button::new("v").small().frame(false),
+                                        )
+                                        .on_hover_text("Move Group down")
+                                        .clicked()
+                                    {
+                                        let mut ids = group_ids.clone();
+                                        ids.swap(index, index + 1);
+                                        state.push_action(
+                                            "groups/orderByIds",
+                                            serde_json::json!({ "ids": ids }),
                                         );
                                     }
-                                    state.group_name_draft_id = None;
-                                }
-
-                                let mut alpha = group.alpha;
-                                if theme::slider(
-                                    ui,
-                                    egui::Slider::new(&mut alpha, 0.0..=1.0)
-                                        .text("Alpha")
-                                        .max_decimals(3),
-                                )
-                                .changed()
-                                {
-                                    state.push_action(
-                                        "groups/UPDATE_GROUP_BY_KEY",
-                                        serde_json::json!({
-                                            "groupId": group.id,
-                                            "key": "alpha",
-                                            "value": alpha,
-                                        }),
-                                    );
-                                }
-                                if let Some(input_id) = &group.alpha_input_id {
-                                    link_row(ui, "Group alpha", input_id, snapshot, state);
-                                }
-
-                                let mut hidden = group.hidden;
-                                if ui.checkbox(&mut hidden, "Hidden").changed() {
-                                    state.push_action(
-                                        "groups/UPDATE_GROUP_BY_KEY",
-                                        serde_json::json!({
-                                            "groupId": group.id,
-                                            "key": "hidden",
-                                            "value": hidden,
-                                        }),
-                                    );
-                                }
-                                ui.horizontal(|ui| {
-                                    let mut inherit = group.inherit;
                                     if ui
-                                        .checkbox(&mut inherit, "Inherit")
-                                        .on_hover_text("Inherit the previous Group's canvas")
-                                        .changed()
+                                        .add_enabled(
+                                            index > 0,
+                                            egui::Button::new("^").small().frame(false),
+                                        )
+                                        .on_hover_text("Move Group up")
+                                        .clicked()
+                                    {
+                                        let mut ids = group_ids.clone();
+                                        ids.swap(index, index - 1);
+                                        state.push_action(
+                                            "groups/orderByIds",
+                                            serde_json::json!({ "ids": ids }),
+                                        );
+                                    }
+                                    ui.label(
+                                        egui::RichText::new(format!("{}", group.module_count()))
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(theme::MUTED),
+                                    );
+                                });
+                            });
+                            reorder_rows.push(header.response.rect);
+                            if egui::DragAndDrop::payload::<GroupDrag>(ui.ctx()).is_some_and(
+                                |payload| {
+                                    payload.groups.iter().any(|dragged| dragged.id == group.id)
+                                },
+                            ) {
+                                ui.painter().rect_stroke(
+                                    header.response.rect,
+                                    CornerRadius::ZERO,
+                                    Stroke::new(1.0, theme::ACCENT),
+                                    StrokeKind::Inside,
+                                );
+                            }
+
+                            // A thin bracket down each Group header makes the
+                            // layer section's extent visible without changing the
+                            // list's layout.
+                            ui.painter().vline(
+                                header.response.rect.left() + 2.0,
+                                header.response.rect.y_range(),
+                                Stroke::new(1.0, theme::ACCENT_DIM),
+                            );
+
+                            if selected {
+                                ui.indent(("group-controls", &group.id), |ui| {
+                                    if state.group_name_draft_id.as_deref()
+                                        != Some(group.id.as_str())
+                                    {
+                                        state.group_name_draft = group.name.clone();
+                                        state.group_name_draft_id = Some(group.id.clone());
+                                    }
+                                    let name_response = ui.add(
+                                        egui::TextEdit::singleline(&mut state.group_name_draft)
+                                            .desired_width(ui.available_width() - 8.0)
+                                            .font(egui::TextStyle::Small),
+                                    );
+                                    if name_response.lost_focus()
+                                        && ui.input(|input| input.key_pressed(egui::Key::Enter))
+                                    {
+                                        let name = state.group_name_draft.trim().to_string();
+                                        if !name.is_empty() && name != group.name {
+                                            state.push_action(
+                                                "groups/updateGroupName",
+                                                serde_json::json!({
+                                                    "groupId": group.id,
+                                                    "name": name,
+                                                }),
+                                            );
+                                        }
+                                        state.group_name_draft_id = None;
+                                    }
+
+                                    let mut alpha = group.alpha;
+                                    if theme::slider(
+                                        ui,
+                                        egui::Slider::new(&mut alpha, 0.0..=1.0)
+                                            .text("Alpha")
+                                            .max_decimals(3),
+                                    )
+                                    .changed()
                                     {
                                         state.push_action(
                                             "groups/UPDATE_GROUP_BY_KEY",
                                             serde_json::json!({
                                                 "groupId": group.id,
-                                                "key": "inherit",
-                                                "value": inherit,
+                                                "key": "alpha",
+                                                "value": alpha,
                                             }),
                                         );
                                     }
-                                    let mut clearing = group.clearing;
-                                    if ui.checkbox(&mut clearing, "Clear").changed() {
-                                        state.push_action(
-                                            "groups/UPDATE_GROUP_BY_KEY",
-                                            serde_json::json!({
-                                                "groupId": group.id,
-                                                "key": "clearing",
-                                                "value": clearing,
-                                            }),
-                                        );
+                                    if let Some(input_id) = &group.alpha_input_id {
+                                        link_row(ui, "Group alpha", input_id, snapshot, state);
                                     }
-                                    let mut pipeline = group.pipeline;
-                                    if ui.checkbox(&mut pipeline, "Pipeline").changed() {
-                                        state.push_action(
-                                            "groups/UPDATE_GROUP_BY_KEY",
-                                            serde_json::json!({
-                                                "groupId": group.id,
-                                                "key": "pipeline",
-                                                "value": pipeline,
-                                            }),
-                                        );
-                                    }
-                                });
-                                if group.inherit {
-                                    let (_, chosen) = inherit_from_selector(
-                                        ui,
-                                        "group-inherit-from",
-                                        &snapshot.groups,
-                                        group,
-                                        150.0,
-                                    );
-                                    if let Some(target) = chosen {
-                                        state.push_action(
-                                            "groups/UPDATE_GROUP_BY_KEY",
-                                            serde_json::json!({
-                                                "groupId": group.id,
-                                                "key": "inheritFrom",
-                                                "value": target.value(),
-                                            }),
-                                        );
-                                    }
-                                }
 
-                                egui::ComboBox::from_id_salt(("group-blend", &group.id))
-                                    .selected_text(&group.composite_operation)
-                                    .width(130.0)
-                                    .show_ui(ui, |ui| {
-                                        for mode in COMPOSITE_OPERATIONS {
-                                            if ui
-                                                .selectable_label(
-                                                    group.composite_operation == *mode,
-                                                    *mode,
-                                                )
-                                                .clicked()
-                                            {
-                                                state.push_action(
-                                                    "groups/UPDATE_GROUP_BY_KEY",
-                                                    serde_json::json!({
-                                                        "groupId": group.id,
-                                                        "key": "compositeOperation",
-                                                        "value": mode,
-                                                    }),
-                                                );
-                                            }
+                                    let mut hidden = group.hidden;
+                                    if ui.checkbox(&mut hidden, "Hidden").changed() {
+                                        state.push_action(
+                                            "groups/UPDATE_GROUP_BY_KEY",
+                                            serde_json::json!({
+                                                "groupId": group.id,
+                                                "key": "hidden",
+                                                "value": hidden,
+                                            }),
+                                        );
+                                    }
+                                    ui.horizontal(|ui| {
+                                        let mut inherit = group.inherit;
+                                        if ui
+                                            .checkbox(&mut inherit, "Inherit")
+                                            .on_hover_text("Inherit the previous Group's canvas")
+                                            .changed()
+                                        {
+                                            state.push_action(
+                                                "groups/UPDATE_GROUP_BY_KEY",
+                                                serde_json::json!({
+                                                    "groupId": group.id,
+                                                    "key": "inherit",
+                                                    "value": inherit,
+                                                }),
+                                            );
+                                        }
+                                        let mut clearing = group.clearing;
+                                        if ui.checkbox(&mut clearing, "Clear").changed() {
+                                            state.push_action(
+                                                "groups/UPDATE_GROUP_BY_KEY",
+                                                serde_json::json!({
+                                                    "groupId": group.id,
+                                                    "key": "clearing",
+                                                    "value": clearing,
+                                                }),
+                                            );
+                                        }
+                                        let mut pipeline = group.pipeline;
+                                        if ui.checkbox(&mut pipeline, "Pipeline").changed() {
+                                            state.push_action(
+                                                "groups/UPDATE_GROUP_BY_KEY",
+                                                serde_json::json!({
+                                                    "groupId": group.id,
+                                                    "key": "pipeline",
+                                                    "value": pipeline,
+                                                }),
+                                            );
                                         }
                                     });
-                                if let Some(input_id) = &group.composite_operation_input_id {
-                                    link_row(ui, "Group blend", input_id, snapshot, state);
-                                }
+                                    if group.inherit {
+                                        let (_, chosen) = inherit_from_selector(
+                                            ui,
+                                            "group-inherit-from",
+                                            &snapshot.groups,
+                                            group,
+                                            150.0,
+                                        );
+                                        if let Some(target) = chosen {
+                                            state.push_action(
+                                                "groups/UPDATE_GROUP_BY_KEY",
+                                                serde_json::json!({
+                                                    "groupId": group.id,
+                                                    "key": "inheritFrom",
+                                                    "value": target.value(),
+                                                }),
+                                            );
+                                        }
+                                    }
+
+                                    egui::ComboBox::from_id_salt(("group-blend", &group.id))
+                                        .selected_text(&group.composite_operation)
+                                        .width(130.0)
+                                        .show_ui(ui, |ui| {
+                                            for mode in COMPOSITE_OPERATIONS {
+                                                if ui
+                                                    .selectable_label(
+                                                        group.composite_operation == *mode,
+                                                        *mode,
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    state.push_action(
+                                                        "groups/UPDATE_GROUP_BY_KEY",
+                                                        serde_json::json!({
+                                                            "groupId": group.id,
+                                                            "key": "compositeOperation",
+                                                            "value": mode,
+                                                        }),
+                                                    );
+                                                }
+                                            }
+                                        });
+                                    if let Some(input_id) = &group.composite_operation_input_id {
+                                        link_row(ui, "Group blend", input_id, snapshot, state);
+                                    }
+                                });
+                            }
+                            let modules = ui.indent(("group-modules", &group.id), |ui| {
+                                group_module_list(ui, snapshot, state, group, selected)
                             });
+                            // Header, selected-Group controls and the module strip
+                            // all accept a Gallery module dropped from the Gallery.
+                            let drop_rect = header.response.rect.union(modules.response.rect);
+                            gallery_drop_target(ui, drop_rect, &group.id, &modules.inner, state);
+                            // Dragging a module row inside the block: a row gap
+                            // inserts above/below it, the rest of the block appends.
+                            module_group_drop_target(
+                                ui,
+                                drop_rect,
+                                &group.id,
+                                &modules.inner,
+                                state,
+                            );
                         }
-                        let modules = ui.indent(("group-modules", &group.id), |ui| {
-                            group_module_list(ui, snapshot, state, group, selected)
-                        });
-                        // Header, selected-Group controls and the module strip
-                        // all accept a Gallery module dropped from the Gallery.
-                        let drop_rect = header.response.rect.union(modules.response.rect);
-                        gallery_drop_target(ui, drop_rect, &group.id, &modules.inner, state);
-                        // Dragging a module row inside the block: a row gap
-                        // inserts above/below it, the rest of the block appends.
-                        module_group_drop_target(ui, drop_rect, &group.id, &modules.inner, state);
+                        if let Some(first) = reorder_rows.first() {
+                            let block = egui::Rect::from_min_max(
+                                first.min,
+                                egui::pos2(first.right(), ui.cursor().top()),
+                            );
+                            group_rows_drop_target(ui, &reorder_rows, block, layer, state);
+                        }
                     }
                 });
 

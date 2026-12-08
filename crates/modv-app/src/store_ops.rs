@@ -1042,6 +1042,8 @@ impl Store {
             "scenes/removeScene" => self.remove_scene_action(params),
             "scenes/setRowNames" => self.set_row_names(params),
             "scenes/setSceneCellGroups" => self.set_scene_cell_groups(params),
+            "scenes/addGroupsToAppliedLayer" => self.add_groups_to_applied_layer(params),
+            "groups/moveGroupsToLayer" => self.move_groups_to_layer(params),
             "scenes/addLayer" => self.add_layer(),
             "scenes/removeLayer" => self.remove_layer(params),
             "scenes/moveLayer" => self.move_layer(params),
