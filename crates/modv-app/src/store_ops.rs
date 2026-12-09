@@ -1080,6 +1080,7 @@ impl Store {
             "scenes/addEmptyScene" => self.add_empty_scene(params),
             "scenes/moveScene" => self.move_scene(params),
             "scenes/setSceneEnabled" => self.set_scene_enabled(params),
+            "scenes/setSceneStandalone" => self.set_scene_standalone(params),
             "scenes/updateSceneName" => self.update_scene_name(params),
             "scenes/updateSceneTiming" => self.update_scene_timing(params),
             "scenes/resetSceneTiming" => self.reset_scene_timing(params),

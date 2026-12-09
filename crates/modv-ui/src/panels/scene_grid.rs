@@ -704,9 +704,13 @@ fn draw_scene_column(
                 theme::DANGER
             };
             painter.circle_filled(rect.left_center() + egui::vec2(7.0, 0.0), 3.0, dot);
-            // Leave room for the `APPLIED` tag so a long Scene name cannot
-            // run underneath it.
-            let clip_right = if applied && per_row { 52.0 } else { 16.0 };
+            // Leave room for the `APPLIED`/`STANDALONE` tag so a long Scene
+            // name cannot run underneath it.
+            let clip_right = if scene.standalone || (applied && per_row) {
+                52.0
+            } else {
+                16.0
+            };
             let clipped = painter.with_clip_rect(egui::Rect::from_min_max(
                 egui::pos2(rect.left() + 16.0, rect.top()),
                 egui::pos2(rect.right() - clip_right, rect.bottom()),
@@ -726,7 +730,15 @@ fn draw_scene_column(
                     theme::MUTED
                 },
             );
-            if applied && per_row {
+            if scene.standalone {
+                painter.text(
+                    rect.right_center() + egui::vec2(-6.0, 0.0),
+                    Align2::RIGHT_CENTER,
+                    "STANDALONE",
+                    FontId::monospace(9.5),
+                    theme::ACCENT,
+                );
+            } else if applied && per_row {
                 painter.text(
                     rect.right_center() + egui::vec2(-6.0, 0.0),
                     Align2::RIGHT_CENTER,
@@ -748,12 +760,16 @@ fn draw_scene_column(
             if grid.scene_drag.is_some() && !dragging && header.contains_pointer() {
                 grid.scene_drop_target = Some(scene.id.clone());
             }
-            let header = header.on_hover_text(if per_row {
+            let header = header.on_hover_text(if scene.standalone {
+                "Standalone Scene: in Auto mode this Scene is only ever shown whole-screen, never as one Layer among others."
+            } else if per_row {
                 "Apply this Scene. In Auto mode each Group advances independently; APPLIED does not mean the whole column is live."
             } else {
                 "Apply this Scene. Drag to reorder columns; double-click to rename."
             });
-            let header_label = if applied && per_row {
+            let header_label = if scene.standalone {
+                format!("{} (standalone Scene)", scene.name)
+            } else if applied && per_row {
                 format!("{} (applied Scene)", scene.name)
             } else {
                 scene.name.clone()
@@ -2559,6 +2575,20 @@ fn scene_column_menu(
         ));
         ui.close();
     }
+    if ui
+        .button(if scene.standalone {
+            "Standalone scene (on)"
+        } else {
+            "Make standalone scene"
+        })
+        .clicked()
+    {
+        actions.push(UiAction::new(
+            "scenes/setSceneStandalone",
+            serde_json::json!({ "sceneId": scene.id, "standalone": !scene.standalone }),
+        ));
+        ui.close();
+    }
     if ui.button("Edit timing override").clicked() {
         grid.begin_timing(scene, &snapshot.performance);
         ui.close();
@@ -2657,6 +2687,7 @@ mod tests {
                 id: "scene-a".to_string(),
                 name: "Alpha".to_string(),
                 enabled: true,
+                standalone: false,
                 timing: None,
                 layers: (0..2)
                     .map(|row| SceneLayerView {

@@ -68,6 +68,7 @@ fn scene(
         id: id.to_string(),
         name: name.to_string(),
         enabled: true,
+        standalone: false,
         timing,
         layers,
     }

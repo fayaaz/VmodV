@@ -64,6 +64,7 @@ fn snapshot() -> EngineSnapshot {
             id: "scene-a".to_string(),
             name: "Alpha".to_string(),
             enabled: true,
+            standalone: false,
             timing: None,
             // Row 0 is occupied (needs confirmation); row 1 is empty (no dialog).
             layers: vec![populated(0, &["Ball", "Bands"]), empty(1)],

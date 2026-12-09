@@ -42,6 +42,7 @@ fn scene(id: &str, name: &str, layers: Vec<SceneLayerView>) -> SceneView {
         id: id.to_string(),
         name: name.to_string(),
         enabled: true,
+        standalone: false,
         timing: None,
         layers,
     }

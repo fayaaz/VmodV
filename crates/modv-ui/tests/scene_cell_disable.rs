@@ -33,6 +33,7 @@ fn snapshot_with(disabled: bool, module_names: Vec<String>) -> EngineSnapshot {
             id: "scene-1".to_string(),
             name: "Lone Chrome".to_string(),
             enabled: true,
+            standalone: false,
             timing: None,
             layers: vec![SceneCellView {
                 row: 0,

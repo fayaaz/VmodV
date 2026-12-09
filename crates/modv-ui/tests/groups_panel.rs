@@ -124,6 +124,7 @@ fn build_snapshot(groups: Vec<GroupView>, modules: Vec<ModuleView>) -> EngineSna
             id: "scene-a".to_string(),
             name: "Alpha".to_string(),
             enabled: true,
+            standalone: false,
             timing: None,
             layers: vec![SceneLayerView::default()],
         }],

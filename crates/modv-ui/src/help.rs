@@ -176,6 +176,9 @@ impl HelpTopic {
                 detected from the bass audio band and crossfading the Layers between Scenes. Each \
                 Layer independently waits a random time between the default min and max cell times \
                 before it advances, so Layers change on their own schedule rather than all at once. \
+                Right-click a Scene header to make it standalone (marked STANDALONE): Auto mode \
+                then only ever shows it whole-screen — when the first Layer advances onto it, every \
+                Layer follows — and when its time runs out all Layers move on together. \
                 Ctrl-drag a grid cell onto another Scene to copy its Layer exactly. A Scene JSON can \
                 be opened like a preset, and all Scenes can be exported and imported as a playlist JSON."
             }

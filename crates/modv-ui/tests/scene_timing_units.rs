@@ -17,6 +17,7 @@ fn scene(timing: Option<(f64, f64)>) -> SceneView {
         id: "scene-a".to_string(),
         name: "Lone Chrome".to_string(),
         enabled: true,
+        standalone: false,
         timing,
         layers: vec![SceneLayerView {
             row: 0,

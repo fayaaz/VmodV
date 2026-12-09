@@ -124,6 +124,7 @@ fn demo_snapshot() -> EngineSnapshot {
         id: "scene-1".to_string(),
         name: "Lone Chrome".to_string(),
         enabled: true,
+        standalone: false,
         timing: Some((4.0, 8.0)),
         layers: vec![
             SceneLayerView {

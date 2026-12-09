@@ -1148,6 +1148,10 @@ impl Store {
         // (`scenes.js:4156-4158`).
         self.deltas.push("scenes/SET_ACTIVE_ROWS", active_rows);
 
+        // Applying a standalone Scene while Auto mode runs puts the whole
+        // screen under its dwell; applying any other Scene releases it.
+        self.update_standalone_runtime(&scene_id, &scene);
+
         // A whole-scene change rebuilds every row; re-seed the dwell runtimes
         // with the new Groups so the next tick does not treat them as stale
         // (`resetAllRowRuntime`, `scenes.js:2792-2799`).
@@ -2548,6 +2552,33 @@ impl Store {
 
         let Some(scene) = self.update_scene_document(scene_id, |scene| {
             scene.insert("enabled".to_string(), json!(enabled));
+        }) else {
+            return Ok(Value::Null);
+        };
+        Ok(scene)
+    }
+
+    /// `scenes/setSceneStandalone`: mark or un-mark a Scene standalone.
+    /// Standalone Scenes are only ever shown whole-screen in Auto mode (see
+    /// `performance.rs`); the flag lives on the Scene document so it persists
+    /// in `scenes.json` with the rest of the Scene.
+    pub fn set_scene_standalone(
+        &mut self,
+        params: &Map<String, Value>,
+    ) -> Result<Value, StoreError> {
+        let scene_id = params
+            .get("sceneId")
+            .or_else(|| params.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let standalone = match params.get("standalone") {
+            Some(Value::Bool(flag)) => *flag,
+            Some(Value::Number(number)) => number.as_f64().is_some_and(|value| value != 0.0),
+            _ => false,
+        };
+
+        let Some(scene) = self.update_scene_document(scene_id, |scene| {
+            scene.insert("standalone".to_string(), json!(standalone));
         }) else {
             return Ok(Value::Null);
         };

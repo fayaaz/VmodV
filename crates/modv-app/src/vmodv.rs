@@ -4806,6 +4806,7 @@ fn scene_view(
         id,
         name,
         enabled,
+        standalone: modv_engine::scene_rows::is_scene_standalone(scene),
         timing,
         layers,
     }

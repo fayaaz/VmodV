@@ -176,6 +176,14 @@ pub fn is_scene_enabled(scene: &Value) -> bool {
     scene.is_object() && !matches!(scene.get("enabled"), Some(Value::Bool(false)))
 }
 
+/// Whether the Scene is marked standalone (`standalone: true`): Auto mode may
+/// only ever show it as a whole Scene, never as one row's cell among others.
+/// Only an explicit boolean `true` counts, so documents written before the
+/// flag existed (or with a truthy non-boolean) read as ordinary Scenes.
+pub fn is_scene_standalone(scene: &Value) -> bool {
+    scene.is_object() && matches!(scene.get("standalone"), Some(Value::Bool(true)))
+}
+
 /// `getRowNameIndex` (`scene-rows.js:27-32`): the trimmed name at a row, or
 /// `""` when the row has no name. Non-string entries read as unnamed.
 pub fn get_row_name_index(row_names: &[String], row_index: usize) -> String {
@@ -708,16 +716,21 @@ pub fn get_row_label(scenes: &[Value], row_index: usize, row_names: &[String]) -
 
 /// `getCandidateScenes` (`scene-rows.js:323-327`): enabled Scenes with a
 /// non-empty cell at the row, minus cells disabled for performance mode.
-fn get_candidate_scenes<'a>(
+/// `getCandidateScenes` (`scene-rows.js:323-327`) candidates for a row, with
+/// standalone Scenes optionally removed from the pool:
+/// leaving a standalone Scene must land on ordinary cells only.
+fn get_candidate_scenes_filtered<'a>(
     scenes: &'a [Value],
     row_index: usize,
     row_names: &[String],
     disabled_cells: &BTreeMap<String, Vec<usize>>,
+    exclude_standalone: bool,
 ) -> Vec<&'a Value> {
     scenes
         .iter()
         .filter(|scene| {
             is_scene_enabled(scene)
+                && (!exclude_standalone || !is_scene_standalone(scene))
                 && !is_row_cell_empty(scene, row_index, row_names)
                 && !scene
                     .get("id")
@@ -763,13 +776,45 @@ where
 pub fn pick_next_row_scene_with_disabled<'a, F>(
     args: &PickNextRowScene<'a>,
     disabled_cells: &BTreeMap<String, Vec<usize>>,
-    mut random: F,
+    random: F,
 ) -> Option<&'a Value>
 where
     F: FnMut() -> f64,
 {
-    let candidates =
-        get_candidate_scenes(args.scenes, args.row_index, args.row_names, disabled_cells);
+    pick_next_row_scene_filtered(args, disabled_cells, random, false)
+}
+
+/// [`pick_next_row_scene_with_disabled`] with standalone Scenes removed from
+/// the candidate pool. Used for a row's first cell when performance mode
+/// starts and for every row leaving a standalone Scene: neither may land on
+/// a standalone cell, which Auto mode only ever shows whole-screen.
+pub fn pick_next_row_scene_excluding_standalone<'a, F>(
+    args: &PickNextRowScene<'a>,
+    disabled_cells: &BTreeMap<String, Vec<usize>>,
+    random: F,
+) -> Option<&'a Value>
+where
+    F: FnMut() -> f64,
+{
+    pick_next_row_scene_filtered(args, disabled_cells, random, true)
+}
+
+fn pick_next_row_scene_filtered<'a, F>(
+    args: &PickNextRowScene<'a>,
+    disabled_cells: &BTreeMap<String, Vec<usize>>,
+    mut random: F,
+    exclude_standalone: bool,
+) -> Option<&'a Value>
+where
+    F: FnMut() -> f64,
+{
+    let candidates = get_candidate_scenes_filtered(
+        args.scenes,
+        args.row_index,
+        args.row_names,
+        disabled_cells,
+        exclude_standalone,
+    );
 
     if candidates.is_empty() {
         return None;
@@ -845,7 +890,33 @@ where
 pub fn resolve_row_advance_scene_with_disabled<'a, F>(
     args: &ResolveRowAdvanceScene<'a>,
     disabled_cells: &BTreeMap<String, Vec<usize>>,
+    random: F,
+) -> Option<&'a Value>
+where
+    F: FnMut() -> f64,
+{
+    resolve_row_advance_scene_filtered(args, disabled_cells, random, false)
+}
+
+/// [`resolve_row_advance_scene_with_disabled`] with standalone Scenes removed
+/// from the pool: a prewarmed standalone Scene is discarded like any other
+/// invalid pending pick, and the fresh pick never lands on one.
+pub fn resolve_row_advance_scene_excluding_standalone<'a, F>(
+    args: &ResolveRowAdvanceScene<'a>,
+    disabled_cells: &BTreeMap<String, Vec<usize>>,
+    random: F,
+) -> Option<&'a Value>
+where
+    F: FnMut() -> f64,
+{
+    resolve_row_advance_scene_filtered(args, disabled_cells, random, true)
+}
+
+fn resolve_row_advance_scene_filtered<'a, F>(
+    args: &ResolveRowAdvanceScene<'a>,
+    disabled_cells: &BTreeMap<String, Vec<usize>>,
     mut random: F,
+    exclude_standalone: bool,
 ) -> Option<&'a Value>
 where
     F: FnMut() -> f64,
@@ -858,6 +929,7 @@ where
 
         if let Some(pending) = pending
             && is_scene_enabled(pending)
+            && (!exclude_standalone || !is_scene_standalone(pending))
             && !is_row_cell_empty(pending, args.row_index, args.row_names)
             && !is_scene_cell_disabled(disabled_cells, pending_id, args.row_index)
         {
@@ -865,7 +937,7 @@ where
         }
     }
 
-    pick_next_row_scene_with_disabled(
+    pick_next_row_scene_filtered(
         &PickNextRowScene {
             scenes: args.scenes,
             row_index: args.row_index,
@@ -875,7 +947,41 @@ where
         },
         disabled_cells,
         &mut random,
+        exclude_standalone,
     )
+}
+
+/// The next Scene after `after_scene_id` in grid order for one row, skipping
+/// standalone Scenes, disabled Scenes/cells and empty cells, wrapping at the
+/// end. This is where a row lands when Auto mode leaves the standalone Scene
+/// it was showing in serial (`in-order`) mode: the sequence resumes right
+/// after the standalone Scene rather than restarting at the first Scene.
+/// `None` when no ordinary Scene has a cell at the row, or when
+/// `after_scene_id` is not in the list.
+pub fn serial_successor_excluding_standalone<'a>(
+    scenes: &'a [Value],
+    row_index: usize,
+    after_scene_id: &str,
+    row_names: &[String],
+    disabled_cells: &BTreeMap<String, Vec<usize>>,
+) -> Option<&'a Value> {
+    let start = scenes
+        .iter()
+        .position(|scene| scene.get("id").and_then(Value::as_str) == Some(after_scene_id))?;
+    let count = scenes.len();
+    (1..=count).find_map(|offset| {
+        let scene = &scenes[(start + offset) % count];
+        let valid = is_scene_enabled(scene)
+            && !is_scene_standalone(scene)
+            && !is_row_cell_empty(scene, row_index, row_names)
+            && !scene
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|scene_id| {
+                    is_scene_cell_disabled(disabled_cells, scene_id, row_index)
+                });
+        valid.then_some(scene)
+    })
 }
 
 /// Arguments for [`should_advance_row`] (`scene-rows.js:407-431`).
@@ -1016,6 +1122,91 @@ mod tests {
         assert!(is_scene_enabled(&json!({"enabled": true})));
         assert!(is_scene_enabled(&json!({})));
         assert!(is_scene_enabled(&json!({"enabled": 0})));
+    }
+
+    #[test]
+    fn only_an_explicit_true_marks_a_scene_standalone() {
+        assert!(is_scene_standalone(&json!({"standalone": true})));
+        assert!(!is_scene_standalone(&json!({"standalone": false})));
+        assert!(!is_scene_standalone(&json!({})));
+        assert!(!is_scene_standalone(&json!({"standalone": 1})));
+        assert!(!is_scene_standalone(&Value::Null));
+    }
+
+    fn standalone(id: &str) -> Value {
+        let mut value = scene(id, json!([a("A")]));
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("standalone".to_string(), json!(true));
+        value
+    }
+
+    #[test]
+    fn pick_excluding_standalone_skips_standalone_cells_in_both_orders() {
+        let scenes = [
+            scene("one", json!([a("A")])),
+            standalone("solo"),
+            scene("two", json!([a("A")])),
+        ];
+        let serial = pick_next_row_scene_excluding_standalone(
+            &PickNextRowScene {
+                scenes: &scenes,
+                row_index: 0,
+                current_scene_id: Some("one"),
+                order: "in-order",
+                row_names: &[],
+            },
+            &BTreeMap::new(),
+            || 0.0,
+        )
+        .expect("a pick");
+        assert_eq!(
+            serial["id"],
+            json!("two"),
+            "serial skips the standalone Scene"
+        );
+
+        // Every random roll must land on an ordinary Scene.
+        for roll in [0.0, 0.25, 0.5, 0.75, 0.999] {
+            let picked = pick_next_row_scene_excluding_standalone(
+                &PickNextRowScene {
+                    scenes: &scenes,
+                    row_index: 0,
+                    current_scene_id: Some("one"),
+                    order: "random",
+                    row_names: &[],
+                },
+                &BTreeMap::new(),
+                || roll,
+            )
+            .expect("a pick");
+            assert_ne!(picked["id"], json!("solo"), "roll {roll} picked standalone");
+        }
+    }
+
+    #[test]
+    fn serial_successor_resumes_after_the_standalone_scene() {
+        let scenes = [
+            scene("one", json!([a("A")])),
+            standalone("solo"),
+            scene("two", json!([a("A")])),
+            standalone("solo-2"),
+        ];
+        let next = serial_successor_excluding_standalone(&scenes, 0, "solo", &[], &BTreeMap::new())
+            .expect("a successor");
+        assert_eq!(next["id"], json!("two"));
+
+        // Wraps past the trailing standalone Scene back to the first Scene.
+        let wrapped =
+            serial_successor_excluding_standalone(&scenes, 0, "solo-2", &[], &BTreeMap::new())
+                .expect("a successor");
+        assert_eq!(wrapped["id"], json!("one"));
+
+        assert!(
+            serial_successor_excluding_standalone(&scenes, 0, "missing", &[], &BTreeMap::new())
+                .is_none()
+        );
     }
 
     // ————————————————— isRowCellEmpty —————————————————

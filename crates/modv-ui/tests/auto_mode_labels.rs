@@ -16,6 +16,7 @@ fn snapshot(enabled: bool) -> EngineSnapshot {
         id: "scene-a".to_string(),
         name: "Lone Chrome".to_string(),
         enabled: true,
+        standalone: false,
         timing: Some((8.0, 16.0)),
         layers: vec![SceneLayerView {
             row: 0,

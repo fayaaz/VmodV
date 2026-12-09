@@ -459,6 +459,17 @@ impl SceneLibrary {
         true
     }
 
+    /// `scenes/setSceneStandalone`.
+    pub fn set_standalone(&mut self, scene_id: &str, standalone: bool) -> bool {
+        let Some(scene) = self.find_mut(scene_id) else {
+            return false;
+        };
+        if let Some(object) = scene.as_object_mut() {
+            object.insert("standalone".to_string(), json!(standalone));
+        }
+        true
+    }
+
     /// `scenes/updateSceneTiming`.
     ///
     /// Values are in the active performance unit and run through the same
@@ -1665,6 +1676,7 @@ fn scene_view(
         id,
         name,
         enabled,
+        standalone: modv_engine::scene_rows::is_scene_standalone(scene),
         timing,
         layers,
     }

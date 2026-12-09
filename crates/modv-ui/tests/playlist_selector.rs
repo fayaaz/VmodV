@@ -23,6 +23,7 @@ fn snapshot() -> EngineSnapshot {
             id: "scene-a".to_string(),
             name: "Alpha".to_string(),
             enabled: true,
+            standalone: false,
             timing: None,
             layers: vec![SceneLayerView {
                 row: 0,

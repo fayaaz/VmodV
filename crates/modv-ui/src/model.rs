@@ -2402,6 +2402,10 @@ pub struct SceneView {
     pub id: String,
     pub name: String,
     pub enabled: bool,
+    /// Marked standalone: Auto mode only ever shows this Scene whole-screen,
+    /// never as a single row's cell. Persisted on the Scene document as
+    /// `standalone: true`.
+    pub standalone: bool,
     /// Per-Scene timing override as `(min, max)` in the performance timing
     /// unit (`performance.timing_unit`), when the Scene sets one.
     pub timing: Option<(f64, f64)>,

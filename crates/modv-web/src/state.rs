@@ -24,7 +24,9 @@ use modv_engine::engine_state::{
 use modv_engine::inputs::{Input, InputLink};
 use modv_engine::props::coerce_prop_value;
 use modv_engine::scene_rows::{
-    PickNextRowScene, ShouldAdvanceRow, pick_next_row_scene_with_disabled, should_advance_row,
+    PickNextRowScene, ShouldAdvanceRow, is_scene_enabled, is_scene_standalone,
+    pick_next_row_scene_excluding_standalone, pick_next_row_scene_with_disabled,
+    serial_successor_excluding_standalone, should_advance_row,
 };
 use modv_engine::scene_timing::{
     normalize_transition_duration, pick_cell_dwell_numeric, resolve_scene_timing_at,
@@ -94,6 +96,8 @@ struct PerformanceRow {
 #[derive(Clone, Debug, Default)]
 struct PerformanceRuntime {
     rows: Vec<PerformanceRow>,
+    /// Live standalone Scene holding the whole screen, when one is showing.
+    standalone: Option<PerformanceRow>,
     active: BTreeMap<usize, String>,
     rng: u64,
 }
@@ -840,7 +844,7 @@ impl WebState {
                     order: &order,
                     row_names: &row_names,
                 };
-                pick_next_row_scene_with_disabled(&args, &disabled, || runtime.next_random())
+                pick_next_row_scene_excluding_standalone(&args, &disabled, || runtime.next_random())
                     .cloned()
             };
             let Some(scene) = picked else {
@@ -912,6 +916,14 @@ impl WebState {
         if dt <= 0.0 {
             return;
         }
+        // A live standalone Scene owns the whole screen: rows do not advance
+        // underneath it, and its dwell pauses while its entry transition runs.
+        if self.performance_runtime.standalone.is_some() {
+            if self.transition.is_none() && self.tick_standalone(dt, phrase_flipped) {
+                self.dirty = true;
+            }
+            return;
+        }
         let row_names = self.scenes.row_names();
         let disabled = self.scenes.disabled_cells();
         let order = self
@@ -970,6 +982,16 @@ impl WebState {
             let Some(scene_id) = scene.get("id").and_then(Value::as_str).map(str::to_string) else {
                 continue;
             };
+            if is_scene_standalone(&scene) {
+                // The first cell to reach a standalone Scene takes the whole
+                // screen with it; no further row advances this tick.
+                self.apply_action(&UiAction::new(
+                    "scenes/applyScene",
+                    json!({ "sceneId": scene_id }),
+                ));
+                changed = true;
+                break;
+            }
             let old_row = self.capture_row_group(row);
             if !self.scenes.apply_row(
                 &scene_id,
@@ -996,6 +1018,114 @@ impl WebState {
         }
     }
 
+    /// Advance the live standalone Scene's whole-screen dwell; on expiry
+    /// every row leaves together. Returns whether any row changed Scene.
+    fn tick_standalone(&mut self, dt: f64, phrase_flipped: bool) -> bool {
+        let Some(mut runtime) = self.performance_runtime.standalone.clone() else {
+            return false;
+        };
+        let scene = runtime
+            .scene_id
+            .as_deref()
+            .and_then(|id| self.scenes.find(id))
+            .cloned();
+        let still_live = scene
+            .as_ref()
+            .is_some_and(|scene| is_scene_enabled(scene) && is_scene_standalone(scene));
+        if still_live {
+            runtime.dwell += dt;
+            let timing =
+                resolve_scene_timing_at(scene.as_ref(), Some(self.scenes.performance()), self.bpm);
+            let decision = {
+                let perf = &mut self.performance_runtime;
+                should_advance_row(
+                    &ShouldAdvanceRow {
+                        dwell: runtime.dwell,
+                        min_seconds: Some(timing.min_seconds),
+                        max_seconds: Some(timing.max_seconds),
+                        target_seconds: Some(runtime.target),
+                        phrase_flipped,
+                    },
+                    || perf.next_random(),
+                )
+            };
+            if !decision.advance {
+                self.performance_runtime.standalone = Some(runtime);
+                return false;
+            }
+        }
+        self.exit_standalone_scene()
+    }
+
+    /// Every row transitions in this tick to its next ordinary cell: random
+    /// in random order, the in-order successor of the standalone Scene in
+    /// serial order. Standalone Scenes are never an exit target.
+    fn exit_standalone_scene(&mut self) -> bool {
+        let Some(runtime) = self.performance_runtime.standalone.take() else {
+            return false;
+        };
+        let scene_id = runtime.scene_id.unwrap_or_default();
+        let row_names = self.scenes.row_names();
+        let disabled = self.scenes.disabled_cells();
+        let order = self
+            .scenes
+            .performance()
+            .get("order")
+            .and_then(Value::as_str)
+            .unwrap_or("in-order")
+            .to_string();
+        let mut changed = false;
+        for row in 0..self.performance_runtime.rows.len() {
+            let picked = if order == "random" {
+                let args = PickNextRowScene {
+                    scenes: self.scenes.scenes(),
+                    row_index: row,
+                    current_scene_id: Some(&scene_id),
+                    order: &order,
+                    row_names: &row_names,
+                };
+                pick_next_row_scene_excluding_standalone(&args, &disabled, || {
+                    self.performance_runtime.next_random()
+                })
+                .cloned()
+            } else {
+                serial_successor_excluding_standalone(
+                    self.scenes.scenes(),
+                    row,
+                    &scene_id,
+                    &row_names,
+                    &disabled,
+                )
+                .cloned()
+            };
+            let Some(scene) = picked else {
+                continue;
+            };
+            let Some(next_id) = scene.get("id").and_then(Value::as_str).map(str::to_string) else {
+                continue;
+            };
+            let old_row = self.capture_row_group(row);
+            if !self.scenes.apply_row(
+                &next_id,
+                row,
+                &self.registry,
+                &mut self.state,
+                &mut self.tweens,
+                self.bpm,
+            ) {
+                continue;
+            }
+            if let Some((old_group, old_modules)) = old_row {
+                self.begin_row_transition(row, old_group, old_modules);
+            }
+            self.reset_performance_row(row, &scene);
+            self.performance_runtime.active.insert(row, next_id.clone());
+            self.scenes.set_current_scene(Some(&next_id));
+            changed = true;
+        }
+        changed
+    }
+
     fn reset_performance_row(&mut self, row: usize, scene: &Value) {
         while self.performance_runtime.rows.len() <= row {
             self.performance_runtime
@@ -1020,6 +1150,7 @@ impl WebState {
     fn sync_performance_scene(&mut self, scene_id: &str) {
         self.scenes.set_current_scene(Some(scene_id));
         if !self.performance_enabled() {
+            self.performance_runtime.standalone = None;
             return;
         }
         let row_count = self.scenes.row_count();
@@ -1041,6 +1172,23 @@ impl WebState {
                 self.reset_performance_row(row, &scene);
             }
         }
+        // A standalone Scene applied whole-screen starts its shared dwell;
+        // any other whole apply releases it.
+        self.performance_runtime.standalone = is_scene_standalone(&scene).then(|| {
+            let timing =
+                resolve_scene_timing_at(Some(&scene), Some(self.scenes.performance()), self.bpm);
+            let roll = self.performance_runtime.next_random();
+            let target = pick_cell_dwell_numeric(
+                Some(timing.min_seconds),
+                Some(timing.max_seconds),
+                Some(roll),
+            );
+            PerformanceRow {
+                scene_id: Some(scene_id.to_string()),
+                dwell: 0.0,
+                target,
+            }
+        });
     }
 
     /// One row applied manually becomes that row's live Scene.
@@ -1049,6 +1197,8 @@ impl WebState {
         if !self.performance_enabled() {
             return;
         }
+        // A manual per-row apply breaks a live standalone Scene's hold.
+        self.performance_runtime.standalone = None;
         if let Some(scene) = self.scenes.find(scene_id).cloned() {
             self.reset_performance_row(row, &scene);
             self.performance_runtime
@@ -1684,6 +1834,16 @@ impl WebState {
                     return false;
                 };
                 self.scenes.set_enabled(scene_id, enabled)
+            }
+            "scenes/setSceneStandalone" => {
+                let Some(scene_id) = action.payload.get("sceneId").and_then(Value::as_str) else {
+                    return false;
+                };
+                let Some(standalone) = action.payload.get("standalone").and_then(Value::as_bool)
+                else {
+                    return false;
+                };
+                self.scenes.set_standalone(scene_id, standalone)
             }
             "scenes/updateSceneTiming" => {
                 let Some(scene_id) = action.payload.get("sceneId").and_then(Value::as_str) else {
@@ -3193,6 +3353,91 @@ mod tests {
                 .collect::<Vec<_>>(),
             "the live modules follow the advanced rows"
         );
+    }
+
+    #[test]
+    fn serial_performance_enters_and_exits_a_standalone_scene_whole_screen() {
+        fn scene_doc(id: &str) -> Value {
+            json!({
+                "id": id,
+                "name": id,
+                "groups": [
+                    { "id": format!("{id}-bg"), "name": "Background", "hidden": false, "modules": [format!("{id}-bands")], "enabled": 1, "alpha": 1, "inherit": false, "inheritFrom": -1, "pipeline": false, "clearing": true, "compositeOperation": "normal" },
+                    { "id": format!("{id}-fx"), "name": "Effects", "hidden": false, "modules": [format!("{id}-ball")], "enabled": 1, "alpha": 1, "inherit": false, "inheritFrom": -1, "pipeline": false, "clearing": true, "compositeOperation": "normal" },
+                ],
+                "modules": {
+                    format!("{id}-bands"): { "$id": format!("{id}-bands"), "$moduleName": "Bands", "meta": { "name": "Bands", "enabled": true }, "props": {}, "data": {}, "$props": {} },
+                    format!("{id}-ball"): { "$id": format!("{id}-ball"), "$moduleName": "Ball", "meta": { "name": "Ball", "enabled": true }, "props": {}, "data": {}, "$props": {} },
+                },
+            })
+        }
+
+        let mut state = WebState::new();
+        state.scenes = SceneLibrary::from_json(&json!({
+            "scenes": [scene_doc("scene-a"), scene_doc("scene-b"), scene_doc("scene-c")],
+            "performance": { "order": "in-order", "allowedTransitions": ["Fade"] },
+        }))
+        .expect("small library loads");
+
+        assert!(state.apply_action(&UiAction::new(
+            "scenes/setSceneStandalone",
+            json!({ "sceneId": "scene-b", "standalone": true })
+        )));
+        assert_eq!(
+            state
+                .scenes
+                .find("scene-b")
+                .and_then(|scene| scene.get("standalone")),
+            Some(&json!(true)),
+            "the flag lands on the Scene document"
+        );
+
+        enable_performance(&mut state);
+        assert!(
+            state.performance_runtime.standalone.is_none(),
+            "performance does not open on the standalone Scene"
+        );
+
+        // Serial entry: the first row to advance into scene-b takes the
+        // whole screen with it.
+        let mut entered = false;
+        for _ in 0..400 {
+            state.tick_performance(0.1, false);
+            state.tick_transitions(0.1);
+            if state.performance_runtime.standalone.is_some() {
+                entered = true;
+                break;
+            }
+        }
+        assert!(entered, "serial advance enters the standalone Scene");
+        assert!(
+            state
+                .performance_runtime
+                .active
+                .values()
+                .all(|id| id == "scene-b"),
+            "every row shows the standalone Scene: {:?}",
+            state.performance_runtime.active
+        );
+
+        // Serial exit: its dwell expires and both rows leave together for
+        // the next in-order Scene.
+        let mut exited = false;
+        for _ in 0..400 {
+            state.tick_performance(0.1, false);
+            state.tick_transitions(0.1);
+            if state.performance_runtime.standalone.is_none()
+                && state
+                    .performance_runtime
+                    .active
+                    .values()
+                    .all(|id| id == "scene-c")
+            {
+                exited = true;
+                break;
+            }
+        }
+        assert!(exited, "both rows exit together to the next in-order Scene");
     }
 
     #[test]

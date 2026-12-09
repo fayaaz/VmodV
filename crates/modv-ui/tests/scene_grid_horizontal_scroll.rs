@@ -35,6 +35,7 @@ fn snapshot() -> EngineSnapshot {
                 id: (*id).to_string(),
                 name: (*name).to_string(),
                 enabled: true,
+                standalone: false,
                 timing: None,
                 layers: (0..5)
                     .map(|row| SceneCellView {
