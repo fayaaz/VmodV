@@ -2729,11 +2729,18 @@ impl ModuleMetaView {
                     .collect()
             })
             .unwrap_or_default();
+        // `galleryCategory` is the registry's corrected Gallery section (the
+        // declared `category` stays untouched for presets/Scenes and quality).
+        let category = meta
+            .get("galleryCategory")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| get("category"));
         let mut view = Self {
             name: name.to_string(),
             module_type: get("type"),
             kind: kind.to_string(),
-            category: get("category"),
+            category,
             author: get("author"),
             version: get("version"),
             description: get("description"),

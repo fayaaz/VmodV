@@ -96,6 +96,131 @@ pub fn name_tags(name: &str) -> Vec<String> {
     tags
 }
 
+/// The Gallery section a module belongs to.
+pub const GALLERY_EFFECTS: &str = "effects";
+/// The Gallery's 2D-generator section.
+pub const GALLERY_TWO_D: &str = "2d-scenes";
+/// The Gallery's 3D-generator section.
+pub const GALLERY_THREE_D: &str = "3d-scenes";
+
+/// Header/name tags that describe a three-dimensional generator.
+const THREE_D_TAGS: &[&str] = &[
+    "3d",
+    "raymarch",
+    "raymarching",
+    "sdf",
+    "volumetric",
+    "kifs",
+    "csg",
+];
+
+/// ISF generators whose 3D nature is not visible in their header or source
+/// vocabulary (a height-map ocean and a volumetric fractal tunnel).
+const THREE_D_ISF_GENERATORS: &[&str] = &["st_Ms2SD1.fs", "diatribes -water cavern mod"];
+
+/// A 2D scene that mentions SDFs (the Windows XP window-trail glitch draws 2D
+/// distance fields).
+const TWO_D_ISF_GENERATORS: &[&str] = &["Not Responding"];
+
+/// Strong source-level markers of a raymarched/3D shader.
+const THREE_D_SOURCE_MARKERS: &[&str] = &[
+    "raymarch",
+    "raymarching",
+    "ray marching",
+    "sdsphere",
+    "sdbox",
+    "sdtorus",
+    "smin(",
+    "opsmoothunion",
+    "map(vec3",
+    "map (vec3",
+    "vec3 cpos",
+    "vec3 cdir",
+    "vec3 ray",
+    "heightmaptracing",
+    "march(vec3",
+    "march (vec3",
+    "rayorigin",
+    "raydir",
+    "cameraorigin",
+    "raydirection",
+];
+
+/// The Gallery section for an ISF module.
+///
+/// A declared `MODV_CATEGORY` wins. Otherwise a filter/transition is an
+/// effect (it consumes the incoming canvas), while a generator is a 2D or 3D
+/// generator. 3D is picked from the header tags (`3d`, `raymarch`, `sdf`, …),
+/// strong source markers (`vec3 ro`, `sdSphere`, a `map(vec3 …)` SDF, …) or a
+/// small curated exception list. Everything else is a 2D generator.
+pub fn isf_gallery_category(
+    name: &str,
+    filter_type: &str,
+    header_tags: &[String],
+    fragment_source: &str,
+    declared: Option<&str>,
+) -> &'static str {
+    if let Some(category) = declared {
+        return match category {
+            GALLERY_TWO_D => GALLERY_TWO_D,
+            GALLERY_THREE_D => GALLERY_THREE_D,
+            _ => GALLERY_EFFECTS,
+        };
+    }
+    if matches!(filter_type, "filter" | "transition") {
+        return GALLERY_EFFECTS;
+    }
+    if is_3d_isf_generator(name, header_tags, fragment_source) {
+        GALLERY_THREE_D
+    } else {
+        GALLERY_TWO_D
+    }
+}
+
+fn is_3d_isf_generator(name: &str, header_tags: &[String], fragment_source: &str) -> bool {
+    if TWO_D_ISF_GENERATORS.contains(&name) {
+        return false;
+    }
+    if THREE_D_ISF_GENERATORS.contains(&name) {
+        return true;
+    }
+    if header_tags.iter().any(|tag| tag == "2d") {
+        return false;
+    }
+    if header_tags
+        .iter()
+        .any(|tag| THREE_D_TAGS.contains(&tag.as_str()))
+    {
+        return true;
+    }
+    let source = fragment_source.to_ascii_lowercase();
+    if THREE_D_SOURCE_MARKERS
+        .iter()
+        .any(|marker| source.contains(marker))
+    {
+        return true;
+    }
+    ["ro", "rd", "ori", "dir"]
+        .iter()
+        .any(|name| declares_vec3(&source, name))
+}
+
+/// Whether `source` declares a variable `vec3 <name>` (so `vec3 rosyorange`
+/// does not match `ro`).
+fn declares_vec3(source: &str, name: &str) -> bool {
+    let needle = format!("vec3 {name}");
+    let mut start = 0;
+    while let Some(index) = source[start..].find(&needle) {
+        let end = start + index + needle.len();
+        let next = source[end..].chars().next();
+        if !next.is_some_and(|character| character.is_ascii_alphanumeric() || character == '_') {
+            return true;
+        }
+        start += index + 1;
+    }
+    false
+}
+
 /// Merge the renderer baseline, header tags, name words and curated extras.
 pub fn module_tags(
     name: &str,
@@ -171,6 +296,110 @@ mod tests {
         );
         assert!(tags.iter().any(|tag| tag == "generator"), "{tags:?}");
         assert!(tags.iter().any(|tag| tag == "mycelium"), "{tags:?}");
+    }
+
+    #[test]
+    fn isf_generators_without_3d_signals_are_2d_scenes() {
+        assert_eq!(
+            isf_gallery_category("Gradient", "generator", &[], "void main() {}", None),
+            GALLERY_TWO_D
+        );
+        assert_eq!(
+            isf_gallery_category(
+                "Gradient",
+                "generator",
+                &["generator".to_string()],
+                "void main() {}",
+                None
+            ),
+            GALLERY_TWO_D
+        );
+    }
+
+    #[test]
+    fn isf_3d_signals_pick_the_3d_section() {
+        assert_eq!(
+            isf_gallery_category(
+                "Tunnel",
+                "generator",
+                &["generator".to_string(), "raymarch".to_string()],
+                "void main() {}",
+                None
+            ),
+            GALLERY_THREE_D
+        );
+        assert_eq!(
+            isf_gallery_category(
+                "Tunnel",
+                "generator",
+                &[],
+                "vec3 ro = vec3(0.0); void main() {}",
+                None
+            ),
+            GALLERY_THREE_D
+        );
+        assert_eq!(
+            isf_gallery_category("st_Ms2SD1.fs", "generator", &[], "", None),
+            GALLERY_THREE_D
+        );
+    }
+
+    #[test]
+    fn isf_filters_transitions_and_2d_tags_stay_out_of_the_3d_section() {
+        assert_eq!(
+            isf_gallery_category(
+                "Warp",
+                "filter",
+                &["distortion".to_string()],
+                "vec3 ro = vec3(0.0);",
+                None
+            ),
+            GALLERY_EFFECTS
+        );
+        assert_eq!(
+            isf_gallery_category("Wipe", "transition", &[], "vec3 ray;", None),
+            GALLERY_EFFECTS
+        );
+        assert_eq!(
+            isf_gallery_category(
+                "Not Responding",
+                "generator",
+                &["generator".to_string(), "2d".to_string(), "sdf".to_string()],
+                "float sdf(vec2 p) {}",
+                None
+            ),
+            GALLERY_TWO_D
+        );
+    }
+
+    #[test]
+    fn isf_declared_category_wins() {
+        assert_eq!(
+            isf_gallery_category(
+                "Flat",
+                "generator",
+                &["3d".to_string()],
+                "vec3 ro;",
+                Some(GALLERY_TWO_D)
+            ),
+            GALLERY_TWO_D
+        );
+        assert_eq!(
+            isf_gallery_category("Warp", "filter", &[], "", Some(GALLERY_THREE_D)),
+            GALLERY_THREE_D
+        );
+        assert_eq!(
+            isf_gallery_category("Warp", "filter", &[], "", Some(GALLERY_EFFECTS)),
+            GALLERY_EFFECTS
+        );
+    }
+
+    #[test]
+    fn vec3_declaration_matching_is_token_aware() {
+        assert!(!declares_vec3("const vec3 rosyorange = vec3(1.0);", "ro"));
+        assert!(declares_vec3("vec3 ro=vec3(0.0);", "ro"));
+        assert!(declares_vec3("vec3 ro = vec3(0.0);", "ro"));
+        assert!(declares_vec3("vec3 dir;", "dir"));
     }
 
     #[test]

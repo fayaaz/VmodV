@@ -1671,7 +1671,57 @@ impl ModuleRegistry {
         let mut meta = self.meta_fields_untagged(name)?;
         let tags = self.descriptive_tags(name)?;
         meta.insert("tags".to_string(), json!(tags));
+        meta.insert(
+            "galleryCategory".to_string(),
+            json!(self.gallery_category(name)?),
+        );
         Some(meta)
+    }
+
+    /// The Gallery section a registered module belongs to.
+    ///
+    /// Native modules use their declared category. ISF is classified from the
+    /// shader itself ([`modv_renderers::module_tags::isf_gallery_category`]):
+    /// filters and transitions are effects, while generators are split into
+    /// 2D and 3D by their header tags and raymarch source markers. The
+    /// Gallery used to drop every undeclared ISF module into Effects, which
+    /// left most generators misfiled.
+    pub fn gallery_category(&self, name: &str) -> Option<&'static str> {
+        use modv_renderers::module_tags::{GALLERY_EFFECTS, GALLERY_THREE_D, GALLERY_TWO_D};
+        Some(match self.kind(name)? {
+            ModuleKind::Shader => {
+                let category = self.shader_module(name)?.category.as_deref();
+                match category {
+                    Some(GALLERY_TWO_D) => GALLERY_TWO_D,
+                    Some(GALLERY_THREE_D) => GALLERY_THREE_D,
+                    // Plasma predates the JS `meta.category` field and still
+                    // has none; it is a self-contained generator like Bands.
+                    _ if name == "Plasma" => GALLERY_TWO_D,
+                    _ => GALLERY_EFFECTS,
+                }
+            }
+            ModuleKind::TwoD => match self.two_d_definition(name)?.meta.category {
+                Some(GALLERY_EFFECTS) => GALLERY_EFFECTS,
+                Some(GALLERY_THREE_D) => GALLERY_THREE_D,
+                _ => GALLERY_TWO_D,
+            },
+            ModuleKind::Point10 => match self.point10_definition(name)?.meta.category {
+                GALLERY_EFFECTS => GALLERY_EFFECTS,
+                GALLERY_THREE_D => GALLERY_THREE_D,
+                _ => GALLERY_TWO_D,
+            },
+            ModuleKind::Isf => {
+                let definition = self.isf_definition(name)?;
+                modv_renderers::module_tags::isf_gallery_category(
+                    name,
+                    definition.document.filter_type(),
+                    &definition.meta.tags,
+                    &definition.document.fragment_source,
+                    definition.meta.category.as_deref(),
+                )
+            }
+            ModuleKind::Milkdrop => GALLERY_EFFECTS,
+        })
     }
 
     /// The descriptive tags the Gallery and the module info window show for a
@@ -1682,28 +1732,7 @@ impl ModuleRegistry {
     /// and any curated extras from [`modv_renderers::module_tags`].
     pub fn descriptive_tags(&self, name: &str) -> Option<Vec<String>> {
         let kind = self.kind(name)?;
-        let category: Option<String> = match kind {
-            ModuleKind::Shader => self
-                .shader_module(name)?
-                .category
-                .clone()
-                .map(|c| c.into_owned()),
-            ModuleKind::TwoD => self
-                .two_d_definition(name)?
-                .meta
-                .category
-                .map(str::to_string),
-            ModuleKind::Point10 => {
-                let category = &self.point10_definition(name)?.meta.category;
-                if category.is_empty() {
-                    None
-                } else {
-                    Some(category.to_string())
-                }
-            }
-            ModuleKind::Isf => self.isf_definition(name)?.meta.category.clone(),
-            ModuleKind::Milkdrop => Some(self.milkdrop_definition(name)?.meta.category.clone()),
-        };
+        let category = self.gallery_category(name)?;
         let header_tags: Vec<String> = match kind {
             ModuleKind::Isf => self.isf_definition(name)?.meta.tags.clone(),
             _ => Vec::new(),
@@ -1711,7 +1740,7 @@ impl ModuleRegistry {
         Some(modv_renderers::module_tags::module_tags(
             name,
             kind.as_str(),
-            category.as_deref(),
+            Some(category),
             &header_tags,
         ))
     }
@@ -3118,6 +3147,89 @@ mod tests {
     }
 
     #[test]
+    fn gallery_category_files_native_generators_out_of_effects() {
+        let registry = ModuleRegistry::builtin();
+        assert_eq!(registry.gallery_category("Plasma"), Some("2d-scenes"));
+        assert_eq!(registry.gallery_category("Bands"), Some("2d-scenes"));
+        assert_eq!(registry.gallery_category("Ball"), Some("2d-scenes"));
+        assert_eq!(registry.gallery_category("Spore Grove"), Some("3d-scenes"));
+        assert_eq!(
+            registry.gallery_category("Caustic Observatory"),
+            Some("effects")
+        );
+
+        let plasma = registry
+            .meta_fields("Plasma")
+            .expect("Plasma is registered");
+        assert_eq!(plasma["galleryCategory"], json!("2d-scenes"));
+        assert!(
+            plasma["tags"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tag| tag == "scene"),
+            "the generator baseline tag follows the corrected section: {plasma:?}"
+        );
+    }
+
+    #[test]
+    fn isf_generators_are_scenes_while_filters_and_transitions_are_effects() {
+        let dir = write_inline_isf(
+            r#"/*{ "CATEGORIES": ["generator"] }*/
+            void main() { gl_FragColor = vec4(0.0); }"#,
+        );
+        let registry = ModuleRegistry::build(Some(&dir));
+        assert_eq!(
+            registry.gallery_category("Inline Test"),
+            Some("2d-scenes"),
+            "an image-free generator is not an effect"
+        );
+        assert_eq!(
+            registry.meta_fields("Inline Test").unwrap()["galleryCategory"],
+            json!("2d-scenes")
+        );
+        std::fs::remove_dir_all(&dir).ok();
+
+        let dir = write_inline_isf(
+            r#"/*{ "CATEGORIES": ["generator", "raymarch"] }*/
+            vec3 ro; void main() { gl_FragColor = vec4(0.0); }"#,
+        );
+        let registry = ModuleRegistry::build(Some(&dir));
+        assert_eq!(registry.gallery_category("Inline Test"), Some("3d-scenes"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn every_corpus_generator_is_a_scene_and_every_filter_is_an_effect() {
+        let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/isf");
+        let registry = ModuleRegistry::build(Some(&corpus));
+        for definition in registry.isf_definitions() {
+            let name = &definition.name;
+            let category = registry.gallery_category(name).expect("category");
+            match definition.document.filter_type() {
+                "filter" | "transition" => assert_eq!(
+                    category, "effects",
+                    "{name} consumes an image input and must stay an effect"
+                ),
+                _ => assert!(
+                    matches!(category, "2d-scenes" | "3d-scenes"),
+                    "{name} is a generator but was filed as {category}"
+                ),
+            }
+            let tags = registry.descriptive_tags(name).expect("tags");
+            let baseline = if category == "effects" {
+                "effect"
+            } else {
+                "scene"
+            };
+            assert!(
+                tags.iter().any(|tag| tag == baseline),
+                "{name} ({category}) is missing the {baseline} baseline: {tags:?}"
+            );
+        }
+    }
+
+    #[test]
     fn isf_meta_fields_include_header_categories_as_tags() {
         let source = r#"/*{
             "CREDIT": "by test",
@@ -3128,7 +3240,7 @@ mod tests {
         let dir = write_inline_isf(source);
         let registry = ModuleRegistry::build(Some(&dir));
         let tags = meta_tags(&registry, "Inline Test");
-        for expected in ["generator", "particles", "organic", "effect", "isf"] {
+        for expected in ["generator", "particles", "organic", "scene", "isf"] {
             assert!(tags.iter().any(|tag| tag == expected), "{tags:?}");
         }
         assert_eq!(
