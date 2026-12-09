@@ -87,6 +87,84 @@ fn amount_link() -> InputLinkView {
     }
 }
 
+/// The INFO tab with the long, unbreakable PipeWire device id from a real
+/// session plus a long adapter name: grid values wider than the frame.
+fn snapshot_info_with_long_values() -> EngineSnapshot {
+    let mut snapshot = EngineSnapshot::default();
+    snapshot.health.adapter = "AMD Radeon RX 9070 XT (RADV12001) (DiscreteGpu)".to_string();
+    snapshot.audio_selection.source = "input".to_string();
+    snapshot.audio_selection.device =
+        Some("pw:alsa_input.usb-Burr-Brown_from_TI_USB_Audio_CODEC-00.analog-stereo".to_string());
+    snapshot.health.audio_active = true;
+    snapshot.audio.sample_rate = Some(48000);
+    snapshot
+}
+
+fn info_harness(docked: bool) -> Harness<'static, UiState> {
+    let snapshot = snapshot_info_with_long_values();
+    let mut state = UiState::new();
+    state.side_panel_tab = SidePanelTab::Info;
+    state.layout.inspector_width = 340.0;
+    state.layout.dock_width = 320.0;
+    if docked {
+        state
+            .layout
+            .tabs
+            .set_placement(SidePanelTab::Info, TabPlacement::Docked);
+    }
+    let mut harness = Harness::builder()
+        .with_size([1440.0, 900.0])
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, state| {
+                modv_ui::shell::draw(ui, &snapshot, state);
+            },
+            state,
+        );
+    modv_ui::theme::apply(&harness.ctx);
+    for _ in 0..5 {
+        harness.run();
+    }
+    harness
+}
+
+#[test]
+fn long_info_values_do_not_expand_the_right_frame() {
+    for docked in [false, true] {
+        let harness = info_harness(docked);
+        let width = if docked {
+            harness.state().layout.dock_width
+        } else {
+            harness.state().layout.inspector_width
+        };
+        let configured = if docked { 320.0 } else { 340.0 };
+        assert!(
+            (width - configured).abs() <= 0.5,
+            "long INFO values must not expand the {} frame: {width} (configured {configured})",
+            if docked { "docked" } else { "tab-strip" }
+        );
+
+        // The long audio line wraps inside the frame instead of running away
+        // past its right edge (the frame is flush with the window's right
+        // side, less the strip width when docked).
+        let audio = harness
+            .query_all_by_label_contains("pw:alsa_input.usb-Burr-Brown")
+            .next()
+            .expect("the audio value is drawn")
+            .rect();
+        let frame_right = if docked {
+            1440.0 - harness.state().layout.inspector_width
+        } else {
+            1440.0
+        };
+        assert!(
+            audio.right() <= frame_right - 6.0 + 0.5,
+            "the audio value fits inside the frame: {audio:?} ends at {}, frame right is {frame_right}",
+            audio.right()
+        );
+    }
+}
+
 /// Skrrt's `uRes` prop, whose maximum (1080) is the widest value in the app.
 fn snapshot_with_ures(value: f64) -> EngineSnapshot {
     let mut snapshot = snapshot_without_link();

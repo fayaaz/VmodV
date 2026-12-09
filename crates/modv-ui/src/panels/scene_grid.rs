@@ -1463,31 +1463,33 @@ fn performance_bar(
     }
     // The active Playlist, with the other Playlists and `New Playlist` in its
     // dropdown. The engine owns the names; the UI only queues the choice.
+    // Drawn flat in the caller's row: a nested `ui.horizontal` per group
+    // centres each group against the height left by the previous widgets, so
+    // the controls stair-stepped down the bar instead of sharing one centre
+    // line (see `performance_header_alignment`).
     let mut selected_playlist: Option<String> = None;
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new("Playlist")
-                .size(12.0)
-                .color(theme::MUTED),
-        );
-        egui::ComboBox::from_id_salt("performance-playlist")
-            .selected_text(&snapshot.playlists.active)
-            .width(84.0)
-            .show_ui(ui, |ui| {
-                for name in &snapshot.playlists.names {
-                    if ui
-                        .selectable_label(snapshot.playlists.is_active(name), name)
-                        .clicked()
-                    {
-                        selected_playlist = Some(name.clone());
-                    }
+    ui.label(
+        egui::RichText::new("Playlist")
+            .size(12.0)
+            .color(theme::MUTED),
+    );
+    egui::ComboBox::from_id_salt("performance-playlist")
+        .selected_text(&snapshot.playlists.active)
+        .width(84.0)
+        .show_ui(ui, |ui| {
+            for name in &snapshot.playlists.names {
+                if ui
+                    .selectable_label(snapshot.playlists.is_active(name), name)
+                    .clicked()
+                {
+                    selected_playlist = Some(name.clone());
                 }
-                ui.separator();
-                if ui.button("New Playlist").clicked() {
-                    new_playlist = true;
-                }
-            });
-    });
+            }
+            ui.separator();
+            if ui.button("New Playlist").clicked() {
+                new_playlist = true;
+            }
+        });
     if let Some(name) = selected_playlist
         && !snapshot.playlists.is_active(&name)
     {
@@ -1502,23 +1504,21 @@ fn performance_bar(
     // change applies to the next Scene.
     let order = snapshot.performance.scene_order();
     let mut selected = order;
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new("Scene order")
-                .size(12.0)
-                .color(theme::MUTED),
-        );
-        egui::ComboBox::from_id_salt("performance-scene-order")
-            .selected_text(performance_order_label(order))
-            .width(90.0)
-            .show_ui(ui, |ui| {
-                for (value, label) in PERFORMANCE_ORDERS {
-                    if ui.selectable_label(order == value, label).clicked() {
-                        selected = value;
-                    }
+    ui.label(
+        egui::RichText::new("Scene order")
+            .size(12.0)
+            .color(theme::MUTED),
+    );
+    egui::ComboBox::from_id_salt("performance-scene-order")
+        .selected_text(performance_order_label(order))
+        .width(90.0)
+        .show_ui(ui, |ui| {
+            for (value, label) in PERFORMANCE_ORDERS {
+                if ui.selectable_label(order == value, label).clicked() {
+                    selected = value;
                 }
-            });
-    });
+            }
+        });
     if selected != order {
         actions.push(UiAction::new(
             "scenes/updatePerformance",
@@ -1531,22 +1531,20 @@ fn performance_bar(
     // durations stay in place.
     let unit = snapshot.performance.timing_unit;
     let mut selected_unit = unit;
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("Timing").size(12.0).color(theme::MUTED));
-        egui::ComboBox::from_id_salt("performance-timing-unit")
-            .selected_text(unit.label())
-            .width(80.0)
-            .show_ui(ui, |ui| {
-                for candidate in [TimingUnit::Seconds, TimingUnit::Bars] {
-                    if ui
-                        .selectable_label(unit == candidate, candidate.label())
-                        .clicked()
-                    {
-                        selected_unit = candidate;
-                    }
+    ui.label(egui::RichText::new("Timing").size(12.0).color(theme::MUTED));
+    egui::ComboBox::from_id_salt("performance-timing-unit")
+        .selected_text(unit.label())
+        .width(80.0)
+        .show_ui(ui, |ui| {
+            for candidate in [TimingUnit::Seconds, TimingUnit::Bars] {
+                if ui
+                    .selectable_label(unit == candidate, candidate.label())
+                    .clicked()
+                {
+                    selected_unit = candidate;
                 }
-            });
-    });
+            }
+        });
     let unit_changed = selected_unit != unit;
     if unit_changed {
         actions.push(UiAction::new(
@@ -1571,45 +1569,39 @@ pub fn draw_timing_controls(
     // a `DragValue` whose value is outside its range clamps on the first
     // frame and reports `changed`, which would queue an update every
     // frame for a fresh (zeroed) performance config.
+    // Flat in the caller's row, like `performance_bar`: nested horizontal
+    // groups centred against the height left by earlier widgets and drifted
+    // down the bar.
     let mut min = snapshot.performance.min_value.max(min_floor);
+    ui.label(egui::RichText::new("min").size(12.0).color(theme::MUTED));
     let min_changed = ui
-        .horizontal(|ui| {
-            ui.label(egui::RichText::new("min").size(12.0).color(theme::MUTED));
-            ui.add(
-                egui::DragValue::new(&mut min)
-                    .range(min_floor..=3600.0)
-                    .speed(speed)
-                    .suffix(unit.suffix()),
-            )
-            .changed()
-        })
-        .inner;
+        .add(
+            egui::DragValue::new(&mut min)
+                .range(min_floor..=3600.0)
+                .speed(speed)
+                .suffix(unit.suffix()),
+        )
+        .changed();
     let mut max = snapshot.performance.max_value.max(min_floor * 2.0);
+    ui.label(egui::RichText::new("max").size(12.0).color(theme::MUTED));
     let max_changed = ui
-        .horizontal(|ui| {
-            ui.label(egui::RichText::new("max").size(12.0).color(theme::MUTED));
-            ui.add(
-                egui::DragValue::new(&mut max)
-                    .range(min_floor * 2.0..=7200.0)
-                    .speed(speed)
-                    .suffix(unit.suffix()),
-            )
-            .changed()
-        })
-        .inner;
+        .add(
+            egui::DragValue::new(&mut max)
+                .range(min_floor * 2.0..=7200.0)
+                .speed(speed)
+                .suffix(unit.suffix()),
+        )
+        .changed();
     let mut fade = snapshot.performance.transition_seconds.max(0.1);
+    ui.label(egui::RichText::new("fade").size(12.0).color(theme::MUTED));
     let fade_changed = ui
-        .horizontal(|ui| {
-            ui.label(egui::RichText::new("fade").size(12.0).color(theme::MUTED));
-            ui.add(
-                egui::DragValue::new(&mut fade)
-                    .range(0.1..=30.0)
-                    .speed(0.05)
-                    .suffix(" s"),
-            )
-            .changed()
-        })
-        .inner;
+        .add(
+            egui::DragValue::new(&mut fade)
+                .range(0.1..=30.0)
+                .speed(0.05)
+                .suffix(" s"),
+        )
+        .changed();
     if min_changed || max_changed || fade_changed {
         let (min, max) = clamp_timing_pair(
             unit,

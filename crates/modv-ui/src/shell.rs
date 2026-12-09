@@ -2783,46 +2783,55 @@ fn info_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot) {
     );
     ui.label(format!("Rust {}", env!("CARGO_PKG_VERSION")));
     ui.separator();
-    egui::Grid::new("info-grid")
-        .num_columns(2)
-        .spacing([12.0, 4.0])
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new("Adapter").color(theme::MUTED));
-            ui.label(&snapshot.health.adapter);
-            ui.end_row();
-            ui.label(egui::RichText::new("Backend").color(theme::MUTED));
-            ui.label(&snapshot.health.backend);
-            ui.end_row();
-            ui.label(egui::RichText::new("Frame").color(theme::MUTED));
-            ui.label(format!(
-                "{:.1} ms  /  {:.1} fps",
-                snapshot.frame_ms, snapshot.fps
-            ));
-            ui.end_row();
-            ui.label(egui::RichText::new("Output").color(theme::MUTED));
-            ui.label(format!(
-                "{}x{}  ({} frames)",
-                snapshot.resolution[0], snapshot.resolution[1], snapshot.health.frames_presented
-            ));
-            ui.end_row();
-            ui.label(egui::RichText::new("Audio").color(theme::MUTED));
-            ui.label(format!(
-                "{}  ({})",
-                snapshot.audio_selection.describe(),
-                audio_status_text(snapshot.health.audio_active, snapshot.audio.sample_rate)
-            ));
-            ui.end_row();
-            ui.label(egui::RichText::new("Tempo").color(theme::MUTED));
-            ui.label(format!("BPM {:.0}", snapshot.audio.bpm));
-            ui.end_row();
-            ui.label(egui::RichText::new("Scenes").color(theme::MUTED));
-            ui.label(format!(
-                "{} saved  /  {} groups",
-                snapshot.scenes.len(),
-                snapshot.scene_rows.len()
-            ));
-            ui.end_row();
+    // Not an egui Grid: the grid sizes its columns to the widest unwrapped
+    // cell, so a long adapter name or audio device id (`input:
+    // pw:alsa_input.…`) widened the whole right frame (340 → 524) and the
+    // grown width was then recorded as the configured one. A fixed-width key
+    // column plus a wrapping value keeps every row inside the frame the user
+    // actually chose; values take as many lines as they need.
+    let info_row = |ui: &mut egui::Ui, key: &str, value: String| {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            ui.allocate_ui_with_layout(vec2(64.0, 20.0), Layout::left_to_right(Align::TOP), |ui| {
+                ui.label(egui::RichText::new(key).color(theme::MUTED));
+            });
+            ui.add(egui::Label::new(value).wrap_mode(egui::TextWrapMode::Wrap));
         });
+    };
+    info_row(ui, "Adapter", snapshot.health.adapter.clone());
+    info_row(ui, "Backend", snapshot.health.backend.clone());
+    info_row(
+        ui,
+        "Frame",
+        format!("{:.1} ms  /  {:.1} fps", snapshot.frame_ms, snapshot.fps),
+    );
+    info_row(
+        ui,
+        "Output",
+        format!(
+            "{}x{}  ({} frames)",
+            snapshot.resolution[0], snapshot.resolution[1], snapshot.health.frames_presented
+        ),
+    );
+    info_row(
+        ui,
+        "Audio",
+        format!(
+            "{}  ({})",
+            snapshot.audio_selection.describe(),
+            audio_status_text(snapshot.health.audio_active, snapshot.audio.sample_rate)
+        ),
+    );
+    info_row(ui, "Tempo", format!("BPM {:.0}", snapshot.audio.bpm));
+    info_row(
+        ui,
+        "Scenes",
+        format!(
+            "{} saved  /  {} groups",
+            snapshot.scenes.len(),
+            snapshot.scene_rows.len()
+        ),
+    );
     ui.separator();
     if let Some(error) = &snapshot.health.last_error {
         ui.colored_label(theme::DANGER, error);
