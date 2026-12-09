@@ -633,25 +633,39 @@ impl Point10SceneKind {
 }
 
 impl Point10SceneKind {
+    /// The prop that names this scene's input texture, if it samples one.
+    ///
+    /// Glyph Rain uses the splat source as `input`; Caustic Observatory's
+    /// `sample` is projected through the glass bowl. Every other scene ignores
+    /// the inherited canvas.
+    pub fn input_prop(&self) -> Option<&'static str> {
+        match self {
+            Self::GlyphRain(_) => Some("input"),
+            Self::CausticObservatory(_) => Some("sample"),
+            _ => None,
+        }
+    }
+
     /// Whether this scene reads the Group canvas it inherits.
     pub fn wants_input(&self) -> bool {
-        matches!(self, Self::GlyphRain(_))
+        self.input_prop().is_some()
     }
 
     /// Draw with the Group canvas this module inherits.
     ///
-    /// Only the glyph-rain effect samples it; every other scene keeps the
-    /// default [`Point10Scene::render`] path.
+    /// The glyph-rain effect uses it as its splat source and Caustic
+    /// Observatory projects it through its glass bowl; every other scene keeps
+    /// the default [`Point10Scene::render`] path.
     pub fn render_with_input(
         &mut self,
         encoder: &mut modv_render::wgpu::CommandEncoder,
         target: &modv_render::wgpu::TextureView,
         input: Option<&modv_render::wgpu::TextureView>,
     ) {
-        if let Self::GlyphRain(scene) = self {
-            scene.render_with_input(encoder, target, input);
-        } else {
-            self.render(encoder, target);
+        match self {
+            Self::GlyphRain(scene) => scene.render_with_input(encoder, target, input),
+            Self::CausticObservatory(scene) => scene.render_with_input(encoder, target, input),
+            _ => self.render(encoder, target),
         }
     }
 }
@@ -1895,6 +1909,9 @@ impl ModuleRegistry {
     /// (see [`schema_for_isf`]); Point10 props take both from the scene's
     /// [`SceneProp`] schema.
     pub fn prop_schema(&self, module_name: &str, prop: &str) -> Option<PropSchema> {
+        if shader_texture_prop(module_name) == Some(prop) {
+            return Some(shader_texture_schema());
+        }
         if let Some(module) = self.shader_module(module_name) {
             let declared = module.props.iter().find(|declared| declared.name == prop)?;
             return Some(schema_for_shader(declared));
@@ -2008,11 +2025,12 @@ impl ModuleRegistry {
     /// Prop names declared by a registered module, in declaration order.
     fn prop_names(&self, module_name: &str) -> Vec<String> {
         if let Some(module) = self.shader_module(module_name) {
-            return module
-                .props
-                .iter()
-                .map(|prop| prop.name.to_string())
-                .collect();
+            let mut names = Vec::with_capacity(module.props.len() + 1);
+            if let Some(texture) = shader_texture_prop(module_name) {
+                names.push(texture.to_string());
+            }
+            names.extend(module.props.iter().map(|prop| prop.name.to_string()));
+            return names;
         }
         if let Some(definition) = self.two_d_definition(module_name) {
             return definition
@@ -2046,6 +2064,12 @@ impl ModuleRegistry {
     pub fn default_props(&self, module_name: &str) -> Option<Value> {
         if let Some(module) = self.shader_module(module_name) {
             let mut props = Map::new();
+            if let Some(texture) = shader_texture_prop(module_name) {
+                props.insert(
+                    texture.to_string(),
+                    json!({ "type": "inherit", "options": {} }),
+                );
+            }
             for prop in &module.props {
                 props.insert(prop.name.to_string(), default_shader_prop_value(prop));
             }
@@ -2292,6 +2316,34 @@ fn schema_json(schema: &PropSchema) -> Value {
         map.insert("abs".to_string(), json!(true));
     }
     Value::Object(map)
+}
+
+/// Shader modules that declare a texture input next to their scalar props.
+///
+/// The shader prop layout only carries numeric lanes, so a texture prop is not
+/// part of [`modv_renderers::shader::uniforms::PropLayout`]. The compositor
+/// resolves it and binds the selected view as the module's sampled canvas.
+/// Glyph Rain-like Point10 scenes declare theirs on the scene schema instead.
+pub const SHADER_TEXTURE_PROPS: &[(&str, &str)] = &[("Caustic Observatory", "sample")];
+
+/// The texture prop a shader module declares, if any.
+pub fn shader_texture_prop(module_name: &str) -> Option<&'static str> {
+    SHADER_TEXTURE_PROPS
+        .iter()
+        .find_map(|(name, prop)| (*name == module_name).then_some(*prop))
+}
+
+/// The schema for a shader module's texture input.
+fn shader_texture_schema() -> PropSchema {
+    PropSchema {
+        type_: "texture".to_string(),
+        min: None,
+        max: None,
+        strict: false,
+        abs: false,
+        default: Some(json!({ "type": "inherit", "options": {} })),
+        enum_members: None,
+    }
 }
 
 /// Build a [`PropSchema`] from a shader prop declaration.
@@ -3564,6 +3616,57 @@ mod tests {
         assert_eq!(
             defaults["input"],
             json!({ "type": "inherit", "options": {} })
+        );
+
+        let sample = registry
+            .prop_schema("Caustic Observatory 3D", "sample")
+            .expect("Caustic Observatory 3D declares a sample texture prop");
+        assert_eq!(sample.type_, "texture");
+        assert!(sample.min.is_none() && sample.max.is_none());
+        assert_eq!(
+            sample.default,
+            Some(json!({ "type": "inherit", "options": {} }))
+        );
+        let defaults = registry
+            .default_props("Caustic Observatory 3D")
+            .expect("Caustic Observatory 3D defaults");
+        assert_eq!(
+            defaults["sample"],
+            json!({ "type": "inherit", "options": {} })
+        );
+
+        // The portable shader module carries the same texture input; the
+        // compositor binds it to `u_modVCanvas`.
+        let shader_sample = registry
+            .prop_schema("Caustic Observatory", "sample")
+            .expect("Caustic Observatory declares a sample texture prop");
+        assert_eq!(shader_sample.type_, "texture");
+        assert_eq!(
+            shader_sample.default,
+            Some(json!({ "type": "inherit", "options": {} }))
+        );
+        let shader_defaults = registry
+            .default_props("Caustic Observatory")
+            .expect("Caustic Observatory defaults");
+        assert_eq!(
+            shader_defaults["sample"],
+            json!({ "type": "inherit", "options": {} })
+        );
+        let registered = registry.registered_modules();
+        assert_eq!(
+            registered["Caustic Observatory"]["props"]["sample"]["type"],
+            json!("texture"),
+            "the Inspector needs the sample schema to draw the texture picker"
+        );
+    }
+
+    #[test]
+    fn caustic_observatory_reads_its_sample_texture() {
+        let scene = Point10SceneKind::create("Caustic Observatory 3D")
+            .expect("Caustic Observatory 3D must be a registered scene");
+        assert!(
+            scene.wants_input(),
+            "the bowl's sample texture must be resolved before the scene draws"
         );
     }
 

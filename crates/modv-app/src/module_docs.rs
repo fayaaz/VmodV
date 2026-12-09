@@ -43,23 +43,29 @@ pub fn build_document(isf_dir: &Path) -> Value {
         entry["version"] = json!(module.meta_version);
         entry["category"] = json!(module.category.as_deref().unwrap_or("effects"));
         entry["audioFeatures"] = json!(module.audio_features);
-        entry["props"] = Value::Array(
-            module
-                .props
-                .iter()
-                .map(|prop| {
-                    json!({
-                        "name": prop.name,
-                        "label": prop.label,
-                        "type": prop_kind(prop.kind),
-                        "default": prop.default,
-                        "min": prop.min,
-                        "max": prop.max,
-                        "step": prop.step,
-                    })
-                })
-                .collect(),
-        );
+        let mut shader_props = Vec::with_capacity(module.props.len() + 1);
+        if let Some(texture) = crate::module_registry::shader_texture_prop(&module.name) {
+            shader_props.push(json!({
+                "name": texture,
+                "label": "Sample",
+                "type": "texture",
+                "default": { "type": "inherit", "options": {} },
+                "min": Value::Null,
+                "max": Value::Null,
+            }));
+        }
+        shader_props.extend(module.props.iter().map(|prop| {
+            json!({
+                "name": prop.name,
+                "label": prop.label,
+                "type": prop_kind(prop.kind),
+                "default": prop.default,
+                "min": prop.min,
+                "max": prop.max,
+                "step": prop.step,
+            })
+        }));
+        entry["props"] = Value::Array(shader_props);
         // The native pipeline prepends the full-screen-triangle vertex stage;
         // mirror that here so the browser gets a self-contained WGSL module.
         let wgsl = format!(

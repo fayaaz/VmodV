@@ -2453,8 +2453,34 @@ impl Compositor {
         let input_view = input.view.clone();
         let output_view = output.view.clone();
 
-        // The shader renderer samples `group_view` and writes `target_view`;
+        // A shader module with a texture input (Caustic Observatory's
+        // `sample`) binds the selected source as its sampled canvas; `inherit`
+        // keeps the copied Group canvas. The copy is still needed for the
+        // inherit case, so it runs before this lookup.
+        let source_view = if let Some(sample_prop) =
+            crate::module_registry::shader_texture_prop(&module.module_name)
+        {
+            let request = TextureRequest::from_value(module.props.get(sample_prop));
+            let resolved = request
+                .as_ref()
+                .filter(|request| request.kind != "inherit")
+                .filter(|request| {
+                    !request
+                        .ids
+                        .iter()
+                        .any(|id| id == module_id || id == "module-output")
+                })
+                .and_then(|request| self.resolve_texture_request(request))
+                .map(|(view, _)| view);
+            resolved.unwrap_or_else(|| input_view.clone())
+        } else {
+            input_view.clone()
+        };
+
+        // The shader renderer samples `source_view` and writes `target_view`;
         // they must differ (wgpu validation rejects sampling an attachment).
+        // The copied Group canvas is only bound when `inherit` (or an
+        // unresolvable source) is selected.
         let Some(source_texture) = self.surfaces.get(target).cloned() else {
             return Ok(());
         };
@@ -2464,7 +2490,7 @@ impl Compositor {
 
         self.shader.render(
             slot,
-            &input_view,
+            &source_view,
             &self.group_sampler,
             // The shader uniform block carries only bands/kick; no shader
             // module in the registry declares `u_fft`, so the FFT texture slot
@@ -2850,24 +2876,25 @@ impl Compositor {
         };
         self.surfaces.insert(texture_id.clone(), target_texture);
 
-        // The scene reads the texture source selected by its `input` prop.
-        // The default is `inherit`, which is the Group canvas below this
-        // module; webcam/image/video/screen/module sources resolve through the
-        // same texture lookup the ISF and 2D modules use. The scene target is
+        // The scene reads the texture source selected by its input prop.
+        // Glyph Rain names it `input`, Caustic Observatory names it `sample`;
+        // the default is `inherit`, which is the Group canvas below this module.
+        // Webcam/image/video/screen/module sources resolve through the same
+        // texture lookup the ISF and 2D modules use. The scene target is
         // separate, so sampling the group texture while drawing into the scene
         // target is legal. Other scenes ignore the input, so skip the
         // per-frame lookup for them.
-        let wants_input = self
+        let input_prop = self
             .point10
             .get(module_id)
-            .is_some_and(|instance| instance.scene.wants_input());
-        let input_view = if wants_input {
+            .and_then(|instance| instance.scene.input_prop());
+        let input_view = if let Some(input_prop) = input_prop {
             let group_view = self
                 .surfaces
                 .get(target)
                 .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()));
             let own_texture = point10_texture_id(module_id);
-            let request = TextureRequest::from_value(module.props.get("input"));
+            let request = TextureRequest::from_value(module.props.get(input_prop));
             let resolved = request
                 .as_ref()
                 .filter(|request| request.kind != "inherit")
@@ -5896,6 +5923,90 @@ void main() { gl_FragColor = vec4(0.25, 0.5, 0.75, 1.0); }
     }
 
     #[test]
+    fn shader_caustic_sample_prop_binds_an_image_source() {
+        let Some(engine) = try_engine() else {
+            return;
+        };
+        let dir = prewarm_test_dir("caustic-shader-sample");
+        let path = dir.join("red.png");
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255]))
+            .save(&path)
+            .expect("sample image writes");
+
+        let mut compositor = Compositor::new(&engine.device, &engine.queue);
+        compositor.resize(SIZE, SIZE);
+        let mut state = EngineState::new();
+        state.groups.push(group_with(
+            "group-a",
+            "Effects",
+            &["module-a"],
+            GROUP_ENABLED,
+            1.0,
+            true,
+            true,
+            json!(-1),
+        ));
+        state.modules.insert(
+            "module-a".to_string(),
+            serde_json::from_value(json!({
+                "$id": "module-a",
+                "$moduleName": "Caustic Observatory",
+                "meta": {
+                    "name": "Caustic Observatory",
+                    "type": "shader",
+                    "enabled": true,
+                    "alpha": 1.0,
+                    "compositeOperation": "normal"
+                },
+                "props": {
+                    "sample": {
+                        "type": "image",
+                        "options": { "path": path.to_string_lossy() },
+                    },
+                    "u_view": 0.0,
+                    "u_glow": 0.0,
+                    "u_algae": 0.0,
+                    "u_particles": 0.0,
+                    "u_shafts": 0.0,
+                    "u_reflections": 0.0,
+                    "u_waves": 0.0,
+                    "u_dispersion": 0.0,
+                    "u_temperature": 0.0,
+                    "u_tint": 0.0,
+                    "u_saturation": 1.0,
+                    "u_contrast": 1.0,
+                    "u_vignette": 0.0,
+                },
+                "data": {}
+            }))
+            .expect("shader module decodes"),
+        );
+        render_two_frames(&mut compositor, &state);
+        let pixels = compositor.read_main_rgba8().expect("main reads back");
+
+        let mean = |channel: usize| {
+            let mut sum = 0u64;
+            let mut count = 0u64;
+            let centre = (SIZE / 3) as usize;
+            let end = (SIZE * 2 / 3) as usize;
+            for y in centre..end {
+                for x in centre..end {
+                    sum += u64::from(pixels[(y * SIZE as usize + x) * 4 + channel]);
+                    count += 1;
+                }
+            }
+            sum as f64 / count as f64
+        };
+        let (red, green) = (mean(0), mean(1));
+        assert!(
+            red > green + 25.0,
+            "the shader's image sample did not reach the bowl (r {red:.1}, g {green:.1})"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn row_monitors_snapshot_the_live_group_and_follow_the_prune() {
         // The Scenes grid's per-row thumbnails copy the Group's rendered
         // texture (option (a): no readback, no isolated state), and the
@@ -7408,6 +7519,68 @@ void main() {
             "the composer scene collapsed to {} colour(s): it was initialised at 1x1",
             colours.len()
         );
+    }
+
+    #[test]
+    fn point10_caustic_sample_prop_binds_an_image_source() {
+        let Some(engine) = try_engine() else {
+            return;
+        };
+        let dir = prewarm_test_dir("caustic-sample");
+        let path = dir.join("red.png");
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255]))
+            .save(&path)
+            .expect("sample image writes");
+
+        let mut compositor = Compositor::new(&engine.device, &engine.queue);
+        compositor.resize(POINT10_SIZE, POINT10_SIZE);
+        let state = point10_state(
+            "Caustic Observatory 3D",
+            json!({
+                "sample": {
+                    "type": "image",
+                    "options": { "path": path.to_string_lossy() },
+                },
+                // Strip the room's own light so the sampled image is what the
+                // centre box measures.
+                "view": 0.0,
+                "glow": 0.0,
+                "algae": 0.0,
+                "particles": 0.0,
+                "shafts": 0.0,
+                "reflections": 0.0,
+                "waves": 0.0,
+                "dispersion": 0.0,
+                "temperature": 0.0,
+                "tint": 0.0,
+                "saturation": 1.0,
+                "contrast": 1.0,
+                "vignette": 0.0,
+            }),
+        );
+        render_two_frames(&mut compositor, &state);
+        let pixels = compositor.read_main_rgba8().expect("main reads back");
+
+        let mean = |channel: usize| {
+            let mut sum = 0u64;
+            let mut count = 0u64;
+            let centre = (POINT10_SIZE / 3) as usize;
+            let end = (POINT10_SIZE * 2 / 3) as usize;
+            for y in centre..end {
+                for x in centre..end {
+                    sum += u64::from(pixels[(y * POINT10_SIZE as usize + x) * 4 + channel]);
+                    count += 1;
+                }
+            }
+            sum as f64 / count as f64
+        };
+        let (red, green) = (mean(0), mean(1));
+        assert!(
+            red > green + 25.0,
+            "the image sample did not reach the bowl (r {red:.1}, g {green:.1})"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

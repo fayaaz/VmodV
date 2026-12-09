@@ -73,9 +73,10 @@
 //!   `alpha: true`), so a scene target composites over the layers below — the
 //!   same "empty frame stays transparent" rule the JS scenes rely on.
 //! * `render_with_input` is the optional inherited-image variant: the
-//!   compositor passes the live Group canvas alongside the scene target, and
-//!   `GlyphRain` uses it as its splat source. Every other scene keeps the
-//!   default implementation, which ignores the input and calls `render`.
+//!   compositor passes the live Group canvas alongside the scene target.
+//!   `GlyphRain` uses it as its splat source and `CausticObservatory` projects
+//!   it through the glass bowl. Every other scene keeps the default
+//!   implementation, which ignores the input and calls `render`.
 //!
 //! There is no camera object: the WebGL scenes are written against
 //! `PerspectiveCamera(60, aspect, 0.1, 1000)` at `z = 15` looking at the

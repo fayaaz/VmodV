@@ -9,6 +9,14 @@
 //! water, orb, algae, particles, shafts and camera views stay identical
 //! between the two modules; this file swaps the ISF uniform block for the
 //! scene's own props and hands linear HDR to the composer.
+//!
+//! # Sample
+//!
+//! The `Sample` input defaults to `inherit`: the Group canvas below the module
+//! is projected through the floating glass bowl, so the previous composition is
+//! seen inside the glass while the observatory orbits. The Inspector can point
+//! the prop at an image, video, camera, screen or another module/group; a
+//! transparent sample leaves the room behind the glass visible.
 
 #![forbid(unsafe_code)]
 
@@ -24,6 +32,7 @@ pub const NAME: &str = "Caustic Observatory 3D";
 
 /// The scene's own controls, after the six responsiveness levers.
 pub const CAUSTIC_PROPS: &[SceneProp] = &[
+    SceneProp::texture("sample", "Sample"),
     SceneProp::float("speed", "Speed", 1.0, 0.0, 3.0, 0.01),
     SceneProp::float("orbitSpeed", "Orbit Speed", 0.15, 0.0, 1.0, 0.01),
     SceneProp::boolean("syncBpm", "Sync BPM", false),
@@ -118,7 +127,7 @@ impl Default for CausticParams {
 }
 
 /// Scene uniforms. The field order and padding are mirrored by
-/// `Point10CausticUniforms` in `caustic_observatory.wgsl` (112 bytes).
+/// `Point10CausticUniforms` in `caustic_observatory.wgsl` (128 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 struct CausticUniforms {
@@ -149,13 +158,18 @@ struct CausticUniforms {
     quality: f32,
     sync_bpm: f32,
     beat_phase: f32,
+    /// `.x` is `1` when a sample texture is bound; `yzw` is padding.
+    sample: [f32; 4],
 }
 
 struct CausticGpu {
+    device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
-    bind_group: wgpu::BindGroup,
+    bind_group_layout: wgpu::BindGroupLayout,
     uniform_buffer: wgpu::Buffer,
+    sample_sampler: wgpu::Sampler,
+    dummy_sample: wgpu::TextureView,
     composer: Composer,
 }
 
@@ -168,6 +182,8 @@ pub struct CausticObservatory {
     kick: f32,
     /// Accumulated musical beats from the shared beat clock.
     beat_phase: f32,
+    /// Whether the caller supplied a sample texture this frame.
+    sample_on: bool,
     /// The resolved prop bag.
     pub params: CausticParams,
     size: (u32, u32),
@@ -190,6 +206,7 @@ impl CausticObservatory {
             treble: 0.0,
             kick: 0.0,
             beat_phase: 0.0,
+            sample_on: false,
             params: CausticParams::default(),
             size: (1, 1),
             gpu: None,
@@ -259,6 +276,7 @@ impl CausticObservatory {
             quality: p.quality,
             sync_bpm: if p.sync_bpm { 1.0 } else { 0.0 },
             beat_phase: self.beat_phase,
+            sample: [if self.sample_on { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
         }
     }
 
@@ -268,6 +286,31 @@ impl CausticObservatory {
         };
         gpu.queue
             .write_buffer(&gpu.uniform_buffer, 0, bytemuck::bytes_of(&self.uniforms()));
+    }
+}
+
+impl CausticGpu {
+    /// Bind the frame's sample view (or the transparent dummy).
+    fn bind_group(&self, input: Option<&wgpu::TextureView>) -> wgpu::BindGroup {
+        let sample = input.unwrap_or(&self.dummy_sample);
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("point10-caustic-observatory-bind-group"),
+            layout: &self.bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(sample),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.sample_sampler),
+                },
+            ],
+        })
     }
 }
 
@@ -294,16 +337,34 @@ impl Point10Scene for CausticObservatory {
 
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("point10-caustic-observatory-layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
         });
 
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -313,13 +374,51 @@ impl Point10Scene for CausticObservatory {
             mapped_at_creation: false,
         });
 
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("point10-caustic-observatory-bind-group"),
-            layout: &layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            }],
+        // A transparent 1×1 stand-in keeps the sample binding valid when the
+        // Inspector leaves the source unassigned or a preview has no Group.
+        let dummy = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("point10-caustic-observatory-dummy-sample"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &dummy,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &[0, 0, 0, 0],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        let dummy_sample = dummy.create_view(&wgpu::TextureViewDescriptor::default());
+        let sample_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("point10-caustic-observatory-sample-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
         });
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -351,10 +450,13 @@ impl Point10Scene for CausticObservatory {
         );
 
         self.gpu = Some(CausticGpu {
+            device: device.clone(),
             queue: queue.clone(),
             pipeline,
-            bind_group,
+            bind_group_layout: layout,
             uniform_buffer,
+            sample_sampler,
+            dummy_sample,
             composer,
         });
         self.upload();
@@ -388,9 +490,21 @@ impl Point10Scene for CausticObservatory {
     }
 
     fn render(&mut self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+        self.render_with_input(encoder, target, None);
+    }
+
+    fn render_with_input(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        input: Option<&wgpu::TextureView>,
+    ) {
+        self.sample_on = input.is_some();
+        self.upload();
         let Some(gpu) = self.gpu.as_mut() else {
             return;
         };
+        let bind_group = gpu.bind_group(input);
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -410,7 +524,7 @@ impl Point10Scene for CausticObservatory {
                 multiview_mask: None,
             });
             pass.set_pipeline(&gpu.pipeline);
-            pass.set_bind_group(0, &gpu.bind_group, &[]);
+            pass.set_bind_group(0, &bind_group, &[]);
             pass.draw(0..3, 0..1);
         }
 
@@ -466,10 +580,11 @@ mod tests {
             "saturation",
             "contrast",
             "vignette",
+            "sample",
         ] {
             assert!(names.contains(&name), "missing prop {name}");
         }
-        assert_eq!(props.len(), 25);
+        assert_eq!(props.len(), 26);
         assert_eq!(
             props
                 .iter()
@@ -477,6 +592,18 @@ mod tests {
                 .map(|prop| prop.default),
             Some(0.0)
         );
+    }
+
+    #[test]
+    fn sample_is_a_texture_prop_defaulting_to_inherit() {
+        let scene = CausticObservatory::new();
+        let sample = scene
+            .props()
+            .into_iter()
+            .find(|prop| prop.name == "sample")
+            .expect("Caustic Observatory should expose a sample source prop");
+        assert_eq!(sample.label, "Sample");
+        assert_eq!(sample.kind, crate::point10::ScenePropKind::Texture);
     }
 
     #[test]
@@ -548,10 +675,10 @@ mod tests {
 
     #[test]
     fn the_uniform_block_matches_the_wgsl_layout() {
-        // `Point10CausticUniforms` in caustic_observatory.wgsl: 28 floats
-        // (the last two are the sync flag and the beat clock), a 112-byte
-        // uniform block.
-        assert_eq!(std::mem::size_of::<CausticUniforms>(), 112);
+        // `Point10CausticUniforms` in caustic_observatory.wgsl: 28 floats for
+        // the scene controls (the last two are the sync flag and the beat
+        // clock) plus the `sample` vec4, a 128-byte uniform block.
+        assert_eq!(std::mem::size_of::<CausticUniforms>(), 128);
         let uniforms = CausticObservatory::new().uniforms();
         assert_eq!(uniforms.resolution, [1.0, 1.0]);
         assert_eq!(uniforms.view, 0.0);
@@ -582,5 +709,216 @@ mod tests {
         // more than MAX_FRAME_SECONDS (0.1 s).
         scene.update(5.0, &bridge);
         assert!((scene.time - 0.15).abs() < 1e-6);
+    }
+
+    /// Render the observatory view with a caller-supplied sample and clock.
+    /// Returns `None` when no GPU adapter is available.
+    fn render_with_sample_pixels(
+        time_seconds: f32,
+        pixel_at: impl Fn(u32, u32) -> [u8; 4],
+    ) -> Option<Vec<u8>> {
+        use crate::point10::test_support::{TestTarget, gpu};
+
+        let (device, queue) = gpu()?;
+        const SIZE: u32 = 192;
+        let mut scene = CausticObservatory::new();
+        scene.apply_props(|key| match key {
+            "view" => Some(0.0),
+            "algae" | "particles" | "shafts" | "glow" | "reflections" | "waves" | "dispersion"
+            | "temperature" | "tint" => Some(0.0),
+            "saturation" | "contrast" => Some(1.0),
+            "vignette" => Some(0.0),
+            _ => None,
+        });
+
+        let mut ctx = SceneContext::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+        ctx.resize(SIZE, SIZE);
+        scene.init(&mut ctx);
+        scene.resize(SIZE, SIZE);
+
+        let input = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("caustic-sample-test"),
+            size: wgpu::Extent3d {
+                width: SIZE,
+                height: SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut pixels = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                pixels.extend_from_slice(&pixel_at(x, y));
+            }
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &input,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(SIZE * 4),
+                rows_per_image: Some(SIZE),
+            },
+            wgpu::Extent3d {
+                width: SIZE,
+                height: SIZE,
+                depth_or_array_layers: 1,
+            },
+        );
+        let input_view = input.create_view(&wgpu::TextureViewDescriptor::default());
+        let target = TestTarget::new(&device, SIZE, SIZE);
+
+        let mut bridge = AudioBridge::new();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("caustic-sample-test"),
+        });
+        // `update` clamps a frame to MAX_FRAME_SECONDS, so walk the clock in
+        // bounded steps instead of jumping to the requested time.
+        let mut elapsed = 0.0;
+        while elapsed < time_seconds {
+            let dt = (time_seconds - elapsed).min(0.1);
+            bridge.update(dt, None, &Default::default());
+            scene.update(dt, &bridge);
+            elapsed += dt;
+        }
+        for _ in 0..2 {
+            bridge.update(1.0 / 60.0, None, &Default::default());
+            scene.update(1.0 / 60.0, &bridge);
+            scene.render_with_input(&mut encoder, &target.view, Some(&input_view));
+        }
+        queue.submit(Some(encoder.finish()));
+        Some(target.read(&device, &queue))
+    }
+
+    fn render_with_sample(colour: [u8; 4]) -> Option<Vec<u8>> {
+        render_with_sample_pixels(0.0, move |_, _| colour)
+    }
+
+    #[test]
+    fn the_inherited_sample_is_projected_through_the_bowl() {
+        let Some(red) = render_with_sample([255, 0, 0, 255]) else {
+            return;
+        };
+        let Some(green) = render_with_sample([0, 255, 0, 255]) else {
+            return;
+        };
+
+        // The centre box sits inside the floating bowl, which is the only
+        // place the sample is projected.
+        let mean = |frame: &[u8], channel: usize| {
+            let mut sum = 0u64;
+            let mut count = 0u64;
+            for y in 96..145 {
+                for x in 96..145 {
+                    sum += u64::from(frame[(y * 192 + x) * 4 + channel]);
+                    count += 1;
+                }
+            }
+            sum as f64 / count as f64
+        };
+
+        let (red_r, red_g) = (mean(&red, 0), mean(&red, 1));
+        let (green_r, green_g) = (mean(&green, 0), mean(&green, 1));
+        assert!(
+            red_r > red_g + 25.0,
+            "the red inherited sample did not reach the bowl (r {red_r:.1}, g {red_g:.1})"
+        );
+        assert!(
+            green_g > green_r + 25.0,
+            "the green inherited sample did not reach the bowl (r {green_r:.1}, g {green_g:.1})"
+        );
+    }
+
+    #[test]
+    fn the_sample_stays_upright_while_the_observatory_orbits() {
+        let mean = |frame: &[u8], x0: usize, x1: usize, channel: usize| {
+            let mut sum = 0u64;
+            let mut count = 0u64;
+            for y in 84..108 {
+                for x in x0..x1 {
+                    sum += u64::from(frame[(y * 192 + x) * 4 + channel]);
+                    count += 1;
+                }
+            }
+            sum as f64 / count as f64
+        };
+        // Left half red, right half green.
+        let frame_at = |time: f32| {
+            render_with_sample_pixels(time, |x, _| {
+                if x < 96 {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 255, 0, 255]
+                }
+            })
+        };
+
+        for time in [0.0_f32, 6.0] {
+            let Some(frame) = frame_at(time) else {
+                return;
+            };
+            let left_red = mean(&frame, 58, 86, 0);
+            let left_green = mean(&frame, 58, 86, 1);
+            let right_red = mean(&frame, 106, 134, 0);
+            let right_green = mean(&frame, 106, 134, 1);
+            assert!(
+                left_red > left_green + 20.0,
+                "at t={time} the bowl's left side lost the sample's red half \
+                 (r {left_red:.1}, g {left_green:.1})"
+            );
+            assert!(
+                right_green > right_red + 20.0,
+                "at t={time} the bowl's right side lost the sample's green half \
+                 (r {right_red:.1}, g {right_green:.1})"
+            );
+        }
+    }
+
+    #[test]
+    fn the_sample_keeps_its_vertical_orientation() {
+        let mean = |frame: &[u8], y0: usize, y1: usize, channel: usize| {
+            let mut sum = 0u64;
+            let mut count = 0u64;
+            for y in y0..y1 {
+                for x in 84..108 {
+                    sum += u64::from(frame[(y * 192 + x) * 4 + channel]);
+                    count += 1;
+                }
+            }
+            sum as f64 / count as f64
+        };
+        // Top half red, bottom half green.
+        let Some(frame) = render_with_sample_pixels(0.0, |_, y| {
+            if y < 96 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 255, 0, 255]
+            }
+        }) else {
+            return;
+        };
+        let top_red = mean(&frame, 58, 86, 0);
+        let top_green = mean(&frame, 58, 86, 1);
+        let bottom_red = mean(&frame, 106, 134, 0);
+        let bottom_green = mean(&frame, 106, 134, 1);
+        assert!(
+            top_red > top_green + 20.0,
+            "the bowl's top lost the sample's red half (r {top_red:.1}, g {top_green:.1})"
+        );
+        assert!(
+            bottom_green > bottom_red + 20.0,
+            "the bowl's bottom lost the sample's green half \
+             (r {bottom_red:.1}, g {bottom_green:.1})"
+        );
     }
 }

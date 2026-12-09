@@ -22,6 +22,12 @@
 //! stone sheen, noise-modulated light shafts, swaying algae, suspended grains and a bloom-like canopy halo. The true
 //! multi-pass UnrealBloom/SSR/SVGF chain belongs to the Point10 scene.
 //!
+//! The glass bowl also acts as a viewer-facing lens for the Group canvas below
+//! the module, so the previous composition is seen inside the sphere while the
+//! camera orbits. The shader renderer only binds the Group canvas; the Point10
+//! scene exposes the same lens as a `Sample` texture input with the full
+//! image/video/camera/module picker.
+//!
 //! # Music reactivity
 //!
 //! The module requests `["bass", "mid", "treble"]` and reads the shared
@@ -56,6 +62,27 @@ use crate::shader::uniforms::{PropKind, ShaderProp};
 /// The shared scene body plus this module's ISF entry point.
 const BODY: &str = concat!(
     include_str!("../../caustic_common.wgsl"),
+    r#"
+// The portable shader renderer always binds the Group canvas to
+// `u_modVCanvas`, so the shader module's example of the bowl sample is the
+// same `inherit` the Point10 scene defaults to. The 3D scene exposes a texture
+// picker for image/video/camera/module sources; this module has only the
+// Group canvas available in its binding layout.
+fn causticSampleEnabled() -> bool { return true; }
+
+fn causticSampleSize() -> vec2<f32> {
+  return vec2<f32>(textureDimensions(u_modVCanvas));
+}
+
+fn causticSampleImage(uv: vec2<f32>) -> vec4<f32> {
+  return textureSampleLevel(
+    u_modVCanvas,
+    modvGroupSampler,
+    clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)),
+    0.0,
+  );
+}
+"#,
     r#"
 @fragment fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
   let res = u.iResolution.xy;

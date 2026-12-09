@@ -31,9 +31,29 @@ struct Point10CausticUniforms {
   quality: f32,
   sync_bpm: f32,
   beat_phase: f32,
+  sample: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> pc: Point10CausticUniforms;
+@group(0) @binding(1) var sample_texture: texture_2d<f32>;
+@group(0) @binding(2) var sample_sampler: sampler;
+
+fn causticSampleEnabled() -> bool {
+  return pc.sample.x > 0.5;
+}
+
+fn causticSampleSize() -> vec2<f32> {
+  return vec2<f32>(textureDimensions(sample_texture));
+}
+
+fn causticSampleImage(uv: vec2<f32>) -> vec4<f32> {
+  return textureSampleLevel(
+    sample_texture,
+    sample_sampler,
+    clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)),
+    0.0,
+  );
+}
 
 @fragment fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
   let res = pc.resolution;

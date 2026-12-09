@@ -5128,6 +5128,17 @@
       ],
       "props": [
         {
+          "name": "sample",
+          "label": "Sample",
+          "type": "texture",
+          "default": {
+            "type": "inherit",
+            "options": {}
+          },
+          "min": null,
+          "max": null
+        },
+        {
           "name": "u_speed",
           "label": "Speed",
           "type": "float",
@@ -5384,6 +5395,17 @@
           "default": 1.0,
           "min": 0.0,
           "max": 1.0
+        },
+        {
+          "name": "sample",
+          "label": "Sample",
+          "type": "texture",
+          "default": {
+            "type": "inherit",
+            "options": {}
+          },
+          "min": null,
+          "max": null
         },
         {
           "name": "speed",

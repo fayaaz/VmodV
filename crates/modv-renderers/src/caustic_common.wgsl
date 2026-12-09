@@ -1056,7 +1056,7 @@ fn glassTransmission(
 // the glass bowl: refraction through a water-filled shell, a spectral rim and
 // a gathered shaft core
 // ---------------------------------------------------------------------------
-fn shadeBowl(p: vec3<f32>, n: vec3<f32>, rd: vec3<f32>, dist: f32, sp: SceneParams) -> vec3<f32> {
+fn shadeBowl(p: vec3<f32>, n: vec3<f32>, rd: vec3<f32>, dist: f32, sp: SceneParams, image: vec4<f32>) -> vec3<f32> {
   let cosI = clamp(dot(n, -rd), 0.0, 1.0);
   let fres = 0.04 + 0.96 * pow(1.0 - cosI, 5.0);
 
@@ -1079,6 +1079,12 @@ fn shadeBowl(p: vec3<f32>, n: vec3<f32>, rd: vec3<f32>, dist: f32, sp: ScenePara
   } else {
     inner = glassTransmission(p, rd, ior, sp);
   }
+
+  // The selected sample (the Group canvas by default) is seen through the
+  // bowl, in front of the room traced behind the glass. The sample carries
+  // premultiplied alpha, so this is a source-over: a transparent inherited
+  // canvas leaves the room untouched.
+  inner = image.rgb + inner * (1.0 - image.a);
 
   // A water-filled glass globe is a lens: light crossing it is never a flat
   // dark void. Fold a slow, local caustic into the transmitted image so the
@@ -1137,6 +1143,43 @@ struct CameraRay {
   rt: vec3<f32>,
   up: vec3<f32>,
   focal: f32,
+}
+
+// ---------------------------------------------------------------------------
+// the bowl as a viewer-facing lens for the Sample input
+// ---------------------------------------------------------------------------
+// The sample is a camera-facing card: its orientation comes from the current
+// camera basis, so the image stays upright and readable while the observatory
+// orbit turns. The glass sphere's front normal is the lens coordinate; the
+// radial magnification compresses the rim, and the dispersion fringe makes the
+// image read as being seen through the glass rather than pasted on it.
+//
+// `uv01` maps a point on the unit lens disc to the sample. `cover` keeps the
+// sample's aspect: a wide image fills the disc vertically and crops its long
+// axis, exactly what looking through a round lens does.
+fn causticLensUv(q: vec2<f32>, aspect: f32) -> vec2<f32> {
+  if (aspect >= 1.0) {
+    return vec2<f32>(0.5 + q.x / (2.0 * aspect), 0.5 - q.y * 0.5);
+  }
+  return vec2<f32>(0.5 + q.x * 0.5, 0.5 - q.y * aspect * 0.5);
+}
+
+fn causticLensImage(n: vec3<f32>, cam: CameraRay, sp: SceneParams) -> vec4<f32> {
+  if (!causticSampleEnabled()) {
+    return vec4<f32>(0.0);
+  }
+  let size = causticSampleSize();
+  let aspect = max(size.x, 1.0) / max(size.y, 1.0);
+  // The front-hemisphere normal projected on the camera's right/up axes runs
+  // over the unit disc and always faces the viewer.
+  let q = vec2<f32>(dot(n, cam.rt), dot(n, cam.up));
+  let r = min(length(q), 1.0);
+  let magnify = 1.0 + 0.28 * r * r;
+  let fringe = 0.012 * clamp(sp.dispersion, 0.0, 2.0) * r * r;
+  let red = causticSampleImage(causticLensUv(q * (magnify + fringe), aspect));
+  let green = causticSampleImage(causticLensUv(q * magnify, aspect));
+  let blue = causticSampleImage(causticLensUv(q * (magnify - fringe), aspect));
+  return vec4<f32>(red.r, green.g, blue.b, clamp(green.a, 0.0, 1.0));
 }
 
 // `fish-schools.js`: each school keeps its own orbit direction, phase and
@@ -1478,7 +1521,8 @@ fn causticRender(pix: vec2<f32>, res: vec2<f32>, sp: SceneParams) -> vec3<f32> {
     if (m.mat < 0.5) {
       col = shadeStone(p, calcStoneNormal(p), rd, m.t, m.mat, sp);
     } else if (m.mat < 1.5) {
-      col = shadeBowl(p, normalize(p - vec3<f32>(0.0, sp.orbY, 0.0)), rd, m.t, sp);
+      let n = normalize(p - vec3<f32>(0.0, sp.orbY, 0.0));
+      col = shadeBowl(p, n, rd, m.t, sp, causticLensImage(n, cam, sp));
     } else {
       col = shadeStone(p, calcStoneNormal(p), rd, m.t, m.mat, sp);
     }
