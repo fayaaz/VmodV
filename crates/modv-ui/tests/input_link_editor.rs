@@ -342,7 +342,7 @@ fn the_draw_section_creates_a_curve_and_a_draw_link() {
 }
 
 #[test]
-fn component_sub_inputs_get_link_rows_under_their_parent_prop() {
+fn component_sub_inputs_get_link_buttons_under_their_parent_prop() {
     // A color prop owns four `${parent}-${key}` sub-inputs
     // (`initialiseModuleProperties`, `modules.js:91-113`); the Inspector
     // lists each component under the parent, like the JS ColorControl's
@@ -414,12 +414,17 @@ fn component_sub_inputs_get_link_rows_under_their_parent_prop() {
     harness.run();
 
     // Only the bound `r` component carries a link in this fixture, so a
-    // single LINK badge proves the component row is drawn (without the
-    // expansion the badge count is zero — the parent itself is unlinked).
+    // single lit channel button proves the component row is drawn (without the
+    // expansion the linked count is zero — the parent itself is unlinked).
     assert_eq!(
-        harness.get_all_by_label("LINK").count(),
+        harness.get_all_by_label("r (linked)").count(),
         1,
-        "the linked component row carries the LINK badge"
+        "the linked component is marked as linked"
+    );
+    assert_eq!(
+        harness.get_all_by_label("g").count(),
+        1,
+        "the unbound channels keep their plain lane buttons"
     );
     // Opening the component editor keeps the JS title shape
     // (`${inputTitle}.${append}`).

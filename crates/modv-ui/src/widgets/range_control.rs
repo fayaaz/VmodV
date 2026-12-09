@@ -185,28 +185,20 @@ impl RangeControl {
         // Reserve room for the trailing widget (the `+ link` small button)
         // before sizing the slider so adding it cannot starve the control.
         let trailing_width = if has_trailing { 64.0 } else { 0.0 };
-        // The label usually gets its full 96pt slot. In a narrow dock the row
-        // would otherwise need more width than the panel has, and the trailing
-        // link control would be clipped; shave the label just enough to keep
-        // the slider at its minimum instead of letting the value push the
-        // panel wider.
-        let item_spacing = ui.spacing().item_spacing.x;
-        let label_width = (ui.available_width()
-            - item_spacing
-            - 60.0
-            - value_width
-            - reset_width
-            - trailing_width
-            - 8.0)
-            .clamp(64.0, 96.0);
+        // The gaps between the slider, the value field, the reset button and
+        // the trailing control. They are reserved as well, or the row would
+        // be a few pixels wider than the panel and the last control would be
+        // clipped.
+        let spacing = ui.spacing().item_spacing.x;
+        let mut gaps = 1.0;
+        if reset_width > 0.0 {
+            gaps += 1.0;
+        }
+        if trailing_width > 0.0 {
+            gaps += 1.0;
+        }
         ui.horizontal(|ui| {
-            ui.add_sized(
-                [label_width, 20.0],
-                egui::Label::new(egui::RichText::new(&self.label).size(13.0))
-                    .truncate()
-                    .sense(Sense::click()),
-            )
-            .on_hover_text(&self.label);
+            theme::prop_label(ui, &self.label).on_hover_text(&self.label);
 
             if self.expression {
                 theme::badge(ui, "E", theme::ACCENT).on_hover_text("Expression assigned");
@@ -215,8 +207,13 @@ impl RangeControl {
                 theme::badge(ui, "T", theme::TWEEN).on_hover_text("Tween assigned");
             }
 
-            let slider_width =
-                (ui.available_width() - value_width - reset_width - trailing_width - 8.0).max(60.0);
+            let slider_width = (ui.available_width()
+                - value_width
+                - reset_width
+                - trailing_width
+                - gaps * spacing
+                - 2.0)
+                .max(60.0);
             let slider = egui::Slider::new(&mut self.value, self.min..=self.max)
                 .show_value(false)
                 .trailing_fill(true);
@@ -230,7 +227,7 @@ impl RangeControl {
                     // gains a link) at egui's 140px default, shrinking its
                     // slider below its unlinked siblings.
                     ui.style_mut().spacing.slider_width = slider_width;
-                    ui.add_sized([slider_width, 20.0], slider)
+                    ui.add_sized([slider_width, theme::CONTROL_HEIGHT], slider)
                 })
                 .inner
                 .changed();
@@ -255,8 +252,10 @@ impl RangeControl {
             // slider is sized from the panel width that made the Inspector
             // wider every frame. Reserving the slot and drawing the field in
             // a child UI clips the text instead of growing the parent.
-            let (value_rect, _) =
-                ui.allocate_exact_size(egui::vec2(value_width, 20.0), Sense::hover());
+            let (value_rect, _) = ui.allocate_exact_size(
+                egui::vec2(value_width, theme::CONTROL_HEIGHT),
+                Sense::hover(),
+            );
             let mut value_ui = ui.new_child(egui::UiBuilder::new().max_rect(value_rect).layout(
                 egui::Layout::centered_and_justified(egui::Direction::TopDown),
             ));

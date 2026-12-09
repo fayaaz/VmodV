@@ -513,13 +513,50 @@ impl TweenAxis {
     }
 }
 
+/// The cycle length of a descriptor at `bpm`, in seconds.
+///
+/// Mirrors the engine's `TweenDescriptor::effective_duration`: a BPM
+/// descriptor's length is `((60 * 60) / bpm) * bpmDivision` milliseconds,
+/// everything else uses `duration`; both divide by the row count unless the
+/// duration is the whole cycle.
+///
+/// The UI computes the axis from the descriptor rather than from the
+/// snapshot's cached `cycle_seconds`, so the numbers on screen always match
+/// what the engine plays — a stale cached length would scale the beat axis
+/// with the tempo and make a fixed span of beats read as a different number of
+/// beats.
+pub fn tween_cycle_seconds(view: &TweenView, bpm: f64) -> f64 {
+    let bpm = if bpm.is_finite() && bpm > 0.0 {
+        bpm
+    } else {
+        120.0
+    };
+    let base = if view.use_bpm {
+        ((60.0 * 60.0) / bpm) * view.bpm_division
+    } else {
+        view.duration
+    };
+    let total = if view.duration_as_total_time {
+        base
+    } else {
+        base / view.data.len().max(1) as f64
+    };
+    if total.is_finite() {
+        total / 1000.0
+    } else {
+        0.0
+    }
+}
+
 /// Build the axis for a tween.
 ///
 /// X spans progress 0..1. With BPM the scale is the real cycle length in
 /// beats: `cycle_seconds / (60 / bpm)`, i.e. the same
 /// `effective_duration(bpm)` the engine plays, measured in beats. Without BPM
 /// it is simply the cycle length in seconds. Ticks sit at quarter fractions of
-/// the span.
+/// the span, or at a whole number of beats when the span is a beat count, so a
+/// curve drawn across 32 beats reads `0, 8, 16, 24, 32` rather than
+/// `0.00, 8.00, …`.
 pub fn tween_axis(use_bpm: bool, bpm: f64, cycle_seconds: f64) -> TweenAxis {
     let cycle_seconds = if cycle_seconds.is_finite() && cycle_seconds > 0.0 {
         cycle_seconds
@@ -536,7 +573,7 @@ pub fn tween_axis(use_bpm: bool, bpm: f64, cycle_seconds: f64) -> TweenAxis {
     } else {
         cycle_seconds
     };
-    let ticks = (0..=4).map(|index| total * index as f64 / 4.0).collect();
+    let ticks = axis_ticks(total, use_bpm);
     TweenAxis {
         use_bpm,
         bpm,
@@ -544,6 +581,33 @@ pub fn tween_axis(use_bpm: bool, bpm: f64, cycle_seconds: f64) -> TweenAxis {
         ticks,
         cycle_seconds,
     }
+}
+
+/// The tick positions along an axis.
+///
+/// A beat span is split into quarters, unless a quarter would not be a whole
+/// number of beats (a six-beat curve): then the span is split into whole
+/// beats, so the ticks stay readable over a long curve.
+fn axis_ticks(total: f64, use_bpm: bool) -> Vec<f64> {
+    let quarter = total / 4.0;
+    if use_bpm && quarter >= 1.0 && (quarter - quarter.round()).abs() > 1e-6 {
+        for step in [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0] {
+            if total / step <= 8.0 {
+                let mut ticks: Vec<f64> = (0..)
+                    .map(|index| step * index as f64)
+                    .take_while(|tick| *tick <= total + 1e-9)
+                    .collect();
+                if ticks.is_empty() {
+                    ticks.push(0.0);
+                }
+                if (ticks.last().copied().unwrap_or_default() - total).abs() > 1e-9 {
+                    ticks.push(total);
+                }
+                return ticks;
+            }
+        }
+    }
+    (0..=4).map(|index| total * index as f64 / 4.0).collect()
 }
 
 /// Progress (0..1) to an x coordinate inside `rect`.

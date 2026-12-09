@@ -5,12 +5,20 @@
 //! Electron colour window. P3 uses an inline swatch button that opens the
 //! square/wheel [`crate::widgets::ColorPicker`] popup plus the four channel
 //! fields; the value shape stays the same so presets round-trip.
+//!
+//! The channels are laid out on one level: the label sits in the Inspector's
+//! shared label column and every channel field is drawn in a fixed slot, so
+//! the four numbers read as a row instead of stepping diagonally down the
+//! panel.
 
-use egui::{Color32, Sense};
+use egui::Color32;
 use serde_json::Value;
 
 use crate::theme;
 use crate::widgets::color_picker::show_picker_button;
+
+/// The channel letters a colour control shows, in order.
+pub const COLOUR_CHANNELS: [&str; 4] = ["R", "G", "B", "A"];
 
 /// One `{r,g,b,a}` colour ratio control.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,43 +66,42 @@ impl ColorControl {
         let mut changed = false;
         let mut picked = None;
         ui.horizontal(|ui| {
-            ui.add_sized(
-                [82.0, 18.0],
-                egui::Label::new(egui::RichText::new(&self.label).size(13.0))
-                    .truncate()
-                    .sense(Sense::click()),
-            )
-            .on_hover_text(&self.label);
+            theme::prop_label(ui, &self.label).on_hover_text(&self.label);
 
             picked = show_picker_button(
                 ui,
                 &self.label,
                 self.rgba,
-                egui::vec2(46.0, 18.0),
+                egui::vec2(36.0, theme::CONTROL_HEIGHT),
                 ratio_to_color(self.rgba),
                 "color-control-picker-mode",
             );
 
-            for (index, channel) in ["R", "G", "B", "A"].iter().enumerate() {
-                ui.label(
-                    egui::RichText::new(*channel)
-                        .monospace()
-                        .size(11.0)
-                        .color(theme::MUTED),
-                );
-                if ui
-                    .add_sized(
-                        [46.0, 18.0],
-                        egui::DragValue::new(&mut self.rgba[index])
-                            .range(0.0..=1.0)
-                            .speed(0.005)
-                            .max_decimals(3),
+            // The channels form their own group with a tight gap, so the four
+            // fields stay inside the Inspector.
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (index, channel) in COLOUR_CHANNELS.iter().enumerate() {
+                    ui.label(
+                        egui::RichText::new(*channel)
+                            .monospace()
+                            .size(11.0)
+                            .color(theme::MUTED),
+                    );
+                    if theme::drag_field(
+                        ui,
+                        theme::FIELD_WIDTH,
+                        &mut self.rgba[index],
+                        0.0..=1.0,
+                        0.005,
+                        3,
                     )
                     .changed()
-                {
-                    changed = true;
+                    {
+                        changed = true;
+                    }
                 }
-            }
+            });
         });
         if let Some(rgba) = picked {
             for (channel, value) in self.rgba.iter_mut().take(3).zip(rgba) {
@@ -163,5 +170,10 @@ mod tests {
         for (a, b) in control.rgba.iter().zip(ratios.iter()) {
             assert!((a - b).abs() <= 1.0 / 255.0, "{a} vs {b}");
         }
+    }
+
+    #[test]
+    fn the_channels_are_named_rgba() {
+        assert_eq!(COLOUR_CHANNELS, ["R", "G", "B", "A"]);
     }
 }

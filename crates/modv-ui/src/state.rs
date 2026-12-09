@@ -259,8 +259,14 @@ pub struct UiState {
     /// selection later (e.g. after removing the focused Group) stays cleared.
     initial_focus_done: bool,
     /// Inline Group-name draft and its owner.
+    ///
+    /// The draft is only live while a Group is being renamed (the owner is
+    /// `Some`); the Group header shows the name as a button until then.
     pub group_name_draft: String,
     pub group_name_draft_id: Option<String>,
+    /// Whether the inline Group-name editor should take the keyboard focus on
+    /// the next frame (a double click on a Group name starts a rename).
+    pub group_rename_focus: bool,
     /// The `New Playlist` naming dialog's draft, or `None` while it is closed.
     pub playlist_name_draft: Option<String>,
     pub gallery_category: GalleryCategory,
@@ -1297,6 +1303,7 @@ impl UiState {
             initial_focus_done: false,
             group_name_draft: String::new(),
             group_name_draft_id: None,
+            group_rename_focus: false,
             playlist_name_draft: None,
             gallery_category: GalleryCategory::All,
             search: String::new(),

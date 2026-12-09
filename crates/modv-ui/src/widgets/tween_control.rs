@@ -34,7 +34,8 @@ use crate::theme;
 use crate::widgets::palette_editor::{self, PaletteShape};
 use crate::widgets::tween_curve::{
     CHANNEL_COLORS, TweenAxis, TweenCurve, canvas_size, handle_pos, nearest_handle,
-    parse_tween_json, progress_to_x, tween_axis, value_to_y, x_to_progress, y_to_value,
+    parse_tween_json, progress_to_x, tween_axis, tween_cycle_seconds, value_to_y, x_to_progress,
+    y_to_value,
 };
 
 /// The editor's current descriptor values (persisted through
@@ -392,7 +393,13 @@ impl TweenControl {
             editor.json = editor.curve.to_json();
         }
 
-        let axis = tween_axis(view.use_bpm, state.status.bpm, view.cycle_seconds);
+        // The axis is computed from the descriptor, so the beat scale always
+        // matches what the engine plays.
+        let axis = tween_axis(
+            view.use_bpm,
+            state.status.bpm,
+            tween_cycle_seconds(&view, state.status.bpm),
+        );
         let mut open = editor.open;
         let mut dispatch = false;
         let mut json_edited = false;

@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 
 use accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use modv_ui::model::{GROUP_ENABLED, InheritTarget};
 use modv_ui::{EngineSnapshot, GroupView, ModuleView, UiAction, UiState};
 
@@ -71,12 +71,50 @@ fn snapshot() -> EngineSnapshot {
     }
 }
 
+/// The Groups panel's header button for a Group.
+fn group_header(harness: &Harness<'static, UiState>, name: &str) -> egui::Rect {
+    harness
+        .get_all_by_role(Role::Button)
+        .filter(|node| node.accesskit_node().label().as_deref() == Some(name))
+        .map(|node| node.rect())
+        .next()
+        .unwrap_or_else(|| panic!("the Groups panel shows the {name} header"))
+}
+
+/// Double-click a Group's name to open its inline rename editor.
+///
+/// The name lives in the Group header, so the editor takes the header's place
+/// while it is open and the name is never shown twice.
+fn start_rename(harness: &mut Harness<'static, UiState>, name: &str) {
+    let pos = group_header(harness, name).center();
+    for _ in 0..2 {
+        harness.event(egui::Event::PointerMoved(pos));
+        harness.step();
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+}
+
 fn build() -> (Harness<'static, UiState>, Arc<Mutex<EngineSnapshot>>) {
     let snapshot = Arc::new(Mutex::new(snapshot()));
     let draw_snapshot = Arc::clone(&snapshot);
     let mut harness = Harness::builder()
         .with_size([1440.0, 900.0])
         .with_accessibility_check(false)
+        // A short step keeps a double click inside egui's double-click window.
+        .with_step_dt(0.05)
         .build_ui_state(
             move |ui, state| {
                 let snapshot = draw_snapshot.lock().unwrap();
@@ -460,12 +498,31 @@ fn group_name_can_be_changed() {
     let (mut harness, snapshot) = build();
     select_group(&mut harness, "Background");
 
-    // The selected Group's name field is already the inline editor (the
-    // legacy UI reveals the same input on a header double-click).
+    // The Group's name is shown once, in its header: the selected Group does
+    // not repeat it in a second field under the header.
+    assert_eq!(
+        harness
+            .get_all_by_role(Role::Button)
+            .filter(|node| node.accesskit_node().label().as_deref() == Some("Background"))
+            .count(),
+        1,
+        "the Groups panel shows the Group name once, not twice"
+    );
+    assert_eq!(
+        harness
+            .get_all_by_role(Role::TextInput)
+            .filter(|node| node.value().as_deref() == Some("Background"))
+            .count(),
+        0,
+        "the selected Group does not repeat its name in a second field"
+    );
+
+    // A double click on the name opens the inline editor.
+    start_rename(&mut harness, "Background");
     let field = harness
         .get_all_by_role(Role::TextInput)
         .find(|node| node.value().as_deref() == Some("Background"))
-        .expect("the selected Group's name field holds the current name");
+        .expect("the rename editor holds the current name");
     field.focus();
     field.set_text_value_accesskit("Post FX");
     harness.run();
@@ -665,10 +722,12 @@ fn backspace_is_ignored_while_a_text_field_has_focus() {
     let (mut harness, snapshot) = build();
     select_group(&mut harness, "Background");
 
+    // The inline rename editor is the Group panel's text field.
+    start_rename(&mut harness, "Background");
     let field = harness
         .get_all_by_role(Role::TextInput)
         .find(|node| node.value().as_deref() == Some("Background"))
-        .expect("the selected Group's name field is a text input");
+        .expect("the rename editor is a text input");
     field.focus();
     harness.run();
 

@@ -4,6 +4,7 @@
 //! Run `cargo test -p modv-ui --test draw_curve_editor`; the first run writes
 //! `tests/snapshots/draw_curve_editor.png` and the next compares against it.
 
+use accesskit::Role;
 use egui::{Modifiers, PointerButton, Rect, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -259,6 +260,35 @@ fn shift_dragging_paints_the_whole_stroke() {
 
     let editor = harness.state().draw_editor.as_ref().expect("editor open");
     assert_eq!(editor.curve.rows(), DRAW_POINTS);
+}
+
+#[test]
+fn the_draw_window_sets_the_span_in_beats() {
+    let mut harness = harness(editor_state());
+    harness.run();
+
+    // The span is editable in the draw window, so a curve across 32 beats can
+    // be set where it is drawn.
+    let window = harness.get_by_label("Draw curve · gain").rect();
+    let span = harness
+        .get_all_by_role(Role::SpinButton)
+        .find(|node| window.contains(node.rect().center()))
+        .expect("the draw window has a span field");
+    span.set_value_accesskit(32.0);
+    harness.run();
+
+    let actions = harness.state_mut().take_actions();
+    let payload = actions
+        .iter()
+        .find(|action| action.action == "tweens/createTween")
+        .expect("the span dispatches a new descriptor");
+    let division = payload.payload["bpmDivision"]
+        .as_f64()
+        .expect("the descriptor carries the beat division");
+    assert!(
+        (division - (32.0 / 0.06)).abs() < 1e-6,
+        "32 beats is 533.33 division units: {division}"
+    );
 }
 
 #[test]

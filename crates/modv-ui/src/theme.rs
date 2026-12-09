@@ -64,6 +64,116 @@ pub const SLIDER_TRAIL: Color32 = ACCENT;
 /// stroke is what marks the handle.
 pub const SLIDER_HANDLE: Color32 = FOREGROUND;
 
+/// The height of one Inspector control row.
+///
+/// Every widget in a row is allocated this height. A widget that is *taller*
+/// than the slot it was given overflows it, and egui then expands the row
+/// downwards — which is what made the colour channels step diagonally across
+/// the panel (each field was 10pt taller than the 18pt slot it was given, so
+/// every following field sat lower than the last).
+///
+/// 28pt is the natural height of the theme's `DragValue` (its text plus the
+/// frame padding), so allocating it leaves every widget with room to spare
+/// and the row stays level.
+pub const CONTROL_HEIGHT: f32 = 28.0;
+
+/// The width of the Inspector's prop-label column.
+///
+/// Every prop row labels its control in a column of this width, so the
+/// controls of different prop types (sliders, swatches, vector lanes) all
+/// start at the same x and read as one table.
+pub const PROP_LABEL_WIDTH: f32 = 82.0;
+
+/// The width the prop-label column actually gets.
+///
+/// The label gives way in a narrow dock: a row's controls (the slider, the
+/// value field, the reset button and the link button) need more room than the
+/// panel has, and the label is what shrinks — so the frame keeps its
+/// configured width instead of growing to fit the content. Every prop type
+/// uses the same width, so the control column stays aligned.
+pub fn prop_label_width(ui: &egui::Ui) -> f32 {
+    let spacing = ui.spacing().item_spacing.x;
+    // The row needs room for the slider's minimum, the value field, the reset
+    // button and the link button, plus the gaps between them; the label gives
+    // way when there is not enough room.
+    (ui.available_width() - 4.0 * spacing - 60.0 - 74.0 - 22.0 - 64.0).clamp(64.0, PROP_LABEL_WIDTH)
+}
+
+/// The width of one numeric field in an Inspector row.
+///
+/// Wide enough for the theme's `DragValue` text plus its frame padding, so
+/// the field never overflows the slot it is drawn in.
+pub const FIELD_WIDTH: f32 = 58.0;
+
+/// The width of a numeric field that can show a negative value (`-1.000`).
+pub const SIGNED_FIELD_WIDTH: f32 = 68.0;
+
+/// Draw a prop label in the Inspector's label column.
+///
+/// The text is left-aligned: `add_sized` centres a label in its slot, so prop
+/// names of different lengths started at different x and the column read as a
+/// ragged list. The label fills the shared column, so every prop row's
+/// control starts at the same x.
+pub fn prop_label(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let width = prop_label_width(ui);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, CONTROL_HEIGHT), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text.to_string()));
+
+    // The text is painted here rather than through an `egui::Label`: a label
+    // is centred in its slot, so prop names of different lengths started at
+    // different x and the column read as a ragged list.
+    let font = egui::FontId::proportional(13.0);
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        text,
+        0.0,
+        egui::text::TextFormat {
+            font_id: font,
+            color: FOREGROUND,
+            ..Default::default()
+        },
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    let galley = ui.painter().layout_job(job);
+    let size = galley.size();
+    ui.painter().galley(
+        egui::pos2(rect.left(), rect.center().y - size.y / 2.0),
+        galley,
+        FOREGROUND,
+    );
+    response
+}
+
+/// Draw a numeric field in a fixed, clipped slot.
+///
+/// The slot is exactly `width` wide and [`CONTROL_HEIGHT`] tall, and the
+/// field is clipped to it. A field that is *wider* than the slot it was given
+/// pushes the rest of the row sideways, and one that is *taller* pushes the
+/// row down — that is what made the colour channels step diagonally across
+/// the panel. Clipping keeps every field on the same baseline and in the same
+/// column, whatever the value happens to be.
+pub fn drag_field<R: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    width: f32,
+    value: &mut R,
+    range: std::ops::RangeInclusive<R>,
+    speed: f64,
+    decimals: usize,
+) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, CONTROL_HEIGHT), egui::Sense::hover());
+    let mut slot = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(
+        egui::Layout::centered_and_justified(egui::Direction::TopDown),
+    ));
+    slot.shrink_clip_rect(rect);
+    slot.add(
+        egui::DragValue::new(value)
+            .range(range)
+            .speed(speed)
+            .max_decimals(decimals),
+    )
+}
+
 /// Install the fonts, palette, square widget chrome and type scale on `ctx`.
 pub fn apply(ctx: &egui::Context) {
     crate::fonts::install(ctx);

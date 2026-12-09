@@ -127,6 +127,24 @@ fn link_row_inline(
     }
 }
 
+/// Open the focused-input editor for one component of a prop.
+///
+/// The component sub-inputs (a colour's `r`/`g`/`b`/`a` channels, a vector's
+/// lanes) are their own inputs; the editor edits one of them exactly like the
+/// JS `InputConfig` reaches the per-component focused inputs
+/// (`ColorControl.focusInput`).
+pub fn open_component_link_editor(
+    input_id: &str,
+    prop_name: &str,
+    component: &str,
+    snapshot: &EngineSnapshot,
+    state: &mut UiState,
+) {
+    let title = focused_input_title(input_id, &format!("{prop_name}.{component}"), snapshot);
+    state.open_link_editor(LinkEditor::for_input(input_id, title, snapshot));
+    state.focus_help_topic(HelpTopic::InputLinks);
+}
+
 /// Resolve the legacy-style title and open the focused-input editor.
 fn open_link_editor_for(
     input_id: &str,

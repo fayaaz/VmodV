@@ -18,7 +18,8 @@ use crate::state::{DrawCurveEditor, UiState};
 use crate::theme;
 use crate::widgets::draw_curve::DrawCurve;
 use crate::widgets::tween_curve::{
-    TweenAxis, progress_to_x, tween_axis, value_to_y, x_to_progress, y_to_value,
+    TweenAxis, progress_to_x, tween_axis, tween_cycle_seconds, value_to_y, x_to_progress,
+    y_to_value,
 };
 
 /// The Draw section's descriptor values.
@@ -340,10 +341,11 @@ impl DrawControl {
             editor.curve = current;
         }
 
-        let axis = tween_axis(view.use_bpm, bpm, view.cycle_seconds);
+        let axis = tween_axis(view.use_bpm, bpm, tween_cycle_seconds(&view, bpm));
         let mut open = editor.open;
         let mut dispatch = false;
         let mut reset = false;
+        let mut span: Option<f64> = None;
         let min = self.min;
         let max = self.max;
 
@@ -364,6 +366,33 @@ impl DrawControl {
                     .size(12.0)
                     .color(theme::MUTED),
             );
+            // The span, in beats, is editable where the curve is drawn: a
+            // curve across 32 beats is set here, not in the link editor.
+            if view.use_bpm {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("span")
+                            .monospace()
+                            .size(11.0)
+                            .color(theme::MUTED),
+                    );
+                    let mut beats = division_to_beats(view.bpm_division)
+                        .clamp(MIN_DRAW_BEATS, MAX_DRAW_BEATS);
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut beats)
+                                .range(MIN_DRAW_BEATS..=MAX_DRAW_BEATS)
+                                .speed(0.25)
+                                .max_decimals(2)
+                                .suffix(" beats"),
+                        )
+                        .on_hover_text("Beats the drawn curve spans (1–64)")
+                        .changed()
+                    {
+                        span = Some(beats);
+                    }
+                });
+            }
             draw_canvas(ui, &mut editor, min, max, &axis, &mut dispatch);
             let shift = ui.input(|input| input.modifiers.shift);
             let points = editor.curve.rows();
@@ -407,7 +436,15 @@ impl DrawControl {
                 .reset(crate::widgets::draw_curve::draw_middle(min, max));
             dispatch = true;
         }
-        if dispatch {
+        if let Some(beats) = span {
+            // The span is the descriptor's beat division: the curve keeps its
+            // shape and plays over a different number of beats.
+            let mut edited = view.clone();
+            edited.bpm_division = beats_to_division(beats);
+            edited.duration_as_total_time = true;
+            edited.cycle_seconds = cycle_seconds(&edited, bpm);
+            self.update(state, edited);
+        } else if dispatch {
             self.apply_curve(state, &mut editor, bpm);
         }
         if editor.open {
@@ -453,23 +490,11 @@ fn draw_view(input_id: String, curve: DrawCurve, bpm: f64) -> TweenView {
 }
 
 /// The whole-cycle length in seconds for a draw descriptor.
+///
+/// The same computation the engine's `effective_duration` does, so the numbers
+/// the Draw editor shows are the length the engine plays.
 fn cycle_seconds(view: &TweenView, bpm: f64) -> f64 {
-    let bpm = draw_tempo(bpm);
-    let base = if view.use_bpm {
-        ((60.0 * 60.0) / bpm) * view.bpm_division
-    } else {
-        view.duration
-    };
-    let total = if view.duration_as_total_time {
-        base
-    } else {
-        base / view.data.len().max(1) as f64
-    };
-    if total.is_finite() {
-        total / 1000.0
-    } else {
-        0.0
-    }
+    tween_cycle_seconds(view, bpm)
 }
 
 /// The `tweens/createTween` payload for a draw descriptor.
@@ -873,6 +898,24 @@ mod tests {
 
         let view = draw_view("input-1".to_string(), DrawCurve::new(0.0, 1.0), 0.0);
         assert!((view.cycle_seconds - 2.0).abs() < 1e-12, "0 BPM uses 120");
+    }
+
+    #[test]
+    fn the_span_in_beats_does_not_change_with_the_tempo() {
+        let view = draw_view("input-1".to_string(), DrawCurve::new(0.0, 1.0), 120.0);
+        let at_120 = tween_axis(true, 120.0, tween_cycle_seconds(&view, 120.0));
+        let at_140 = tween_axis(true, 140.0, tween_cycle_seconds(&view, 140.0));
+        assert!(
+            (at_120.total - at_140.total).abs() < 1e-9,
+            "a curve drawn over four beats is four beats at any tempo: \
+             {} vs {}",
+            at_120.total,
+            at_140.total
+        );
+        assert!((at_120.total - 4.0).abs() < 1e-9);
+        // The wall-clock length follows the tempo.
+        assert!((at_120.cycle_seconds - 2.0).abs() < 1e-9);
+        assert!((at_140.cycle_seconds - (240.0 / 140.0)).abs() < 1e-9);
     }
 
     #[test]

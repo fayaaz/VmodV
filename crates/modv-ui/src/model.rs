@@ -693,9 +693,10 @@ pub fn sample_rate_label(hz: u32) -> String {
 
 /// The tempo readout with the live capture rate appended (`BPM 128 · 48 kHz`).
 ///
-/// The status bar, the Tempo window and the Info panel all use this formatter,
-/// so the BPM shown next to a capture rate is always the rate analysis is
-/// running at. A silent engine (`None`) keeps the bare `BPM 128`.
+/// The Tempo window and the Info panel use this formatter, so the BPM shown
+/// next to a capture rate is always the rate analysis is running at. A silent
+/// engine (`None`) keeps the bare `BPM 128`. The status bar no longer repeats
+/// the tempo (the menu bar's tempo button is the single readout).
 pub fn bpm_with_rate(bpm: f64, capture_rate: Option<u32>) -> String {
     match capture_rate.filter(|rate| *rate > 0) {
         Some(rate) => format!("BPM {bpm:.0} · {}", sample_rate_label(rate)),

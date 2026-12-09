@@ -430,13 +430,11 @@ fn menu_bar(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiState) {
                     }
                 });
 
+                // The menu bar carries the chrome: the menus, the tempo
+                // shortcut and the engine error. The live numbers (FPS, frame
+                // time, resolution) live in the status bar, so they are not
+                // shown twice.
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let fps = state.status.fps;
-                    ui.label(
-                        egui::RichText::new(format!("{fps:.1} FPS"))
-                            .monospace()
-                            .color(if fps >= 55.0 { theme::OK } else { theme::MUTED }),
-                    );
                     if ui
                         .add(
                             egui::Button::new(
@@ -492,6 +490,10 @@ fn audio_status_text(active: bool, capture_rate: Option<u32>) -> String {
 }
 
 fn status_bar(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiState) {
+    // The status bar carries the live numbers: the frame rate, the frame
+    // time, the output size and the audio state. The tempo lives in the menu
+    // bar (as the button that opens the tempo window), so it is not repeated
+    // here.
     egui::Panel::bottom("modv-status")
         .exact_size(26.0)
         .frame(
@@ -527,14 +529,6 @@ fn status_bar(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiState)
                     .size(12.0)
                     .color(theme::MUTED),
                 );
-                ui.separator();
-                ui.label(
-                    egui::RichText::new(format!("BPM {:.0}", state.status.bpm))
-                        .monospace()
-                        .size(12.0)
-                        .color(theme::MUTED),
-                )
-                .on_hover_text(bpm_hover(snapshot.audio.sample_rate));
                 ui.separator();
                 fps_sparkline(ui, state);
                 audio_meters(ui, snapshot);
@@ -742,8 +736,50 @@ fn select_group(
     state.group_selection_anchor = Some(group_id.to_string());
 }
 
-/// The Groups panel's "save into the applied Scene's Layer" menu.
+/// The inline Group-name editor.
 ///
+/// It replaces the Group header's name button while it is open, so the name is
+/// never shown twice in the panel. Enter commits the new name, Escape (or
+/// clicking away) abandons it.
+fn group_name_editor(ui: &mut egui::Ui, group: &crate::model::GroupView, state: &mut UiState) {
+    let response = ui.add(
+        egui::TextEdit::singleline(&mut state.group_name_draft)
+            .id_salt(("group-name", &group.id))
+            .desired_width(ui.available_width().min(160.0))
+            .font(egui::TextStyle::Small),
+    );
+    if state.group_rename_focus {
+        state.group_rename_focus = false;
+        ui.ctx()
+            .memory_mut(|memory| memory.request_focus(response.id));
+    }
+    if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+        state.group_name_draft = group.name.clone();
+        state.group_name_draft_id = None;
+        return;
+    }
+    if response.lost_focus() {
+        if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+            let name = state.group_name_draft.trim().to_string();
+            if !name.is_empty() && name != group.name {
+                state.push_action(
+                    "groups/updateGroupName",
+                    serde_json::json!({
+                        "groupId": group.id,
+                        "name": name,
+                    }),
+                );
+            }
+            state.group_name_draft_id = None;
+        } else {
+            // Clicking away abandons the rename.
+            state.group_name_draft = group.name.clone();
+            state.group_name_draft_id = None;
+        }
+    }
+}
+
+/// The Groups panel's "save into the applied Scene's Layer" menu.
 /// With `explicit` this is a Group header's menu (save that Group); without
 /// it, a Layer header's menu saves the current multi-selection and can also
 /// save every Group shown in that Layer.
@@ -963,6 +999,8 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                         for (index, group) in layer_groups {
                             let selected = state.group_selection.contains(&group.id)
                                 || state.selected_group.as_deref() == Some(group.id.as_str());
+                            let renaming =
+                                state.group_name_draft_id.as_deref() == Some(group.id.as_str());
                             let header = ui.horizontal(|ui| {
                                 ui.add_space(8.0);
                                 if group_enabled_control(ui, group.enabled).clicked() {
@@ -977,21 +1015,28 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                                         }),
                                     );
                                 }
-                                let response = ui.add(
-                                    egui::Button::selectable(
-                                        selected,
-                                        egui::RichText::new(&group.name).size(13.0),
-                                    )
-                                    .sense(Sense::click_and_drag()),
-                                );
-                                // A Group header is a drag source: its payload
-                                // resolves into `scenes/setSceneCellGroup` when
-                                // released over a Scene cell. Attaching on drag
-                                // start leaves the existing click/double-click
-                                // select/rename behaviour untouched.
-                                if response.drag_started() {
-                                    let dragged: Vec<(String, String)> =
-                                        if state.group_selection.contains(&group.id) {
+                                if renaming {
+                                    // The name is edited in the header itself,
+                                    // so it is never shown twice.
+                                    group_name_editor(ui, group, state);
+                                } else {
+                                    let response = ui.add(
+                                        egui::Button::selectable(
+                                            selected,
+                                            egui::RichText::new(&group.name).size(13.0),
+                                        )
+                                        .sense(Sense::click_and_drag()),
+                                    );
+                                    // A Group header is a drag source: its payload
+                                    // resolves into `scenes/setSceneCellGroup` when
+                                    // released over a Scene cell. Attaching on drag
+                                    // start leaves the existing click/double-click
+                                    // select/rename behaviour untouched.
+                                    if response.drag_started() {
+                                        let dragged: Vec<(String, String)> = if state
+                                            .group_selection
+                                            .contains(&group.id)
+                                        {
                                             snapshot
                                                 .groups
                                                 .iter()
@@ -1005,33 +1050,39 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                                         } else {
                                             vec![(group.id.clone(), group.name.clone())]
                                         };
-                                    response.dnd_set_drag_payload(GroupDrag::from_groups(dragged));
+                                        response
+                                            .dnd_set_drag_payload(GroupDrag::from_groups(dragged));
+                                    }
+                                    if response.clicked() {
+                                        let modifiers = ui.input(|input| input.modifiers);
+                                        select_group(
+                                            state,
+                                            snapshot,
+                                            &group.id,
+                                            modifiers.shift,
+                                            modifiers.command || modifiers.ctrl,
+                                        );
+                                        state.selected_module = None;
+                                        state.focus_help_topic(HelpTopic::Groups);
+                                    }
+                                    if response.double_clicked() {
+                                        // A double click renames the Group in
+                                        // place; the field takes the header's
+                                        // place on the next frame.
+                                        state.group_name_draft = group.name.clone();
+                                        state.group_name_draft_id = Some(group.id.clone());
+                                        state.group_rename_focus = true;
+                                    }
+                                    response.context_menu(|ui| {
+                                        group_save_menu(
+                                            ui,
+                                            snapshot,
+                                            state,
+                                            group.layer,
+                                            Some(group.id.clone()),
+                                        )
+                                    });
                                 }
-                                if response.clicked() {
-                                    let modifiers = ui.input(|input| input.modifiers);
-                                    select_group(
-                                        state,
-                                        snapshot,
-                                        &group.id,
-                                        modifiers.shift,
-                                        modifiers.command || modifiers.ctrl,
-                                    );
-                                    state.selected_module = None;
-                                    state.focus_help_topic(HelpTopic::Groups);
-                                }
-                                if response.double_clicked() {
-                                    state.group_name_draft = group.name.clone();
-                                    state.group_name_draft_id = Some(group.id.clone());
-                                }
-                                response.context_menu(|ui| {
-                                    group_save_menu(
-                                        ui,
-                                        snapshot,
-                                        state,
-                                        group.layer,
-                                        Some(group.id.clone()),
-                                    )
-                                });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if ui.small_button("x").on_hover_text("Remove Group").clicked()
                                     {
@@ -1110,33 +1161,6 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
 
                             if selected {
                                 ui.indent(("group-controls", &group.id), |ui| {
-                                    if state.group_name_draft_id.as_deref()
-                                        != Some(group.id.as_str())
-                                    {
-                                        state.group_name_draft = group.name.clone();
-                                        state.group_name_draft_id = Some(group.id.clone());
-                                    }
-                                    let name_response = ui.add(
-                                        egui::TextEdit::singleline(&mut state.group_name_draft)
-                                            .desired_width(ui.available_width() - 8.0)
-                                            .font(egui::TextStyle::Small),
-                                    );
-                                    if name_response.lost_focus()
-                                        && ui.input(|input| input.key_pressed(egui::Key::Enter))
-                                    {
-                                        let name = state.group_name_draft.trim().to_string();
-                                        if !name.is_empty() && name != group.name {
-                                            state.push_action(
-                                                "groups/updateGroupName",
-                                                serde_json::json!({
-                                                    "groupId": group.id,
-                                                    "name": name,
-                                                }),
-                                            );
-                                        }
-                                        state.group_name_draft_id = None;
-                                    }
-
                                     let mut alpha = group.alpha;
                                     if theme::slider(
                                         ui,
@@ -1868,7 +1892,7 @@ fn tab_entry(ui: &mut egui::Ui, tab: SidePanelTab, state: &mut UiState) {
         egui::FontId::proportional(12.0),
         theme::FOREGROUND,
     );
-    let size = vec2(galley.size().x + 24.0 + TAB_ICON_SIZE, TAB_HEIGHT);
+    let size = vec2(galley.size().x + 16.0 + TAB_ICON_SIZE, TAB_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &title));
     if response.drag_started() {
@@ -2247,29 +2271,92 @@ fn inspector_content(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut U
         // Numeric props own their link control in `draw_prop`'s trailing slot
         // in both states, so only the remaining prop types need a link row
         // here.
-        if !matches!(prop.prop_type.as_str(), "float" | "int")
-            && let Some(input_id) = &prop.input_id
-        {
-            link_row(ui, &prop.name, input_id, snapshot, state);
+        prop_link_row(ui, prop, snapshot, state);
+    }
+}
+
+/// The link controls of one prop: its own link button (for the prop types
+/// that do not carry it in their editor row) and one small button per
+/// component lane.
+///
+/// The data-type component sub-inputs (Vec lanes, Color channels) are the
+/// per-component focused inputs the JS `InputConfig` reaches through
+/// (`ColorControl.focusInput`). They used to be listed as one `+ link` row
+/// each, which stacked a column of identical buttons down the Inspector; they
+/// now share a single row under the editor, in the control column, with the
+/// lane they belong to on the button.
+fn prop_link_row(
+    ui: &mut egui::Ui,
+    prop: &PropView,
+    snapshot: &EngineSnapshot,
+    state: &mut UiState,
+) {
+    let inline = matches!(prop.prop_type.as_str(), "float" | "int");
+    let prop_link = if inline {
+        None
+    } else {
+        prop.input_id.as_deref()
+    };
+    if prop_link.is_none() && prop.components.is_empty() {
+        return;
+    }
+    ui.horizontal(|ui| {
+        // Start in the control column, so the buttons line up with the editor
+        // above them instead of hanging off the prop label.
+        ui.add_space(theme::PROP_LABEL_WIDTH + ui.spacing().item_spacing.x);
+        if let Some(input_id) = prop_link {
+            link_control_inline(ui, &prop.name, input_id, snapshot, state);
         }
-        // The data-type component sub-inputs (Vec lanes,
-        // Color channels) are listed under their parent prop,
-        // each with its own link row — the expansion the JS
-        // InputConfig reaches through the per-component
-        // focused inputs (`ColorControl.focusInput`).
-        if !prop.components.is_empty() {
-            ui.indent(("prop-components", &prop.name), |ui| {
-                for component in &prop.components {
-                    link_row(
-                        ui,
-                        &format!("{}.{}", prop.name, component.key),
-                        &component.input_id,
-                        snapshot,
-                        state,
-                    );
-                }
-            });
+        for component in &prop.components {
+            component_link_button(ui, prop, component, snapshot, state);
         }
+    });
+}
+
+/// One component lane's link button.
+///
+/// The button carries the lane's name (`r`, `g`, `b`, `a` or the lane index),
+/// so the row of buttons says which channel each one binds.
+fn component_link_button(
+    ui: &mut egui::Ui,
+    prop: &PropView,
+    component: &crate::model::PropComponentView,
+    snapshot: &EngineSnapshot,
+    state: &mut UiState,
+) {
+    let linked = snapshot.input_links.contains_key(&component.input_id);
+    let text = egui::RichText::new(component.key.clone())
+        .monospace()
+        .size(11.0)
+        .color(if linked { theme::ACCENT } else { theme::MUTED });
+    let label = if linked {
+        format!("{} (linked)", component.key)
+    } else {
+        component.key.clone()
+    };
+    let response = ui.add(
+        egui::Button::new(text)
+            .small()
+            .min_size(egui::vec2(20.0, 18.0))
+            .fill(if linked {
+                theme::ACCENT_DIM
+            } else {
+                theme::PANEL_ALT
+            }),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+    let response = response.on_hover_text(format!(
+        "Bind the {} channel of {} to audio, draw, state, MIDI or OSC",
+        component.key, prop.name
+    ));
+    if response.clicked() {
+        crate::widgets::input_link::open_component_link_editor(
+            &component.input_id,
+            &prop.name,
+            &component.key,
+            snapshot,
+            state,
+        );
     }
 }
 
@@ -4786,6 +4873,10 @@ fn draw_prop(
                 prop.max.unwrap_or(1.0),
                 prop.step.unwrap_or(0.001),
             );
+            // A vec4 is an ISF colour: its lanes read as R/G/B/A.
+            if lanes == 4 {
+                control = control.with_colour(true);
+            }
             if control.draw(ui) {
                 state.push_action(
                     "modules/updateProp",

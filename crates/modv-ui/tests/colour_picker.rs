@@ -283,7 +283,7 @@ fn assert_ratio(actual: &serde_json::Value, expected: f64, context: &str) {
 }
 
 #[test]
-fn vec4_colour_picker_updates_xyzw() {
+fn vec4_colour_picker_updates_rgba() {
     let mut harness = harness(module("Colour Key", "colour-key-1", vec4_colour_prop()));
     select_module(&mut harness, "Colour Key", "colour-key-1");
     open_picker(&mut harness, "keyColor");
@@ -300,10 +300,17 @@ fn vec4_colour_picker_updates_xyzw() {
         0,
         "a four-lane colour control must not draw the vec2 XY pad"
     );
-    for lane in ["X", "Y", "Z", "W"] {
+    for lane in ["R", "G", "B", "A"] {
         assert!(
             harness.query_all_by_label(lane).count() >= 1,
-            "the numeric {lane} lane remains available"
+            "the numeric {lane} channel remains available"
+        );
+    }
+    for lane in ["X", "Y", "Z", "W"] {
+        assert_eq!(
+            harness.query_all_by_label(lane).count(),
+            0,
+            "a colour control reads its lanes as R/G/B/A, not {lane}"
         );
     }
 
