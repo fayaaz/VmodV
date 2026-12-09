@@ -139,6 +139,43 @@ fn slider_on_row(harness: &Harness<'_, UiState>, prop_label: &str) -> egui::Rect
 }
 
 #[test]
+fn numeric_fields_fit_inside_their_control_slot() {
+    // The numeric fields are drawn in a clipped slot exactly
+    // `CONTROL_HEIGHT` tall. A DragValue taller than the slot has its
+    // bottom border clipped away (the field reads as an open-bottomed
+    // box), so every numeric field must fit the slot it is drawn in.
+    let mut harness = harness(module(
+        "Mixed",
+        "mixed-1",
+        vec![
+            prop("Amount", "float", serde_json::json!(0.5)),
+            prop(
+                "fillColor",
+                "color",
+                serde_json::json!({"r": 1.0, "g": 0.5, "b": 0.25, "a": 1.0}),
+            ),
+            prop("keyColor", "vec4", serde_json::json!([1.0, 0.5, 0.25, 1.0])),
+        ],
+    ));
+    select_module(&mut harness, "Mixed", "mixed-1");
+
+    let fields = field_rects(&harness);
+    assert!(
+        !fields.is_empty(),
+        "the Inspector shows numeric fields: {fields:?}"
+    );
+    for field in &fields {
+        assert!(
+            field.height() <= modv_ui::theme::CONTROL_HEIGHT + 0.5,
+            "a numeric field must fit its {}pt slot (its bottom border is \
+             clipped otherwise): field height={:.2}, rect={field:?}",
+            modv_ui::theme::CONTROL_HEIGHT,
+            field.height(),
+        );
+    }
+}
+
+#[test]
 fn the_colour_channels_sit_on_one_level() {
     let mut harness = harness(module(
         "Tint",

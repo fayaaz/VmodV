@@ -72,10 +72,12 @@ pub const SLIDER_HANDLE: Color32 = FOREGROUND;
 /// the panel (each field was 10pt taller than the 18pt slot it was given, so
 /// every following field sat lower than the last).
 ///
-/// 28pt is the natural height of the theme's `DragValue` (its text plus the
-/// frame padding), so allocating it leaves every widget with room to spare
-/// and the row stays level.
-pub const CONTROL_HEIGHT: f32 = 28.0;
+/// The theme's `DragValue` is 29pt tall naturally (its text leading plus
+/// the frame padding and stroke), so the slot must be at least that tall:
+/// in a shorter slot the field's bottom border falls outside the slot's
+/// clip rect and is painted away, leaving an open-bottomed box. Allocating
+/// 30pt leaves a point of slack and keeps every row level.
+pub const CONTROL_HEIGHT: f32 = 30.0;
 
 /// The width of the Inspector's prop-label column.
 ///
