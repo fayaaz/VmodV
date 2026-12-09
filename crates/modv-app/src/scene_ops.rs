@@ -294,6 +294,17 @@ pub struct ScenesState {
     /// `transitionSeconds`, `allowedTransitions`, `order`, `rowNames`,
     /// `enabled`, `currentSceneId`).
     pub performance: Value,
+    /// Top-level `scenes.json` keys this build does not consume, kept
+    /// verbatim so a resave never drops a field written by another version.
+    pub unknown_top_level: Map<String, Value>,
+    /// The stored file carries a `version` newer than
+    /// [`SCENES_STORAGE_VERSION`]: it was left unloaded and
+    /// [`Store::persist_scenes`] refuses to overwrite it.
+    pub storage_blocked: bool,
+    /// Whether this session has already backed up the stored file to
+    /// `scenes.json.bak` before its first replacement (interior because
+    /// persisting itself only needs `&self`).
+    pub backup_taken: std::cell::Cell<bool>,
 }
 
 impl Default for ScenesState {
@@ -307,6 +318,9 @@ impl Default for ScenesState {
             seeded_default_scenes: Vec::new(),
             seeded_default_scene_ids: Vec::new(),
             performance: default_performance(),
+            unknown_top_level: Map::new(),
+            storage_blocked: false,
+            backup_taken: std::cell::Cell::new(false),
         }
     }
 }
@@ -337,6 +351,7 @@ struct ParsedStoredScenes {
     defaults_seeded: bool,
     seeded_default_scenes: Vec<String>,
     seeded_default_scene_ids: Vec<String>,
+    unknown_top_level: Map<String, Value>,
 }
 
 /// What a row-level Scene apply did, so the performance runtime can record the
@@ -433,6 +448,21 @@ impl Store {
                 return Ok(Value::Null);
             }
         };
+        if let Some(version) = stored_storage_version(&stored)
+            && version > SCENES_STORAGE_VERSION
+        {
+            self.scenes.storage_blocked = true;
+            self.warn_once(
+                "scenes:hydrate-future-version".to_string(),
+                &format!(
+                    "engine: WARN the saved Scene list at {} uses storage version {version}, \
+                     newer than this build understands (max {SCENES_STORAGE_VERSION}); \
+                     leaving the file untouched",
+                    path.display()
+                ),
+            );
+            return Ok(Value::Null);
+        }
         let Some(parsed) = parse_stored_scenes(&stored) else {
             self.warn_once(
                 "scenes:hydrate-invalid".to_string(),
@@ -467,6 +497,8 @@ impl Store {
         self.scenes.seeded_default_scene_ids = parsed.seeded_default_scene_ids;
         self.scenes.active_playlist = parsed.active_playlist;
         self.scenes.playlists = parsed.playlists;
+        self.scenes.unknown_top_level = parsed.unknown_top_level;
+        self.scenes.storage_blocked = false;
         self.touch_scene_list();
 
         self.emit_scene_list();
@@ -495,6 +527,21 @@ impl Store {
         }) else {
             return Ok(Value::Null);
         };
+        if let Some(version) = stored_storage_version(&stored)
+            && version > SCENES_STORAGE_VERSION
+        {
+            self.scenes.storage_blocked = true;
+            self.warn_once(
+                "scenes:load-future-version".to_string(),
+                &format!(
+                    "engine: WARN the saved Scene list at {} uses storage version {version}, \
+                     newer than this build understands (max {SCENES_STORAGE_VERSION}); \
+                     leaving the file untouched",
+                    path.display()
+                ),
+            );
+            return Ok(Value::Null);
+        }
         let Some(parsed) = parse_stored_scenes(&stored) else {
             return Ok(Value::Null);
         };
@@ -748,6 +795,11 @@ impl Store {
         let Some(path) = self.scenes_path.as_deref() else {
             return Ok(false);
         };
+        if self.scenes.storage_blocked {
+            // The stored file is a newer storage version than this build
+            // understands (see `hydrate_scenes`): never overwrite it.
+            return Ok(false);
+        }
         let mut performance = self.scenes.performance.clone();
         // `writeStoredScenes`: runtime state is not persisted.
         strip_current_scene_id(&mut performance);
@@ -761,27 +813,79 @@ impl Store {
             object.insert("disabledCells".to_string(), disabled_cells_json(&disabled));
         }
         let playlists: Vec<Value> = self.scenes.playlists.iter().map(stored_playlist).collect();
-        let payload = json!({
-            "version": SCENES_STORAGE_VERSION,
-            "defaultsSeeded": self.scenes.defaults_seeded,
-            "defaultsVersion": self.scenes.defaults_version,
-            "seededDefaultScenes": self.scenes.seeded_default_scenes,
-            "seededDefaultSceneIds": self.scenes.seeded_default_scene_ids,
-            "activePlaylist": self.scenes.active_playlist,
-            "playlists": playlists,
-            "scenes": self.scenes.scenes,
-            "performance": performance,
-        });
-        let bytes = serde_json::to_vec(&payload).map_err(io::Error::other)?;
+        // Unknown top-level keys from the loaded file ride along verbatim;
+        // the keys this build owns always win.
+        let mut payload = self.scenes.unknown_top_level.clone();
+        payload.insert("version".to_string(), json!(SCENES_STORAGE_VERSION));
+        payload.insert(
+            "defaultsSeeded".to_string(),
+            json!(self.scenes.defaults_seeded),
+        );
+        payload.insert(
+            "defaultsVersion".to_string(),
+            json!(self.scenes.defaults_version),
+        );
+        payload.insert(
+            "seededDefaultScenes".to_string(),
+            json!(self.scenes.seeded_default_scenes),
+        );
+        payload.insert(
+            "seededDefaultSceneIds".to_string(),
+            json!(self.scenes.seeded_default_scene_ids),
+        );
+        payload.insert(
+            "activePlaylist".to_string(),
+            json!(self.scenes.active_playlist),
+        );
+        payload.insert("playlists".to_string(), Value::Array(playlists));
+        payload.insert("scenes".to_string(), json!(self.scenes.scenes));
+        payload.insert("performance".to_string(), performance);
+        let bytes = serde_json::to_vec(&Value::Object(payload)).map_err(io::Error::other)?;
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
             fs::create_dir_all(parent)?;
         }
+        self.back_up_stored_scenes_before_replace(path, &bytes);
         let tmp = PathBuf::from(format!("{}.tmp", path.display()));
         fs::write(&tmp, bytes)?;
         fs::rename(&tmp, path)?;
         Ok(true)
+    }
+
+    /// Copy the stored Scene list to `scenes.json.bak` before this session's
+    /// first persist replaces it, so the pre-session file always survives
+    /// one overwrite (a migration, a downgrading build, a bad edit). Later
+    /// persists in the same session leave the backup alone; a persist that
+    /// would write identical bytes does not consume the one backup either.
+    fn back_up_stored_scenes_before_replace(&self, path: &Path, new_bytes: &[u8]) {
+        if self.scenes.backup_taken.get() {
+            return;
+        }
+        let existing = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+            Err(error) => {
+                eprintln!(
+                    "engine: WARN could not read the saved Scene list to back it up: {error}"
+                );
+                return;
+            }
+        };
+        if existing == new_bytes {
+            return;
+        }
+        let backup = PathBuf::from(format!("{}.bak", path.display()));
+        let backup_tmp = PathBuf::from(format!("{}.bak.tmp", path.display()));
+        match fs::write(&backup_tmp, &existing).and_then(|()| fs::rename(&backup_tmp, &backup)) {
+            Ok(()) => self.scenes.backup_taken.set(true),
+            Err(error) => {
+                eprintln!(
+                    "engine: WARN could not back up the saved Scene list to {}: {error}",
+                    backup.display()
+                );
+            }
+        }
     }
 
     /// `scenes/applyScene` (`scenes.js:2538-2815`).
@@ -5154,9 +5258,45 @@ fn parse_stored_playlists(
     playlists
 }
 
+/// The storage format version a `scenes.json` document declares, if any.
+fn stored_storage_version(stored: &Value) -> Option<i64> {
+    stored
+        .get("version")
+        .and_then(|value| to_finite_number(Some(value)))
+        .filter(|version| *version >= 0.0)
+        .map(|version| version.floor() as i64)
+}
+
+/// Top-level document keys this build consumes (including the legacy
+/// `autopilot` alias, which is migrated into `performance`, never preserved).
+const KNOWN_SCENES_TOP_LEVEL_KEYS: &[&str] = &[
+    "version",
+    "defaultsSeeded",
+    "defaultsVersion",
+    "seededDefaultScenes",
+    "seededDefaultSceneIds",
+    "activePlaylist",
+    "playlists",
+    "scenes",
+    "performance",
+    "autopilot",
+];
+
+/// Every top-level key a stored document carries that this build does not
+/// consume, verbatim: a resave must not silently drop a newer version's
+/// additive fields (the way Playlists were once lost to a downgrade).
+fn unknown_top_level_keys(object: &Map<String, Value>) -> Map<String, Value> {
+    object
+        .iter()
+        .filter(|(key, _)| !KNOWN_SCENES_TOP_LEVEL_KEYS.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
 /// Parse a `scenes.json` document (`hydrateScenes`, `scenes.js:2835-2899`).
 fn parse_stored_scenes(stored: &Value) -> Option<ParsedStoredScenes> {
     let object = stored.as_object()?;
+    let unknown_top_level = unknown_top_level_keys(object);
 
     let stored_performance = object
         .get("performance")
@@ -5235,6 +5375,7 @@ fn parse_stored_scenes(stored: &Value) -> Option<ParsedStoredScenes> {
         defaults_seeded: stored_seeded || defaults_version > 0 || !seeded.is_empty(),
         seeded_default_scenes: seeded,
         seeded_default_scene_ids: seeded_ids,
+        unknown_top_level,
     })
 }
 
@@ -7798,6 +7939,118 @@ mod tests {
             saved["scenes"][0]["layers"][0]["groups"][0]["name"],
             json!("Effects")
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persist_scenes_backs_up_the_file_it_replaces_once() {
+        let dir = temp_dir();
+        let state_path = dir.join("engine-state.json");
+        let document = json!({
+            "version": 1,
+            "scenes": [two_row_scene("scene-a")],
+            "performance": { "rowNames": ["Background", "Effects"] },
+        });
+        let original = serde_json::to_vec(&document).unwrap();
+        let scenes_path = dir.join(SCENES_STORAGE_FILENAME);
+        fs::write(&scenes_path, &original).expect("write scenes.json");
+        let backup_path = dir.join(format!("{SCENES_STORAGE_FILENAME}.bak"));
+
+        let mut store = Store::with_state_path(Some(&state_path));
+        store
+            .dispatch("scenes/hydrateScenes", json!({}))
+            .expect("hydrate");
+        store
+            .dispatch("scenes/persistScenes", json!({}))
+            .expect("persist");
+
+        assert!(
+            backup_path.exists(),
+            "the first persist must back up the file it replaces"
+        );
+        assert_eq!(fs::read(&backup_path).expect("scenes.json.bak"), original);
+
+        // A later persist in the same session must not replace the backup
+        // with an intermediate state.
+        seed_scene(&mut store, two_row_scene("scene-b"));
+        store
+            .dispatch("scenes/persistScenes", json!({}))
+            .expect("persist again");
+        assert_eq!(fs::read(&backup_path).expect("scenes.json.bak"), original);
+        let saved: Value =
+            serde_json::from_slice(&fs::read(&scenes_path).expect("scenes.json")).expect("json");
+        assert_eq!(saved["scenes"].as_array().unwrap().len(), 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_newer_storage_version_is_left_untouched() {
+        let dir = temp_dir();
+        let state_path = dir.join("engine-state.json");
+        let document = json!({
+            "version": SCENES_STORAGE_VERSION + 1,
+            "scenes": [two_row_scene("scene-a")],
+            "performance": { "rowNames": ["Background", "Effects"] },
+        });
+        let original = serde_json::to_vec(&document).unwrap();
+        let scenes_path = dir.join(SCENES_STORAGE_FILENAME);
+        fs::write(&scenes_path, &original).expect("write scenes.json");
+
+        let mut store = Store::with_state_path(Some(&state_path));
+        store
+            .dispatch("scenes/hydrateScenes", json!({}))
+            .expect("hydrate");
+        store
+            .dispatch("scenes/persistScenes", json!({}))
+            .expect("persist");
+
+        assert_eq!(
+            fs::read(&scenes_path).expect("scenes.json"),
+            original,
+            "a file from a newer storage version must never be overwritten"
+        );
+        assert!(
+            store.scenes_state().scenes.is_empty(),
+            "a newer storage version must not be loaded by this build"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_top_level_keys_survive_a_resave() {
+        let dir = temp_dir();
+        let state_path = dir.join("engine-state.json");
+        let document = json!({
+            "version": SCENES_STORAGE_VERSION,
+            "futureFlag": true,
+            "futureBlock": { "answer": 42 },
+            "scenes": [two_row_scene("scene-a")],
+            "performance": { "rowNames": ["Background", "Effects"] },
+        });
+        fs::write(
+            dir.join(SCENES_STORAGE_FILENAME),
+            serde_json::to_vec(&document).unwrap(),
+        )
+        .expect("write scenes.json");
+
+        let mut store = Store::with_state_path(Some(&state_path));
+        store
+            .dispatch("scenes/hydrateScenes", json!({}))
+            .expect("hydrate");
+        store
+            .dispatch("scenes/persistScenes", json!({}))
+            .expect("persist");
+
+        let saved: Value = serde_json::from_slice(
+            &fs::read(dir.join(SCENES_STORAGE_FILENAME)).expect("scenes.json"),
+        )
+        .expect("json");
+        assert_eq!(saved["futureFlag"], json!(true));
+        assert_eq!(saved["futureBlock"], json!({ "answer": 42 }));
+        assert_eq!(saved["scenes"].as_array().unwrap().len(), 1);
 
         let _ = fs::remove_dir_all(&dir);
     }
