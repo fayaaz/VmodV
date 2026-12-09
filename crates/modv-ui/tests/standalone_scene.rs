@@ -1,10 +1,10 @@
 //! Kittest coverage for standalone Scenes.
 //!
 //! A standalone Scene is only ever shown whole-screen in Auto mode. Its
-//! header carries a `STANDALONE` indicator (exposed on the header's
-//! accessibility label, since the tag itself is painted text), and the
-//! header's right-click menu toggles the flag with a
-//! `scenes/setSceneStandalone` action.
+//! header and cells are highlighted (tinted header, dotted accent outline
+//! around the column; also exposed on the header's accessibility label, since the
+//! highlighting itself is painted), and the header's right-click menu
+//! toggles the flag with a `scenes/setSceneStandalone` action.
 use modv_ui::{SceneCellGroupView, SceneLayerView};
 
 use egui::{Modifiers, PointerButton};
@@ -107,7 +107,7 @@ fn a_standalone_scene_header_is_marked_and_the_menu_turns_it_off() {
     let mut harness = grid_harness(snapshot(true));
     harness.run();
 
-    // The painted STANDALONE tag is mirrored on the header's label.
+    // The painted highlighting is mirrored on the header's label.
     let header = harness.get_by_label("Alpha (standalone Scene)").rect();
     secondary_click(&mut harness, header.center());
 

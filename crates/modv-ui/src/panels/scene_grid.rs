@@ -681,6 +681,12 @@ fn draw_scene_column(
                 theme::PANEL_ALT
             } else if hovered {
                 theme::BORDER
+            } else if scene.standalone {
+                // Standalone columns are singled out whole (tinted header
+                // here, a dotted outline around the header and every cell
+                // below) rather than tagged with text that long Scene names
+                // run underneath.
+                theme::ACCENT_DIM
             } else {
                 theme::PANEL
             };
@@ -697,20 +703,22 @@ fn draw_scene_column(
             } else {
                 Stroke::new(1.0, theme::BORDER)
             };
-            painter.rect_stroke(rect, CornerRadius::same(0), stroke, StrokeKind::Inside);
+            // A standalone header gets a dotted outline instead of a text
+            // tag: visible at a glance, and long names never collide.
+            if scene.standalone && !drop_target && !dragging {
+                stroke_dotted_rect(painter, rect, theme::ACCENT);
+            } else {
+                painter.rect_stroke(rect, CornerRadius::same(0), stroke, StrokeKind::Inside);
+            }
             let dot = if scene.enabled {
                 theme::OK
             } else {
                 theme::DANGER
             };
             painter.circle_filled(rect.left_center() + egui::vec2(7.0, 0.0), 3.0, dot);
-            // Leave room for the `APPLIED`/`STANDALONE` tag so a long Scene
-            // name cannot run underneath it.
-            let clip_right = if scene.standalone || (applied && per_row) {
-                52.0
-            } else {
-                16.0
-            };
+            // Leave room for the `APPLIED` tag so a long Scene name cannot
+            // run underneath it.
+            let clip_right = if applied && per_row { 52.0 } else { 16.0 };
             let clipped = painter.with_clip_rect(egui::Rect::from_min_max(
                 egui::pos2(rect.left() + 16.0, rect.top()),
                 egui::pos2(rect.right() - clip_right, rect.bottom()),
@@ -721,7 +729,7 @@ fn draw_scene_column(
                 &scene.name,
                 FontId::proportional(13.0),
                 if scene.enabled {
-                    if applied && !per_row {
+                    if scene.standalone || (applied && !per_row) {
                         theme::ACCENT
                     } else {
                         theme::FOREGROUND
@@ -730,15 +738,7 @@ fn draw_scene_column(
                     theme::MUTED
                 },
             );
-            if scene.standalone {
-                painter.text(
-                    rect.right_center() + egui::vec2(-6.0, 0.0),
-                    Align2::RIGHT_CENTER,
-                    "STANDALONE",
-                    FontId::monospace(9.5),
-                    theme::ACCENT,
-                );
-            } else if applied && per_row {
+            if applied && per_row {
                 painter.text(
                     rect.right_center() + egui::vec2(-6.0, 0.0),
                     Align2::RIGHT_CENTER,
@@ -2117,6 +2117,33 @@ fn should_request_preview(cell: &SceneCellView, hovered: bool) -> bool {
     hovered && !cell.is_empty()
 }
 
+/// A dotted rectangle outline, inset so the dash centres sit just inside
+/// `rect`'s edge. Used to mark standalone Scene headers and cells: the
+/// dashes read as one column at a glance without reserving room for text.
+fn stroke_dotted_rect(painter: &egui::Painter, rect: egui::Rect, colour: egui::Color32) {
+    let stroke = Stroke::new(1.5, colour);
+    let dash = 4.0;
+    let gap = 3.0;
+    let r = rect.shrink(1.0);
+    let edge = |from: egui::Pos2, to: egui::Pos2| {
+        let length = from.distance(to);
+        let direction = (to - from) / length;
+        let mut travelled = 0.0;
+        while travelled < length {
+            let end = (travelled + dash).min(length);
+            painter.line_segment(
+                [from + direction * travelled, from + direction * end],
+                stroke,
+            );
+            travelled = end + gap;
+        }
+    };
+    edge(r.left_top(), r.right_top());
+    edge(r.right_top(), r.right_bottom());
+    edge(r.right_bottom(), r.left_bottom());
+    edge(r.left_bottom(), r.left_top());
+}
+
 /// Draw one Scene cell. Returns `true` when this cell owned the pointer.
 #[allow(clippy::too_many_arguments)]
 fn draw_scene_cell(
@@ -2143,7 +2170,7 @@ fn draw_scene_cell(
     let live = highlight == SceneCellHighlight::Live;
     let copying = grid.copy_source.as_ref() == Some(&target);
     let enable_style = cell_enable_style(cell.disabled);
-    let fill = if copying || live {
+    let fill = if copying || live || (scene.standalone && cell.is_empty()) {
         theme::ACCENT_DIM
     } else if hovered {
         theme::PANEL_ALT
@@ -2185,6 +2212,15 @@ fn draw_scene_cell(
     }
     if should_request_preview(cell, hovered) {
         grid.request_preview(&scene.id, row, std::time::Duration::from_millis(150));
+    }
+
+    // A standalone Scene's cells get a dotted accent outline, grouping the
+    // column as whole-screen-only territory (the header is tinted and
+    // outlined to match). Painted after the preview so it stays visible over
+    // stills, and before the disabled state below so a disabled cell's red
+    // border still wins.
+    if scene.standalone {
+        stroke_dotted_rect(&painter, rect, theme::ACCENT);
     }
 
     // Disabled state is painted after the hover preview so the preview cannot
