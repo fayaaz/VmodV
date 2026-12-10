@@ -1481,10 +1481,10 @@ impl WebState {
             .values()
             .map(|transition| RowFadeInfo {
                 row: transition.row,
-                group_id: transition.group_id.clone(),
-                ghost_group_id: transition.ghost_group_id.clone(),
-                from_alpha: transition.from_alpha,
-                target_alpha: transition.target_alpha,
+                group_ids: vec![transition.group_id.clone()],
+                ghost_group_ids: vec![transition.ghost_group_id.clone()],
+                from_alphas: vec![transition.from_alpha],
+                target_alphas: vec![transition.target_alpha],
                 progress: transition.progress(),
             })
             .collect()

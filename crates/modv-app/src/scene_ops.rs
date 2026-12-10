@@ -362,10 +362,12 @@ pub(crate) struct RowApplyOutcome {
     pub group_ids: Vec<String>,
     /// The outgoing Groups kept alive as fading ghosts, when the layer faded.
     pub ghost_group_ids: Vec<String>,
-    /// The highest ghost starting alpha.
-    pub from_alpha: f64,
-    /// The highest incoming Group target alpha.
-    pub target_alpha: f64,
+    /// Each ghost's starting alpha, aligned with `ghost_group_ids`. A Layer
+    /// can hold Groups at different alphas; collapsing them to the maximum
+    /// made every Group fade at the same (fastest) rate.
+    pub from_alphas: Vec<f64>,
+    /// Each incoming Group's target alpha, aligned with `group_ids`.
+    pub target_alphas: Vec<f64>,
     /// Crossfade duration (`transitionSeconds`).
     pub duration: f64,
 }
@@ -1220,15 +1222,11 @@ impl Store {
             .iter()
             .flat_map(|group| group.modules.clone())
             .collect();
-        let from_alpha = old_groups
-            .iter()
-            .map(|group| group.alpha)
-            .fold(0.0, f64::max);
+        let from_alphas: Vec<f64> = old_groups.iter().map(|group| group.alpha).collect();
         let target_alphas: Vec<f64> = snapshots
             .iter()
             .map(|snapshot| snapshot.get("alpha").and_then(Value::as_f64).unwrap_or(1.0))
             .collect();
-        let target_alpha = target_alphas.iter().copied().fold(0.0, f64::max);
         let fade = fade
             && !old_groups.is_empty()
             && !old_modules.is_empty()
@@ -1428,8 +1426,8 @@ impl Store {
         Some(RowApplyOutcome {
             group_ids,
             ghost_group_ids,
-            from_alpha,
-            target_alpha,
+            from_alphas,
+            target_alphas,
             duration,
         })
     }

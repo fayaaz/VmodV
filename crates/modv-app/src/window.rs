@@ -901,14 +901,10 @@ impl WindowedApp {
                 .values()
                 .map(|transition| RowFadeInfo {
                     row: transition.row,
-                    group_id: transition.group_ids.first().cloned().unwrap_or_default(),
-                    ghost_group_id: transition
-                        .ghost_group_ids
-                        .first()
-                        .cloned()
-                        .unwrap_or_default(),
-                    from_alpha: transition.from_alpha,
-                    target_alpha: transition.target_alpha,
+                    group_ids: transition.group_ids.clone(),
+                    ghost_group_ids: transition.ghost_group_ids.clone(),
+                    from_alphas: transition.from_alphas.clone(),
+                    target_alphas: transition.target_alphas.clone(),
                     progress: transition.progress(),
                 })
                 .collect(),

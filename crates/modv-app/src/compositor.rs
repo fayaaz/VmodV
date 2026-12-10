@@ -390,50 +390,100 @@ pub(crate) const MILKDROP_INITIAL_SEED: u64 = 1;
 pub struct RowFadeInfo {
     /// Row index.
     pub row: usize,
-    /// The incoming Group id.
-    pub group_id: String,
-    /// The outgoing ghost Group id.
-    pub ghost_group_id: String,
-    /// The ghost's starting alpha.
-    pub from_alpha: f64,
-    /// The incoming Group's target alpha.
-    pub target_alpha: f64,
+    /// The incoming Group ids, one per Group in the Layer.
+    pub group_ids: Vec<String>,
+    /// The outgoing ghost Group ids, aligned with `group_ids` by position
+    /// when both halves have the same Group count.
+    pub ghost_group_ids: Vec<String>,
+    /// Each ghost's starting alpha, aligned with `ghost_group_ids`.
+    pub from_alphas: Vec<f64>,
+    /// Each incoming Group's target alpha, aligned with `group_ids`.
+    pub target_alphas: Vec<f64>,
     /// Transition progress in `[0, 1]`.
     pub progress: f64,
 }
 
+impl RowFadeInfo {
+    /// How many ghost/incoming pairs this fade blends: pairs are formed by
+    /// position, so the shorter half bounds the count. Groups beyond it have
+    /// no counterpart and fade through their own (runtime-animated) alpha.
+    pub fn pair_count(&self) -> usize {
+        self.group_ids.len().min(self.ghost_group_ids.len())
+    }
+
+    /// Ghost `index`'s starting alpha (missing entries read as opaque).
+    pub fn from_alpha_at(&self, index: usize) -> f64 {
+        self.from_alphas.get(index).copied().unwrap_or(1.0)
+    }
+
+    /// Incoming Group `index`'s target alpha (missing entries read as opaque).
+    pub fn target_alpha_at(&self, index: usize) -> f64 {
+        self.target_alphas.get(index).copied().unwrap_or(1.0)
+    }
+}
+
 /// Per-frame row-fade bookkeeping.
 ///
-/// `by_group` maps both halves' Group ids to their row so the alpha-cull
-/// exemption and the main composite can find the fade; `sources` is the "two
+/// `row_of` maps both halves' Group ids to their row so the alpha-cull
+/// exemption can find the fade, and `pair_of` maps paired Groups to their
+/// `(row, pair index)` blend target; `sources` is the "two
 /// ids" assignment (`loop.js:530-535`) — once both halves have rendered, both
 /// ids resolve to the same blended texture for inheritance, so a later row
 /// samples the crossfade rather than just the incoming canvas.
 #[derive(Default)]
 struct RowFadeState {
     by_row: HashMap<usize, RowFadeInfo>,
-    by_group: HashMap<String, usize>,
+    /// Every Group participating in a fade (either half, paired or not) to
+    /// its row: drives the alpha-cull exemption.
+    row_of: HashMap<String, usize>,
+    /// Paired Groups (ghost and incoming at the same Layer position) to
+    /// `(row, pair index)`: drives the per-pair blend target.
+    pair_of: HashMap<String, (usize, usize)>,
     sources: HashMap<String, TextureId>,
-    blended: HashSet<usize>,
-    halves: HashMap<usize, (Option<TextureId>, Option<TextureId>)>,
+    blended: HashSet<(usize, usize)>,
+    halves: HashMap<(usize, usize), (Option<TextureId>, Option<TextureId>)>,
 }
 
 impl RowFadeState {
     fn from_frame(frame: &FrameInfo) -> Self {
         let mut by_row = HashMap::new();
-        let mut by_group = HashMap::new();
+        let mut row_of = HashMap::new();
+        let mut pair_of = HashMap::new();
         for fade in &frame.row_fades {
             by_row.insert(fade.row, fade.clone());
-            by_group.insert(fade.group_id.clone(), fade.row);
-            by_group.insert(fade.ghost_group_id.clone(), fade.row);
+            for (index, group_id) in fade.group_ids.iter().enumerate() {
+                row_of.insert(group_id.clone(), fade.row);
+                if index < fade.pair_count() {
+                    pair_of.insert(group_id.clone(), (fade.row, index));
+                }
+            }
+            for (index, ghost_id) in fade.ghost_group_ids.iter().enumerate() {
+                row_of.insert(ghost_id.clone(), fade.row);
+                if index < fade.pair_count() {
+                    pair_of.insert(ghost_id.clone(), (fade.row, index));
+                }
+            }
         }
         Self {
             by_row,
-            by_group,
+            row_of,
+            pair_of,
             sources: HashMap::new(),
             blended: HashSet::new(),
             halves: HashMap::new(),
         }
+    }
+
+    /// The `(row, pair index)` a Group blends through, when it is one half of
+    /// a ghost/incoming pair.
+    fn pair_for(&self, group_id: &str) -> Option<(usize, usize)> {
+        self.pair_of.get(group_id).copied()
+    }
+
+    /// Whether `group_id`'s pixels reach `main` through a pair blend (paired
+    /// ghosts are skipped there; unpaired ghosts still fade via alpha).
+    fn is_paired(&self, group_id: &str) -> bool {
+        self.pair_of.contains_key(group_id)
     }
 }
 
@@ -959,7 +1009,7 @@ pub struct Compositor {
     /// Ids of the groups that have a texture registered in [`TextureSurfaces`].
     group_targets: HashSet<String>,
     /// Row-fade blend targets keyed by row index (`loop.js:498-537`).
-    row_fade_targets: HashMap<usize, OutputTexture>,
+    row_fade_targets: HashMap<(usize, usize), OutputTexture>,
     /// Row-monitor snapshot textures keyed by Group id (the VmodV Scenes
     /// grid's per-row thumbnails). One plain GPU-GPU copy of the Group's
     /// rendered texture, taken at the UI's slow monitor cadence; dropped with
@@ -2095,8 +2145,8 @@ impl Compositor {
         self.surfaces.remove(&TextureId::from(MAIN_TEXTURE_ID));
         self.surfaces.remove(&module_output_id());
         self.row_monitors.clear();
-        for row in std::mem::take(&mut self.row_fade_targets).into_keys() {
-            self.surfaces.remove(&row_fade_texture_id(row));
+        for (row, pair) in std::mem::take(&mut self.row_fade_targets).into_keys() {
+            self.surfaces.remove(&row_fade_texture_id(row, pair));
         }
         // Both whole-scene transition halves are output-sized: a resized
         // capture must never be sampled against a differently sized main, so
@@ -2138,17 +2188,21 @@ impl Compositor {
         self.ensure_output_textures();
         self.prune(state, retained);
 
-        // Drop blend targets for rows that stopped fading.
-        let live_rows: HashSet<usize> = frame.row_fades.iter().map(|fade| fade.row).collect();
-        let stale_rows: Vec<usize> = self
+        // Drop blend targets for group pairs that stopped fading.
+        let live_pairs: HashSet<(usize, usize)> = frame
+            .row_fades
+            .iter()
+            .flat_map(|fade| (0..fade.pair_count()).map(move |pair| (fade.row, pair)))
+            .collect();
+        let stale_pairs: Vec<(usize, usize)> = self
             .row_fade_targets
             .keys()
             .copied()
-            .filter(|row| !live_rows.contains(row))
+            .filter(|pair| !live_pairs.contains(pair))
             .collect();
-        for row in stale_rows {
-            self.row_fade_targets.remove(&row);
-            self.surfaces.remove(&row_fade_texture_id(row));
+        for (row, pair) in stale_pairs {
+            self.row_fade_targets.remove(&(row, pair));
+            self.surfaces.remove(&row_fade_texture_id(row, pair));
         }
 
         // The frame graph clears whatever is registered as `main` at the start
@@ -2226,7 +2280,7 @@ impl Compositor {
             // `loop.js:257-266`: a fading Group can dip below the alpha cull
             // at the start/end of its fade. Keep rendering both halves so the
             // inherited row canvas (and the blend) has both.
-            let fade_row = fades.by_group.get(&group.id).copied();
+            let fade_row = fades.row_of.get(&group.id).copied();
             let is_transition_group = group.transition_ghost == Some(true) || fade_row.is_some();
 
             if group.enabled == GROUP_DISABLED
@@ -2312,37 +2366,40 @@ impl Compositor {
                 self.render_module(state, group, &module_id, &target_id, frame)?;
             }
 
-            // `loop.js:498-537`: while this row crossfades, blend the outgoing
-            // ghost and the incoming Group into the row's fade target. The
-            // caller assigns the blend to *both* Group ids so a later row (or
-            // an explicit inheritFrom target) samples the crossfade, not just
-            // the incoming canvas.
-            if let Some(row) = fade_row {
-                let fade_target = self.row_fade_target(row);
-                let entry = fades.halves.entry(row).or_default();
+            // `loop.js:498-537`: while this row crossfades, blend each paired
+            // outgoing ghost and incoming Group into that pair's fade target.
+            // A Layer holding several Groups blends every pair by position;
+            // unpaired Groups (the two halves have different Group counts)
+            // carry no blend and reach `main` through their own animated
+            // alpha instead. The caller assigns each blend to *both* Group
+            // ids so a later row (or an explicit inheritFrom target) samples
+            // the crossfade, not just the incoming canvas.
+            if let Some(pair) = fades.pair_for(&group.id) {
+                let fade_target = self.row_fade_target(pair.0, pair.1);
+                let entry = fades.halves.entry(pair).or_default();
                 if group.transition_ghost == Some(true) {
                     entry.0 = Some(target_id.clone());
                 } else {
                     entry.1 = Some(target_id.clone());
                 }
                 if let (Some(from), Some(to)) = (entry.0.clone(), entry.1.clone())
-                    && let Some(fade) = fades.by_row.get(&row).cloned()
+                    && let Some(fade) = fades.by_row.get(&pair.0).cloned()
+                    && let (Some(incoming_id), Some(ghost_id)) =
+                        (fade.group_ids.get(pair.1), fade.ghost_group_ids.get(pair.1))
                 {
                     self.row_fade(
                         &from,
                         &to,
                         &fade_target,
                         fade.progress,
-                        fade.from_alpha,
-                        fade.target_alpha,
+                        fade.from_alpha_at(pair.1),
+                        fade.target_alpha_at(pair.1),
                     )?;
-                    fades.blended.insert(row);
+                    fades.blended.insert(pair);
                     fades
                         .sources
-                        .insert(fade.group_id.clone(), fade_target.clone());
-                    fades
-                        .sources
-                        .insert(fade.ghost_group_id.clone(), fade_target);
+                        .insert(incoming_id.clone(), fade_target.clone());
+                    fades.sources.insert(ghost_id.clone(), fade_target);
                 }
             }
 
@@ -2352,7 +2409,7 @@ impl Compositor {
             // rendered (inheritance, modules and the row fade), so its canvas
             // is final and a Group can never inherit its own pixels.
             if group.enabled == GROUP_ENABLED
-                && group.transition_ghost != Some(true)
+                && !(group.transition_ghost == Some(true) && fades.is_paired(&group.id))
                 && !group.modules.is_empty()
                 && let Some(contribution) = self.main_contribution(group, fade_row, fades)
             {
@@ -3546,19 +3603,23 @@ impl Compositor {
 
     /// The `(source, alpha, blend)` a Group contributes to `main` this frame.
     ///
-    /// A blended row stands in for the Group with alpha 1.0 (the eased alphas
-    /// are baked into the blend); otherwise an empty or non-positive-alpha
-    /// Group contributes nothing. Shared by [`Self::compose_main`] and the
-    /// Composed Output inheritance replay so the two cannot drift.
+    /// A blended pair stands in for the incoming Group with alpha 1.0 (the
+    /// eased alphas are baked into the blend); unpaired fade Groups — and
+    /// every non-fading Group — contribute their own canvas at their current
+    /// alpha, which the performance runtime animates during the fade.
+    /// Shared by [`Self::compose_main`] and the Composed Output inheritance
+    /// replay so the two cannot drift.
     fn main_contribution(
         &mut self,
         group: &Group,
-        fade_row: Option<usize>,
+        _fade_row: Option<usize>,
         fades: &RowFadeState,
     ) -> Option<(TextureId, f64, RenderBlendMode)> {
-        let blended_row = fade_row.filter(|row| fades.blended.contains(row));
-        let (source, alpha) = match blended_row {
-            Some(row) => (row_fade_texture_id(row), 1.0),
+        let blended_pair = fades
+            .pair_for(&group.id)
+            .filter(|pair| fades.blended.contains(pair));
+        let (source, alpha) = match blended_pair {
+            Some((row, pair)) => (row_fade_texture_id(row, pair), 1.0),
             None if group.alpha.is_nan() || group.alpha <= 0.0 => return None,
             None => (self.group_target(&group.id), group.alpha),
         };
@@ -3590,9 +3651,11 @@ impl Compositor {
             if hidden_groups.contains(&group.id) {
                 continue;
             }
-            // A row-transition ghost only exists for the crossfade; the blend
-            // carries its outgoing contribution to main (`loop.js:498-537`).
-            if group.transition_ghost == Some(true) {
+            // A paired row-transition ghost only exists for the crossfade;
+            // the blend carries its outgoing contribution to main
+            // (`loop.js:498-537`). An unpaired ghost has no blend, so it
+            // reaches main at its own fading alpha instead of vanishing.
+            if group.transition_ghost == Some(true) && fades.is_paired(&group.id) {
                 continue;
             }
             if group.enabled != GROUP_ENABLED || group.modules.is_empty() {
@@ -3601,7 +3664,7 @@ impl Compositor {
 
             // Once both halves rendered, the blended texture stands in for
             // the incoming Group: it already has the eased alphas baked in.
-            let fade_row = fades.by_group.get(&group.id).copied();
+            let fade_row = fades.row_of.get(&group.id).copied();
             let Some((source, alpha, blend)) = self.main_contribution(group, fade_row, fades)
             else {
                 continue;
@@ -3659,17 +3722,19 @@ impl Compositor {
         id
     }
 
-    /// A row's crossfade blend target, allocated on demand and registered for
-    /// the graph (`loop.js:498-537`; one per fading row).
-    fn row_fade_target(&mut self, row: usize) -> TextureId {
-        let id = row_fade_texture_id(row);
-        if self.row_fade_targets.contains_key(&row) {
+    /// One fading pair's crossfade blend target, allocated on demand and
+    /// registered for the graph (`loop.js:498-537`; one per ghost/incoming
+    /// pair in the fading row).
+    fn row_fade_target(&mut self, row: usize, pair: usize) -> TextureId {
+        let id = row_fade_texture_id(row, pair);
+        if self.row_fade_targets.contains_key(&(row, pair)) {
             return id;
         }
         let (width, height) = self.size;
-        let texture = self.create_output_texture(&format!("modv-row-fade-{row}"), width, height);
+        let texture =
+            self.create_output_texture(&format!("modv-row-fade-{row}-{pair}"), width, height);
         self.surfaces.insert(id.clone(), texture.texture.clone());
-        self.row_fade_targets.insert(row, texture);
+        self.row_fade_targets.insert((row, pair), texture);
         id
     }
 
@@ -5062,9 +5127,9 @@ fn group_texture_id(group_id: &str) -> TextureId {
     TextureId::from(format!("group:{group_id}"))
 }
 
-/// The frame-graph texture id of a row's crossfade blend target.
-fn row_fade_texture_id(row: usize) -> TextureId {
-    TextureId::from(format!("row-fade:{row}"))
+/// The frame-graph texture id of one fading pair's crossfade blend target.
+fn row_fade_texture_id(row: usize, pair: usize) -> TextureId {
+    TextureId::from(format!("row-fade:{row}:{pair}"))
 }
 
 /// The outgoing Scene Group ids hidden while a shader transition owns the
@@ -5744,10 +5809,10 @@ void main() { gl_FragColor = vec4(0.25, 0.5, 0.75, 1.0); }
                 let transition = store.row_transition(row)?;
                 Some(RowFadeInfo {
                     row,
-                    group_id: transition.group_ids[0].clone(),
-                    ghost_group_id: transition.ghost_group_ids[0].clone(),
-                    from_alpha: transition.from_alpha,
-                    target_alpha: transition.target_alpha,
+                    group_ids: transition.group_ids.clone(),
+                    ghost_group_ids: transition.ghost_group_ids.clone(),
+                    from_alphas: transition.from_alphas.clone(),
+                    target_alphas: transition.target_alphas.clone(),
                     progress: transition.progress(),
                 })
             })
@@ -7421,10 +7486,10 @@ void main() {
         let mut frame = frame_info();
         frame.row_fades.push(RowFadeInfo {
             row: 0,
-            group_id: "incoming".to_string(),
-            ghost_group_id: "ghost".to_string(),
-            from_alpha: 1.0,
-            target_alpha: 1.0,
+            group_ids: vec!["incoming".to_string()],
+            ghost_group_ids: vec!["ghost".to_string()],
+            from_alphas: vec![1.0],
+            target_alphas: vec![1.0],
             progress: 0.5,
         });
 
@@ -7458,6 +7523,121 @@ void main() {
             lit_pixels(&main),
             0,
             "the outgoing contribution disappears with the ghost"
+        );
+    }
+
+    /// A Layer holding two Groups crossfades *both* pairs: at progress 0 the
+    /// second Group's ghost (green) is fully visible over the first Group's
+    /// ghost (red) instead of being dropped from the blend.
+    #[test]
+    fn multi_group_row_fade_blends_every_group_pair() {
+        let Some(engine) = try_engine() else {
+            return;
+        };
+        let mut compositor = Compositor::new(&engine.device, &engine.queue);
+        compositor.resize(SIZE, SIZE);
+
+        let fade_group =
+            |id: &str, name: &str, module_id: &str, alpha: f64, ghost: bool| -> Group {
+                let mut group = group_with(
+                    id,
+                    name,
+                    &[module_id],
+                    GROUP_ENABLED,
+                    alpha,
+                    true,
+                    false,
+                    json!(-1),
+                );
+                group.scene_row = Some(0);
+                if ghost {
+                    group.transition_ghost = Some(true);
+                }
+                group
+            };
+
+        let mut state = EngineState::new();
+        state.groups = vec![
+            fade_group("ghost-a", "Background", "module-ghost-a", 1.0, true),
+            fade_group("ghost-b", "Effects", "module-ghost-b", 1.0, true),
+            fade_group("incoming-a", "Background", "module-in-a", 0.0, false),
+            fade_group("incoming-b", "Effects", "module-in-b", 0.0, false),
+        ];
+        state.modules.insert(
+            "module-ghost-a".to_string(),
+            ball_module("module-ghost-a", [255.0, 0.0, 0.0]),
+        );
+        state.modules.insert(
+            "module-ghost-b".to_string(),
+            ball_module("module-ghost-b", [0.0, 255.0, 0.0]),
+        );
+        state.modules.insert(
+            "module-in-a".to_string(),
+            ball_module("module-in-a", [0.0, 0.0, 255.0]),
+        );
+        state.modules.insert(
+            "module-in-b".to_string(),
+            ball_module("module-in-b", [255.0, 255.0, 0.0]),
+        );
+
+        let mut frame = frame_info();
+        frame.row_fades.push(RowFadeInfo {
+            row: 0,
+            group_ids: vec!["incoming-a".to_string(), "incoming-b".to_string()],
+            ghost_group_ids: vec!["ghost-a".to_string(), "ghost-b".to_string()],
+            from_alphas: vec![1.0, 1.0],
+            target_alphas: vec![1.0, 1.0],
+            progress: 0.0,
+        });
+        compositor
+            .render_frame(&state, &frame)
+            .expect("fade start renders");
+        let main = compositor.read_main_rgba8().expect("main reads back");
+        assert!(
+            red_dominant_pixels(&main) > 0,
+            "the first ghost pair contributes at fade start"
+        );
+        assert!(
+            green_dominant_pixels(&main) > 0,
+            "the second ghost pair must contribute at fade start, not vanish"
+        );
+    }
+
+    /// The default warm cache must retain every heavy module of the next
+    /// cells (several rows can pick in the same frame), not just the last one
+    /// inserted.
+    #[test]
+    fn default_prewarm_cache_retains_a_whole_next_cell() {
+        use modv_engine::scene_prewarm::{PrewarmKind, PrewarmTarget, ScenePrewarmRequest};
+        let Some(engine) = try_engine() else {
+            return;
+        };
+        let mut compositor = Compositor::new(&engine.device, &engine.queue);
+        compositor.resize(SIZE, SIZE);
+        let request = ScenePrewarmRequest {
+            scene_id: "next".to_string(),
+            row: 0,
+            epoch: 0,
+            modules: vec![
+                PrewarmTarget {
+                    kind: PrewarmKind::Point10,
+                    name: "Point10 Particle Field".to_string(),
+                    quality: "full".to_string(),
+                    heavy: true,
+                },
+                PrewarmTarget {
+                    kind: PrewarmKind::Point10,
+                    name: "Point10 Waveform".to_string(),
+                    quality: "full".to_string(),
+                    heavy: true,
+                },
+            ],
+        };
+        assert_eq!(compositor.prewarm_scene_request(&request), 2);
+        assert_eq!(
+            compositor.scene_prewarm_cache_len(),
+            2,
+            "both modules of the next cell stay warmed until the transition"
         );
     }
 

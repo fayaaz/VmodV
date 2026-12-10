@@ -6,9 +6,14 @@
 
 use std::collections::VecDeque;
 
-/// Legacy Point10 warm-cache default. Kept small because warmed entries own GPU
-/// resources; callers may choose another bound with [`PrewarmCache::new`].
-pub const DEFAULT_SCENE_PREWARM_CACHE_LIMIT: usize = 1;
+/// Warm-cache default. Warmed entries own GPU resources, but the cache must
+/// retain *every* heavy module of the next cells: several performance rows
+/// pick in the same frame and a Layer can hold several Groups, so a limit of
+/// one evicted all but the last module warmed and the crossfade still paid
+/// the compile cost the warm was meant to move into the dwell. Sixteen holds
+/// a handful of rows' next cells while staying bounded; callers may choose
+/// another bound with [`PrewarmCache::new`].
+pub const DEFAULT_SCENE_PREWARM_CACHE_LIMIT: usize = 16;
 
 /// Renderer families whose first live draw can compile pipelines or allocate
 /// large simulation targets.

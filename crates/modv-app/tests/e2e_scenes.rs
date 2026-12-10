@@ -503,10 +503,10 @@ fn a_row_fade_keeps_the_outgoing_module_animating() {
 
     let fade = RowFadeInfo {
         row: transition.row,
-        group_id: transition.group_ids[0].clone(),
-        ghost_group_id: transition.ghost_group_ids[0].clone(),
-        from_alpha: transition.from_alpha,
-        target_alpha: transition.target_alpha,
+        group_ids: transition.group_ids.clone(),
+        ghost_group_ids: transition.ghost_group_ids.clone(),
+        from_alphas: transition.from_alphas.clone(),
+        target_alphas: transition.target_alphas.clone(),
         progress: transition.progress(),
     };
     compositor
@@ -621,10 +621,10 @@ fn a_background_row_fade_is_visible_through_inheriting_rows() {
     let transition = store.row_transition(0).expect("row transition").clone();
     let fade = RowFadeInfo {
         row: transition.row,
-        group_id: transition.group_ids[0].clone(),
-        ghost_group_id: transition.ghost_group_ids[0].clone(),
-        from_alpha: transition.from_alpha,
-        target_alpha: transition.target_alpha,
+        group_ids: transition.group_ids.clone(),
+        ghost_group_ids: transition.ghost_group_ids.clone(),
+        from_alphas: transition.from_alphas.clone(),
+        target_alphas: transition.target_alphas.clone(),
         progress: transition.progress(),
     };
     assert!(fade.progress > 0.0 && fade.progress < 1.0);

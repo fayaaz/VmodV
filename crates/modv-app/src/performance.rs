@@ -87,7 +87,7 @@ use serde_json::{Map, Value, json};
 use modv_engine::engine_state::{GALLERY_GROUP_NAME, Group};
 use modv_engine::scene_prewarm::{PrewarmKind, PrewarmTarget, ScenePrewarmRequest};
 use modv_engine::scene_rows::{
-    PickNextRowScene, ResolveRowAdvanceScene, ShouldAdvanceRow, get_layer_count, get_row_group,
+    PickNextRowScene, ResolveRowAdvanceScene, ShouldAdvanceRow, get_layer_count, get_layer_groups,
     is_row_cell_empty, is_scene_cell_disabled, is_scene_enabled, is_scene_standalone,
     normalize_disabled_cells, normalize_row_names, pick_next_row_scene_excluding_standalone,
     pick_next_row_scene_with_disabled, resolve_row_advance_scene_with_disabled,
@@ -217,10 +217,10 @@ pub struct RowTransition {
     pub group_ids: Vec<String>,
     /// The outgoing Groups kept alive for the fade (`transitionGhost`).
     pub ghost_group_ids: Vec<String>,
-    /// Highest alpha a ghost started at.
-    pub from_alpha: f64,
-    /// Highest alpha an incoming Group fades to.
-    pub target_alpha: f64,
+    /// Each ghost's starting alpha, aligned with `ghost_group_ids`.
+    pub from_alphas: Vec<f64>,
+    /// Each incoming Group's target alpha, aligned with `group_ids`.
+    pub target_alphas: Vec<f64>,
     /// Seconds elapsed.
     pub elapsed: f64,
     /// Total fade duration (`transitionSeconds`).
@@ -238,14 +238,30 @@ impl RowTransition {
         (self.elapsed / duration).min(1.0)
     }
 
-    /// The incoming half's current alpha (`targetAlpha * eased`).
-    pub fn incoming_alpha(&self) -> f64 {
-        self.target_alpha * smoothstep(self.progress())
+    /// The eased progress shared by every Group pair in the fade.
+    fn eased(&self) -> f64 {
+        smoothstep(self.progress())
     }
 
-    /// The outgoing half's current alpha (`fromAlpha * (1 - eased)`).
-    pub fn outgoing_alpha(&self) -> f64 {
-        self.from_alpha * (1.0 - smoothstep(self.progress()))
+    /// Incoming Group `index`'s current alpha (`targetAlpha * eased`), with
+    /// a missing entry treated as fully opaque.
+    pub fn incoming_alpha_at(&self, index: usize) -> f64 {
+        self.target_alphas.get(index).copied().unwrap_or(1.0) * self.eased()
+    }
+
+    /// Ghost Group `index`'s current alpha (`fromAlpha * (1 - eased)`).
+    pub fn outgoing_alpha_at(&self, index: usize) -> f64 {
+        self.from_alphas.get(index).copied().unwrap_or(1.0) * (1.0 - self.eased())
+    }
+
+    /// Incoming Group `index`'s target alpha (the alpha it settles at).
+    pub fn target_alpha_at(&self, index: usize) -> f64 {
+        self.target_alphas.get(index).copied().unwrap_or(1.0)
+    }
+
+    /// Ghost Group `index`'s starting alpha.
+    pub fn from_alpha_at(&self, index: usize) -> f64 {
+        self.from_alphas.get(index).copied().unwrap_or(1.0)
     }
 }
 
@@ -503,22 +519,23 @@ impl Store {
             .is_some_and(|scene_id| is_scene_cell_disabled(disabled, scene_id, row))
     }
 
-    /// The distinct heavy modules (Point10, ISF, MilkDrop) a Scene row draws.
+    /// The distinct heavy modules (Point10, ISF, MilkDrop) drawn by every
+    /// Group in one Scene Layer.
     ///
-    /// Shader and 2D modules compile cheaply on their first live draw, so they
-    /// are skipped; only renderer families that build expensive pipelines or
-    /// allocate simulation targets are pre-warmed. Each target also carries
-    /// the resolved inputs of [`crate::quality::module_render_size`] so the
+    /// A Layer can hold several Groups and applying a cell loads them all,
+    /// so the targets come from [`get_layer_groups`] — the same resolver the
+    /// apply path uses — not from a single flattened Group. Shader and 2D
+    /// modules compile cheaply on their first live draw, so they are skipped;
+    /// only renderer families that build expensive pipelines or allocate
+    /// simulation targets are pre-warmed. Each target also carries the
+    /// resolved inputs of [`crate::quality::module_render_size`] so the
     /// compositor warms at the same size the first live draw will use.
     fn scene_row_prewarm_targets(
         &self,
         scene: &Value,
         row: usize,
-        row_names: &[String],
+        _row_names: &[String],
     ) -> Vec<PrewarmTarget> {
-        let Some(group) = get_row_group(scene, row, row_names) else {
-            return Vec::new();
-        };
         let module_map = scene.get("modules");
 
         // Scene documents store group modules either as ids into `modules` or
@@ -531,14 +548,16 @@ impl Store {
             }
         }
         let mut modules: Vec<&Value> = Vec::new();
-        match group.get("modules") {
-            Some(Value::Array(items)) => {
-                modules.extend(items.iter().filter_map(|item| snapshot(item, module_map)));
+        for group in get_layer_groups(scene, row) {
+            match group.get("modules") {
+                Some(Value::Array(items)) => {
+                    modules.extend(items.iter().filter_map(|item| snapshot(item, module_map)));
+                }
+                Some(Value::Object(map)) => {
+                    modules.extend(map.values().filter_map(|item| snapshot(item, module_map)));
+                }
+                _ => {}
             }
-            Some(Value::Object(map)) => {
-                modules.extend(map.values().filter_map(|item| snapshot(item, module_map)));
-            }
-            _ => {}
         }
 
         let mut targets: Vec<PrewarmTarget> = Vec::new();
@@ -606,8 +625,17 @@ impl Store {
     /// Queue one mid-dwell pre-warm request for an already-picked Scene.
     ///
     /// Disabled and empty cells never warm: performance mode will not draw
-    /// them, and a stale request would repeat on every dwell.
-    fn enqueue_scene_prewarm(&mut self, scene_id: &str, row: usize, row_names: &[String]) {
+    /// them, and a stale request would repeat on every dwell. A standalone
+    /// Scene is reached whole-screen rather than as one row's cell, so the
+    /// ordinary per-row pick passes `allow_standalone = false`; the tick
+    /// queues a request for *every* row when the pick lands on one.
+    fn enqueue_scene_prewarm(
+        &mut self,
+        scene_id: &str,
+        row: usize,
+        row_names: &[String],
+        allow_standalone: bool,
+    ) {
         let disabled = self.disabled_cells();
         let Some(scene) = self
             .scenes
@@ -618,7 +646,7 @@ impl Store {
             return;
         };
         if !is_scene_enabled(scene)
-            || is_scene_standalone(scene)
+            || (!allow_standalone && is_scene_standalone(scene))
             || is_row_cell_empty(scene, row, row_names)
             || Self::scene_cell_disabled(&disabled, scene, row)
         {
@@ -626,6 +654,16 @@ impl Store {
         }
         let modules = self.scene_row_prewarm_targets(scene, row, row_names);
         if modules.is_empty() {
+            return;
+        }
+        // Several rows can pick the same Scene in one tick (a standalone
+        // pick warms every row from each row's pick): queue each
+        // (Scene, row) warm once per epoch.
+        if self.pending_scene_prewarms.iter().any(|queued| {
+            queued.scene_id == scene_id
+                && queued.row == row
+                && queued.epoch == self.scene_prewarm_epoch
+        }) {
             return;
         }
         self.pending_scene_prewarms.push(ScenePrewarmRequest {
@@ -989,11 +1027,13 @@ impl Store {
             };
             let mut current = transition.clone();
             current.elapsed = elapsed;
-            for group_id in &current.group_ids {
-                self.set_group_alpha(group_id, current.incoming_alpha(), emit_progress);
+            for (index, group_id) in current.group_ids.iter().enumerate() {
+                let alpha = current.incoming_alpha_at(index);
+                self.set_group_alpha(group_id, alpha, emit_progress);
             }
-            for ghost_id in &current.ghost_group_ids {
-                self.set_group_alpha(ghost_id, current.outgoing_alpha(), emit_progress);
+            for (index, ghost_id) in current.ghost_group_ids.iter().enumerate() {
+                let alpha = current.outgoing_alpha_at(index);
+                self.set_group_alpha(ghost_id, alpha, emit_progress);
             }
 
             if progress >= 1.0 {
@@ -1135,7 +1175,15 @@ impl Store {
                 // picked, so the heavy pipelines compile during dwell instead
                 // of on the crossfade's first incoming frame.
                 if let Some(next_scene_id) = runtime.next_scene_id.clone() {
-                    self.enqueue_scene_prewarm(&next_scene_id, row, &row_names);
+                    if self.scene_is_standalone(&next_scene_id) {
+                        // The pick takes the whole screen: warm every row's
+                        // layer of the standalone Scene during this dwell.
+                        for warm_row in 0..row_count {
+                            self.enqueue_scene_prewarm(&next_scene_id, warm_row, &row_names, true);
+                        }
+                    } else {
+                        self.enqueue_scene_prewarm(&next_scene_id, row, &row_names, false);
+                    }
                 }
             }
 
@@ -1304,8 +1352,8 @@ impl Store {
                     row,
                     group_ids: outcome.group_ids.clone(),
                     ghost_group_ids: outcome.ghost_group_ids.clone(),
-                    from_alpha: outcome.from_alpha,
-                    target_alpha: outcome.target_alpha,
+                    from_alphas: outcome.from_alphas.clone(),
+                    target_alphas: outcome.target_alphas.clone(),
                     elapsed: 0.0,
                     duration: outcome.duration,
                 },
@@ -1328,8 +1376,9 @@ impl Store {
         let Some(transition) = self.performance.row_transitions.remove(&row) else {
             return;
         };
-        for group_id in &transition.group_ids {
-            self.set_group_alpha(group_id, transition.target_alpha, true);
+        for (index, group_id) in transition.group_ids.iter().enumerate() {
+            let alpha = transition.target_alpha_at(index);
+            self.set_group_alpha(group_id, alpha, true);
         }
         for ghost_id in &transition.ghost_group_ids {
             self.remove_live_group(ghost_id);
@@ -1668,6 +1717,196 @@ mod tests {
         assert!(target.heavy);
     }
 
+    /// A Layer can hold several Groups; the mid-dwell pre-warm for the next
+    /// cell must cover the heavy modules of *every* Group in that Layer, not
+    /// just the first flattened Group.
+    #[test]
+    fn scene_prewarm_targets_cover_every_group_in_the_layer() {
+        let store = Store::new();
+        let scene = json!({
+            "id": "prewarm-multi",
+            "layers": [
+                {"groups": [
+                    {
+                        "id": "g0",
+                        "name": "Background",
+                        "modules": ["m0"],
+                        "enabled": 1,
+                        "alpha": 1,
+                    },
+                    {
+                        "id": "g1",
+                        "name": "Effects",
+                        "modules": ["m1"],
+                        "enabled": 1,
+                        "alpha": 1,
+                    }
+                ]},
+                {"groups": [{
+                    "id": "g2",
+                    "name": "Foreground",
+                    "modules": ["m2"],
+                    "enabled": 1,
+                    "alpha": 1,
+                }]},
+            ],
+            "modules": {
+                "m0": {
+                    "$id": "m0",
+                    "$moduleName": "Plane9 Sun",
+                    "meta": {"name": "Plane9 Sun", "enabled": true},
+                    "props": {"quality": "full"},
+                    "data": {},
+                    "$props": {},
+                },
+                "m1": {
+                    "$id": "m1",
+                    "$moduleName": "Point10 Waveform",
+                    "meta": {"name": "Point10 Waveform", "enabled": true},
+                    "props": {"quality": "full"},
+                    "data": {},
+                    "$props": {},
+                },
+                "m2": {
+                    "$id": "m2",
+                    "$moduleName": "Point10 Particle Field",
+                    "meta": {"name": "Point10 Particle Field", "enabled": true},
+                    "props": {"quality": "full"},
+                    "data": {},
+                    "$props": {},
+                },
+            },
+        });
+        let row_names: Vec<String> = Vec::new();
+        let layer0 = store.scene_row_prewarm_targets(&scene, 0, &row_names);
+        let names: Vec<&str> = layer0.iter().map(|target| target.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["Plane9 Sun", "Point10 Waveform"],
+            "both Groups in Layer 0 contribute their heavy modules"
+        );
+        let layer1 = store.scene_row_prewarm_targets(&scene, 1, &row_names);
+        let names: Vec<&str> = layer1.iter().map(|target| target.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["Point10 Particle Field"],
+            "Layer 1 warms its own Group, not Layer 0's second Group"
+        );
+    }
+
+    /// A Layer with two Groups crossfades both Groups: each keeps its own
+    /// alpha scaled by the eased progress instead of every Group jumping to
+    /// the Layer's maximum alpha.
+    #[test]
+    fn multi_group_layer_fade_keeps_each_groups_own_alpha() {
+        fn layered_scene(id: &str, alpha2: f64) -> Value {
+            json!({
+                "id": id,
+                "name": id,
+                "layers": [{"groups": [
+                    {
+                        "id": format!("{id}-g0"),
+                        "name": "Background",
+                        "hidden": false,
+                        "modules": [format!("{id}-m0")],
+                        "enabled": 1,
+                        "alpha": 1,
+                        "inherit": false,
+                        "inheritFrom": -1,
+                        "pipeline": false,
+                        "clearing": true,
+                        "compositeOperation": "normal",
+                    },
+                    {
+                        "id": format!("{id}-g1"),
+                        "name": "Effects",
+                        "hidden": false,
+                        "modules": [format!("{id}-m1")],
+                        "enabled": 1,
+                        "alpha": alpha2,
+                        "inherit": false,
+                        "inheritFrom": -1,
+                        "pipeline": false,
+                        "clearing": true,
+                        "compositeOperation": "normal",
+                    }
+                ]}],
+                "modules": {
+                    format!("{id}-m0"): {
+                        "$id": format!("{id}-m0"),
+                        "$moduleName": "Bands",
+                        "meta": {"name": "Bands", "enabled": true},
+                        "props": {},
+                        "data": {},
+                        "$props": {},
+                    },
+                    format!("{id}-m1"): {
+                        "$id": format!("{id}-m1"),
+                        "$moduleName": "Ball",
+                        "meta": {"name": "Ball", "enabled": true},
+                        "props": {"amount": 3},
+                        "data": {},
+                        "$props": {},
+                    },
+                },
+            })
+        }
+
+        let mut store = Store::new();
+        for scene in [layered_scene("alpha", 0.5), layered_scene("beta", 0.5)] {
+            store
+                .dispatch(
+                    "scenes/loadSceneFromJson",
+                    json!({ "scene": scene, "apply": false, "persist": false }),
+                )
+                .expect("scene loads");
+        }
+        store
+            .dispatch(
+                "scenes/updatePerformance",
+                json!({ "config": { "transitionSeconds": 2, "order": "in-order" } }),
+            )
+            .expect("performance config");
+        store.drain_deltas();
+
+        store
+            .apply_scene_row_transition("alpha", 0)
+            .expect("first apply")
+            .expect("first apply produces Groups");
+        let outcome = store
+            .apply_scene_row_transition("beta", 0)
+            .expect("second apply")
+            .expect("second apply produces Groups");
+        assert_eq!(outcome.group_ids.len(), 2, "both Layer Groups are incoming");
+        assert_eq!(outcome.ghost_group_ids.len(), 2, "both Layer Groups ghost");
+
+        // Half-way through a 2 s fade the eased progress is 0.5: the
+        // full-alpha Group sits at 0.5 and the half-alpha Group at 0.25 on
+        // both halves.
+        tick(&mut store, 1.0);
+        let alpha_of = |store: &Store, group_id: &str| {
+            store
+                .state()
+                .groups
+                .iter()
+                .find(|group| group.id == group_id)
+                .expect("group is live")
+                .alpha
+        };
+        for (group_id, expected) in [
+            (&outcome.ghost_group_ids[0], 0.5),
+            (&outcome.ghost_group_ids[1], 0.25),
+            (&outcome.group_ids[0], 0.5),
+            (&outcome.group_ids[1], 0.25),
+        ] {
+            let alpha = alpha_of(&store, group_id);
+            assert!(
+                (alpha - expected).abs() < 1e-9,
+                "{group_id} alpha {alpha} != {expected} mid-fade"
+            );
+        }
+    }
+
     #[test]
     fn start_performance_applies_every_row_and_starts_dwells() {
         let mut store = store_with_scenes();
@@ -1982,7 +2221,7 @@ mod tests {
         }
 
         let first = store.row_transition(0).expect("row 0 started a crossfade");
-        assert_eq!(first.from_alpha, 1.0);
+        assert_eq!(first.from_alpha_at(0), 1.0);
         assert!(store.row_transition(1).is_none(), "row 1 is still dwelling");
         let second = store.row_runtime(1).expect("row 1 runtime");
         assert!(
@@ -2698,7 +2937,7 @@ mod tests {
             .row_transition(0)
             .expect("performance changes ignore the allowed list and crossfade");
         assert_eq!(transition.duration, 1.0, "the configured fade runs");
-        assert_eq!(transition.target_alpha, 1.0);
+        assert_eq!(transition.target_alpha_at(0), 1.0);
         assert!(
             transition.elapsed < transition.duration,
             "the row fade is still in flight"
@@ -3391,6 +3630,115 @@ void main() {
             .find(|scene| scene.get("id").and_then(Value::as_str) == Some("scene-b"))
             .expect("scene-b exists");
         assert_ne!(scene_b.get("standalone"), Some(&json!(true)));
+    }
+
+    /// When the mid-dwell pick lands on a standalone Scene, the whole screen
+    /// follows it, so every row's layer of that Scene is pre-warmed during
+    /// the dwell instead of compiling on the whole-scene transition.
+    #[test]
+    fn standalone_pick_prewarms_every_row_of_the_scene() {
+        fn heavy_scene(id: &str, module_name: &str) -> Value {
+            json!({
+                "id": id,
+                "name": id,
+                "layers": [
+                    {"groups": [{
+                        "id": format!("{id}-g0"),
+                        "name": "Background",
+                        "hidden": false,
+                        "modules": [format!("{id}-m0")],
+                        "enabled": 1,
+                        "alpha": 1,
+                        "inherit": false,
+                        "inheritFrom": -1,
+                        "pipeline": false,
+                        "clearing": true,
+                        "compositeOperation": "normal",
+                    }]},
+                    {"groups": [{
+                        "id": format!("{id}-g1"),
+                        "name": "Effects",
+                        "hidden": false,
+                        "modules": [format!("{id}-m1")],
+                        "enabled": 1,
+                        "alpha": 1,
+                        "inherit": false,
+                        "inheritFrom": -1,
+                        "pipeline": false,
+                        "clearing": true,
+                        "compositeOperation": "normal",
+                    }]},
+                ],
+                "modules": {
+                    format!("{id}-m0"): {
+                        "$id": format!("{id}-m0"),
+                        "$moduleName": module_name,
+                        "meta": {"name": module_name, "enabled": true},
+                        "props": {"quality": "full"},
+                        "data": {},
+                        "$props": {},
+                    },
+                    format!("{id}-m1"): {
+                        "$id": format!("{id}-m1"),
+                        "$moduleName": "Point10 Waveform",
+                        "meta": {"name": "Point10 Waveform", "enabled": true},
+                        "props": {"quality": "full"},
+                        "data": {},
+                        "$props": {},
+                    },
+                },
+            })
+        }
+
+        let mut store = Store::new();
+        for scene in [
+            heavy_scene("scene-a", "Bands"),
+            heavy_scene("scene-s", "Plane9 Sun"),
+            heavy_scene("scene-c", "Bands"),
+        ] {
+            store
+                .dispatch(
+                    "scenes/loadSceneFromJson",
+                    json!({ "scene": scene, "apply": false, "persist": false }),
+                )
+                .expect("scene loads");
+        }
+        set_standalone(&mut store, "scene-s", true);
+        store.performance.rng = Rng::seeded(7);
+        store
+            .dispatch(
+                "scenes/updatePerformance",
+                json!({
+                    "config": {
+                        "minSeconds": 30,
+                        "maxSeconds": 30,
+                        "transitionSeconds": 1,
+                        "order": "in-order",
+                        "allowedTransitions": ["None"],
+                    }
+                }),
+            )
+            .expect("performance config");
+        store
+            .dispatch("scenes/startPerformance", json!({}))
+            .expect("start");
+        store.take_pending_scene_prewarms();
+
+        // Cross the mid-dwell pick point on both rows.
+        advance(&mut store, 0.6);
+
+        let mut requests = store.take_pending_scene_prewarms();
+        requests.sort_by_key(|request| request.row);
+        assert_eq!(requests.len(), 2, "one warm request per row: {requests:?}");
+        for (expected_row, request) in requests.iter().enumerate() {
+            assert_eq!(request.row, expected_row);
+            assert_eq!(request.scene_id, "scene-s");
+            assert_eq!(
+                request.modules.len(),
+                1,
+                "row {expected_row} warms its layer of the standalone Scene"
+            );
+        }
     }
 
     #[test]
