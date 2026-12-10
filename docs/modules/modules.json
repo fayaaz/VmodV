@@ -2,9 +2,9 @@
   "schema": 1,
   "source": "ModuleRegistry + modv_renderers::isf (see tools/gen-module-docs.sh)",
   "counts": {
-    "total": 466,
+    "total": 467,
     "2d": 16,
-    "point10": 60,
+    "point10": 61,
     "shader": 35,
     "isf": 355
   },
@@ -26721,9 +26721,18 @@
       "category": "3d-scenes",
       "author": "CC0",
       "version": null,
-      "description": "A scrying orb of nebula and starlight over a strange glowing landscape, ringed by drifting alien glyphs and script. The glass is an analytic sphere with animated thin-film iridescence, an adjustable index of refraction, and a reflection of the ground in its lower shell. Inside: a churning spiral-armed nebula whose regions burn through a shifting magenta/violet/rose/amber palette with electric cyan wisps, dark absorbing dust lanes, and two layers of tiny 4-pointed stars — with sliders for animation speed, domain warp and turbulence. A fringe of writhing tentacle fingers waves along the orb's rim, magical smoke boils off it, wispy ribbons orbit it, and sixteen alien glyphs drift around it on a spherical orbit, built from ring, spine, track, radial and script families with procedurally generated lettering. Fine atmospheric dust hangs in the air. The terrain carries glowing carved spirals, emissive veins, and its own relief / detail / colour controls. The camera orbits on a slider, and hue rotates independently for orb, ground, effects and the whole frame.",
+      "description": "A scrying orb of nebula and starlight over a strange glowing landscape, ringed by drifting alien glyphs and script. The glass is an analytic sphere with animated thin-film iridescence, an adjustable index of refraction, and a reflection of the ground in its lower shell. Inside: a churning spiral-armed nebula whose regions burn through a shifting magenta/violet/rose/amber palette with electric cyan wisps, dark absorbing dust lanes, and two layers of tiny 4-pointed stars — with sliders for animation speed, domain warp and turbulence. The inherited canvas (or any texture assigned to inputImage) is projected through the orb like Caustic Observatory's bowl lens and added over the nebula, so the orb's own light remains visible underneath the projection; Inherit scales it. A fringe of writhing tentacle fingers waves along the orb's rim, magical smoke boils off it, wispy ribbons orbit it, and sixteen alien glyphs drift around it on a spherical orbit, built from ring, spine, track, radial and script families with procedurally generated lettering. Fine atmospheric dust hangs in the air. The terrain carries glowing carved spirals, emissive veins, and its own relief / detail / colour controls. The camera orbits on a slider, and Lens zooms into the orb about its focus point (1.0 is the authored framing, 2.0 doubles the orb's screen size) by scaling the camera focal length rather than dollying the eye, so the framing never pushes into the glass. Hue rotates independently for orb, ground, effects and the whole frame.",
       "audioFeatures": [],
       "props": [
+        {
+          "name": "inputImage",
+          "label": "inputImage",
+          "type": "texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "step": null
+        },
         {
           "name": "uNebula",
           "label": "uNebula",
@@ -26794,6 +26803,15 @@
           "default": 0.15,
           "min": -2.0,
           "max": 2.0,
+          "step": 0.01
+        },
+        {
+          "name": "uLens",
+          "label": "uLens",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.25,
+          "max": 4.0,
           "step": 0.01
         },
         {
@@ -26898,6 +26916,15 @@
         {
           "name": "uReflect",
           "label": "uReflect",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.5,
+          "step": 0.01
+        },
+        {
+          "name": "uInherit",
+          "label": "uInherit",
           "type": "float",
           "default": 1.0,
           "min": 0.0,
@@ -30927,6 +30954,136 @@
         "passes": 1
       },
       "passes": 1
+    },
+    {
+      "id": "shatter",
+      "name": "Shatter",
+      "kind": "point10",
+      "category": "3d-scenes",
+      "author": "thespite",
+      "version": "1.0.0",
+      "description": null,
+      "audioFeatures": [
+        "bass",
+        "mid",
+        "treble"
+      ],
+      "props": [
+        {
+          "name": "gain",
+          "label": "Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "smoothing",
+          "label": "Smoothing",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "bassGain",
+          "label": "Bass Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "midGain",
+          "label": "Mid Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "trebleGain",
+          "label": "Treble Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "useAgc",
+          "label": "Auto Gain (AGC)",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "progress",
+          "label": "Progress",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "spray",
+          "label": "Spray",
+          "type": "float",
+          "default": 0.699999988079071,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "subject",
+          "label": "Subject",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 7.0
+        },
+        {
+          "name": "shape",
+          "label": "Shape",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 5.0
+        },
+        {
+          "name": "seed",
+          "label": "Seed",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2147483648.0
+        },
+        {
+          "name": "rotation",
+          "label": "Rotation",
+          "type": "float",
+          "default": 0.800000011920929,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "focus",
+          "label": "Focus",
+          "type": "float",
+          "default": 0.15000000596046448,
+          "min": -0.5,
+          "max": 1.5
+        },
+        {
+          "name": "aperture",
+          "label": "Aperture",
+          "type": "float",
+          "default": 0.20000000298023224,
+          "min": 0.0,
+          "max": 1.0
+        }
+      ],
+      "source": null,
+      "preview": null
     },
     {
       "id": "shockwave",

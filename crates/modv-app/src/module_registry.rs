@@ -168,6 +168,7 @@ use modv_renderers::point10::scenes::noise_warp::NoiseWarp;
 use modv_renderers::point10::scenes::particle_field::ParticleField;
 use modv_renderers::point10::scenes::rolling_fire::{BallOfFire, RollingFire};
 use modv_renderers::point10::scenes::rorschach::Rorschach;
+use modv_renderers::point10::scenes::shatter::Shatter;
 use modv_renderers::point10::scenes::smoke_room::SmokeRoom;
 use modv_renderers::point10::scenes::sound_cube::SoundCube;
 use modv_renderers::point10::scenes::spiky::Spiky;
@@ -461,6 +462,9 @@ pub enum Point10SceneKind {
     /// `Cyber Spore` (`scenes/spore/`) — VmodV-only multi-pass port of Jaume
     /// Sanchez's Codevember 2026 / 16 "Spore".
     CyberSpore(Spore),
+    /// `Shatter` (`scenes/shatter/`) — VmodV-only multi-pass port of Jaume
+    /// Sanchez's Codevember 2026 / 02 "Shatter".
+    Shatter(Shatter),
 }
 
 impl Point10SceneKind {
@@ -556,6 +560,7 @@ impl Point10SceneKind {
             "Spore Grove" => Self::SporeGrove(SporeGrove::new()),
             "Tesseract" => Self::Tesseract(Tesseract::new()),
             "Cyber Spore" => Self::CyberSpore(Spore::new()),
+            "Shatter" => Self::Shatter(Shatter::new()),
             _ => return None,
         })
     }
@@ -628,6 +633,7 @@ impl Point10SceneKind {
             Self::SporeGrove(scene) => scene.apply_props(|key| get(key)),
             Self::Tesseract(scene) => scene.apply_props(|key| get(key)),
             Self::CyberSpore(scene) => scene.apply_props(|key| get(key)),
+            Self::Shatter(scene) => scene.apply_props(|key| get(key)),
         }
     }
 }
@@ -734,6 +740,7 @@ impl Point10Scene for Point10SceneKind {
             Self::SporeGrove(scene) => scene.name(),
             Self::Tesseract(scene) => scene.name(),
             Self::CyberSpore(scene) => scene.name(),
+            Self::Shatter(scene) => scene.name(),
         }
     }
 
@@ -799,6 +806,7 @@ impl Point10Scene for Point10SceneKind {
             Self::SporeGrove(scene) => scene.init(ctx),
             Self::Tesseract(scene) => scene.init(ctx),
             Self::CyberSpore(scene) => scene.init(ctx),
+            Self::Shatter(scene) => scene.init(ctx),
         }
     }
 
@@ -864,6 +872,7 @@ impl Point10Scene for Point10SceneKind {
             Self::SporeGrove(scene) => scene.resize(width, height),
             Self::Tesseract(scene) => scene.resize(width, height),
             Self::CyberSpore(scene) => scene.resize(width, height),
+            Self::Shatter(scene) => scene.resize(width, height),
         }
     }
 
@@ -929,6 +938,7 @@ impl Point10Scene for Point10SceneKind {
             Self::SporeGrove(scene) => scene.update(dt, audio),
             Self::Tesseract(scene) => scene.update(dt, audio),
             Self::CyberSpore(scene) => scene.update(dt, audio),
+            Self::Shatter(scene) => scene.update(dt, audio),
         }
     }
 
@@ -998,6 +1008,7 @@ impl Point10Scene for Point10SceneKind {
             Self::SporeGrove(scene) => scene.render(encoder, target),
             Self::Tesseract(scene) => scene.render(encoder, target),
             Self::CyberSpore(scene) => scene.render(encoder, target),
+            Self::Shatter(scene) => scene.render(encoder, target),
         }
     }
 
@@ -1063,6 +1074,7 @@ impl Point10Scene for Point10SceneKind {
             Self::SporeGrove(scene) => scene.dispose(),
             Self::Tesseract(scene) => scene.dispose(),
             Self::CyberSpore(scene) => scene.dispose(),
+            Self::Shatter(scene) => scene.dispose(),
         }
     }
 
@@ -1128,6 +1140,7 @@ impl Point10Scene for Point10SceneKind {
             Self::SporeGrove(scene) => scene.props(),
             Self::Tesseract(scene) => scene.props(),
             Self::CyberSpore(scene) => scene.props(),
+            Self::Shatter(scene) => scene.props(),
         }
     }
 
@@ -1193,6 +1206,7 @@ impl Point10Scene for Point10SceneKind {
             Self::SporeGrove(scene) => scene.meta(),
             Self::Tesseract(scene) => scene.meta(),
             Self::CyberSpore(scene) => scene.meta(),
+            Self::Shatter(scene) => scene.meta(),
         }
     }
 }
@@ -3382,7 +3396,7 @@ mod tests {
         }
 
         // Built-in shader + 2D + Point10 definitions, all unique.
-        assert_eq!(map.len(), 35 + 16 + 60, "built-in shader + 2D + Point10");
+        assert_eq!(map.len(), 35 + 16 + 61, "built-in shader + 2D + Point10");
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["type"], json!("float"));
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["min"], json!(0.01));
     }
@@ -3404,7 +3418,7 @@ mod tests {
         assert_eq!(registry.kind("Point10 Not A Scene"), None);
         assert_eq!(
             registry.point10_definitions().len(),
-            60,
+            61,
             "Point10 scene definitions"
         );
     }
@@ -3480,6 +3494,7 @@ mod tests {
                 "Bumpy Metaballs",
                 "Tesseract",
                 "Cyber Spore",
+                "Shatter",
             ]
         );
 
@@ -3487,7 +3502,7 @@ mod tests {
             let expected_author = match definition.meta.name {
                 name if name.starts_with("Plane9 ") => "Plane9 (Joakim Dahl)",
                 "Caustic Observatory 3D" | "Spore Grove" | "Tesseract" => "mrdoob",
-                "Bumpy Metaballs" | "Cyber Spore" => "thespite",
+                "Bumpy Metaballs" | "Cyber Spore" | "Shatter" => "thespite",
                 _ => "Point10",
             };
             assert_eq!(
@@ -4824,7 +4839,7 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 16 + 60 + 450 + milkdrop_count,
+            35 + 16 + 61 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
     }
@@ -4900,12 +4915,12 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 16 + 60 + 450 + milkdrop_count,
+            35 + 16 + 61 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
         assert_eq!(
             manifest["counts"]["total"].as_u64(),
-            Some(561),
+            Some(562),
             "manifest total"
         );
     }

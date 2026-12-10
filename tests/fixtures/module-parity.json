@@ -1,12 +1,12 @@
 {
-  "$comment": "Generated from the legacy worker import.meta.glob registrations. Consumed by the Rust registry guard in crates/modv-app/src/module_registry.rs. The legacy worker itself is archived on branch legacy-electron (tag v1.x-final). Video is a VmodV-only 2D module added with start/finish playback trims (not present in the legacy registrations); Point10 The Cave is a VmodV-only port of the Plane9 preset from ../Point10; Colour Key and Chroma Key are VmodV-only ISF chroma-key filters (not present in the legacy registrations). Manga Screentone is a VmodV-only MIT-licensed ISF adaptation of godot-manga-screentone; Comic Sobel Outline is a VmodV-only MIT-licensed colour-Sobel adaptation of Adam Frisby's Comic-Shader-Pack; danner_starkly is a VmodV-only MIT-licensed Gemini-assisted rotoscope filter. The `milkdrop` bucket stays empty because the legacy worker registered no MilkDrop modules; the bundled MIT preset corpus (resources/milkdrop) is scanned from disk at runtime and is not part of this parity manifest. Glyph Rain is a VmodV-only Point10-style effect ported from the PlayCanvas glyph-rain example (MIT); its splats are generated from the inherited Group canvas, not a bundled scan. Bumpy Metaballs is a VmodV-only MIT port of Jaume Sanchez's three.js sketch. Caustic Observatory is a VmodV-only MIT port of mrdoob's Codevember 2026 / 10 Caustic, registered as both a portable shader module and a Point10 scene. Spore Grove is a VmodV-only MIT port of mrdoob's Codevember 2026 / 16 Spore; Cyber Spore is a separate VmodV-only MIT port of Jaume Sanchez / thespite's independent Codevember 2026 / 16 Spore (no alias or shared code between them).",
+  "$comment": "Generated from the legacy worker import.meta.glob registrations. Consumed by the Rust registry guard in crates/modv-app/src/module_registry.rs. The legacy worker itself is archived on branch legacy-electron (tag v1.x-final). Video is a VmodV-only 2D module added with start/finish playback trims (not present in the legacy registrations); Point10 The Cave is a VmodV-only port of the Plane9 preset from ../Point10; Colour Key and Chroma Key are VmodV-only ISF chroma-key filters (not present in the legacy registrations). Manga Screentone is a VmodV-only MIT-licensed ISF adaptation of godot-manga-screentone; Comic Sobel Outline is a VmodV-only MIT-licensed colour-Sobel adaptation of Adam Frisby's Comic-Shader-Pack; danner_starkly is a VmodV-only MIT-licensed Gemini-assisted rotoscope filter. The `milkdrop` bucket stays empty because the legacy worker registered no MilkDrop modules; the bundled MIT preset corpus (resources/milkdrop) is scanned from disk at runtime and is not part of this parity manifest. Glyph Rain is a VmodV-only Point10-style effect ported from the PlayCanvas glyph-rain example (MIT); its splats are generated from the inherited Group canvas, not a bundled scan. Bumpy Metaballs is a VmodV-only MIT port of Jaume Sanchez's three.js sketch. Caustic Observatory is a VmodV-only MIT port of mrdoob's Codevember 2026 / 10 Caustic, registered as both a portable shader module and a Point10 scene. Spore Grove is a VmodV-only MIT port of mrdoob's Codevember 2026 / 16 Spore; Cyber Spore is a separate VmodV-only MIT port of Jaume Sanchez / thespite's independent Codevember 2026 / 16 Spore (no alias or shared code between them). Shatter is a VmodV-only MIT port of Jaume Sanchez / thespite's Codevember 2026 / 02 Shatter.",
   "counts": {
     "twoD": 16,
-    "point10": 60,
+    "point10": 61,
     "shader": 35,
     "isf": 450,
     "milkdrop": 0,
-    "total": 561
+    "total": 562
   },
   "milkdrop": [],
   "twoD": [
@@ -87,7 +87,8 @@
     "Plane9 Gravity Spectrum",
     "Bumpy Metaballs",
     "Tesseract",
-    "Cyber Spore"
+    "Cyber Spore",
+    "Shatter"
   ],
   "shader": [
     "Bands",

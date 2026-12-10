@@ -362,6 +362,106 @@ fn dump_caustic_observatory_point10_frame() {
     eprintln!("wrote {path}");
 }
 
+/// Render Shatter at a configurable size for manual inspection against the
+/// upstream page. `MODV_SHATTER_SIZE` is `WxH` (default `960x540`),
+/// `MODV_SHATTER_DIR` the output directory (default `/tmp/opencode`), and
+/// `MODV_SHATTER_PROGRESS` / `MODV_SHATTER_SUBJECT` / `MODV_SHATTER_SHAPE` /
+/// `MODV_SHATTER_SEED` / `MODV_SHATTER_ROTATION` / `MODV_SHATTER_SPRAY` /
+/// `MODV_SHATTER_FOCUS` / `MODV_SHATTER_APERTURE` override the props.
+#[test]
+#[ignore = "renders a reference frame for manual inspection"]
+fn dump_shatter_frame() {
+    let envf = |key: &str, default: f32| {
+        std::env::var(key)
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(default)
+    };
+    let size_spec = std::env::var("MODV_SHATTER_SIZE").unwrap_or_else(|_| "960x540".to_string());
+    let (width, height) = size_spec
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?)))
+        .unwrap_or_else(|| panic!("MODV_SHATTER_SIZE must be WxH, got {size_spec:?}"));
+    let directory =
+        std::env::var("MODV_SHATTER_DIR").unwrap_or_else(|_| "/app/crates/target".to_string());
+    let progress = envf("MODV_SHATTER_PROGRESS", 0.5);
+    let spray = envf("MODV_SHATTER_SPRAY", 0.7);
+    let subject = envf("MODV_SHATTER_SUBJECT", 0.0);
+    let shape = envf("MODV_SHATTER_SHAPE", 0.0);
+    let seed = envf("MODV_SHATTER_SEED", 1.0);
+    let rotation = envf("MODV_SHATTER_ROTATION", 0.0);
+    let focus = envf("MODV_SHATTER_FOCUS", 0.15);
+    let aperture = envf("MODV_SHATTER_APERTURE", 0.2);
+
+    let (device, queue) = gpu().expect("a GPU adapter for the Shatter dump");
+    let mut scene = crate::point10::scenes::shatter::Shatter::new();
+    scene.apply_props(|key| match key {
+        "progress" => Some(progress),
+        "spray" => Some(spray),
+        "subject" => Some(subject),
+        "shape" => Some(shape),
+        "seed" => Some(seed),
+        "rotation" => Some(rotation),
+        "focus" => Some(focus),
+        "aperture" => Some(aperture),
+        _ => None,
+    });
+    let mut ctx = SceneContext::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    ctx.resize(width, height);
+    scene.init(&mut ctx);
+    scene.resize(width, height);
+    scene.apply_props(|key| match key {
+        "progress" => Some(progress),
+        "spray" => Some(spray),
+        "subject" => Some(subject),
+        "shape" => Some(shape),
+        "seed" => Some(seed),
+        "rotation" => Some(rotation),
+        "focus" => Some(focus),
+        "aperture" => Some(aperture),
+        _ => None,
+    });
+    let bridge = AudioBridge::new();
+    let target = TestTarget::new(&device, width, height);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("shatter-dump"),
+    });
+    // Two frames with zero dt after the first: the first proves placement
+    // uploads survive, the second is the settled still.
+    scene.update(1.0 / 60.0, &bridge);
+    scene.render(&mut encoder, &target.view);
+    queue.submit(Some(encoder.finish()));
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("shatter-dump-2"),
+    });
+    scene.update(0.0, &bridge);
+    scene.render(&mut encoder, &target.view);
+    queue.submit(Some(encoder.finish()));
+    let bytes = target.read(&device, &queue);
+
+    std::fs::create_dir_all(&directory).expect("the output directory is created");
+    let path = format!(
+        "{directory}/shatter-subject{subject}-shape{shape}-seed{seed}-progress{progress}.png"
+    );
+    let image = image::RgbaImage::from_raw(width, height, bytes).expect("the pixel count matches");
+    image
+        .save(&path)
+        .unwrap_or_else(|error| panic!("{path}: {error}"));
+    eprintln!("wrote {path}");
+}
+
+#[test]
+fn shatter_renders() {
+    let mut scene = crate::point10::scenes::shatter::Shatter::new();
+    let Some(pixels) = render_owned_chain_two_frames(&mut scene, 128) else {
+        return;
+    };
+    assert!(
+        any_lit(&pixels),
+        "Shatter produced an empty frame at 128x128"
+    );
+}
+
 #[test]
 fn caustic_observatory_renders() {
     let mut scene = crate::point10::scenes::caustic_observatory::CausticObservatory::new();

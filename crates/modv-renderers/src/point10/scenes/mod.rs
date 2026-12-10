@@ -104,6 +104,7 @@ pub mod particle_quad;
 pub mod plane9_common;
 pub mod rolling_fire;
 pub mod rorschach;
+pub mod shatter;
 pub mod smoke_room;
 pub mod sound_cube;
 pub mod spiky;

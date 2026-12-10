@@ -2714,6 +2714,9 @@ pub fn module_license(meta: &ModuleMetaView) -> &'static str {
             "Cyber Spore" => {
                 "MIT (Jaume Sanchez / thespite Codevember 2026 / 16 Spore; see THIRD_PARTY_NOTICES.md)"
             }
+            "Shatter" => {
+                "MIT (Jaume Sanchez / thespite Codevember 2026 / 02 Shatter; see THIRD_PARTY_NOTICES.md)"
+            }
             "Tesseract" => {
                 "MIT (mrdoob Codevember 2026 / 08 Tesseract; see THIRD_PARTY_NOTICES.md)"
             }
@@ -2733,6 +2736,9 @@ pub fn module_license(meta: &ModuleMetaView) -> &'static str {
         "Spore Grove" => "MIT (mrdoob Codevember 2026 / 16 Spore; see THIRD_PARTY_NOTICES.md)",
         "Cyber Spore" => {
             "MIT (Jaume Sanchez / thespite Codevember 2026 / 16 Spore; see THIRD_PARTY_NOTICES.md)"
+        }
+        "Shatter" => {
+            "MIT (Jaume Sanchez / thespite Codevember 2026 / 02 Shatter; see THIRD_PARTY_NOTICES.md)"
         }
         "Tesseract" => "MIT (mrdoob Codevember 2026 / 08 Tesseract; see THIRD_PARTY_NOTICES.md)",
         "Boxinator"
@@ -4563,6 +4569,7 @@ mod tests {
         check("Bumpy Metaballs", "MIT", &[ncsa]);
         check("Spore Grove", "MIT", &[ncsa]);
         check("Cyber Spore", "MIT", &[ncsa]);
+        check("Shatter", "MIT", &[ncsa]);
         check("Tesseract", "MIT", &[ncsa]);
 
         // Original visuals made for Point10 (VmodV's MIT licence).
@@ -4577,7 +4584,7 @@ mod tests {
 
         assert_eq!(
             checked.len(),
-            60,
+            61,
             "every registered Point10 scene must have a provenance label"
         );
     }

@@ -1017,6 +1017,9 @@ pub fn all_scenes() -> Vec<Box<dyn Point10Scene>> {
         // "Spore" (thespite). Independent of the earlier mrdoob-derived
         // Spore Grove scene at index 50.
         Box::new(scenes::spore::Spore::new()),
+        // VmodV-only multi-pass port of Jaume Sanchez's Codevember 2026 / 02
+        // "Shatter" (thespite).
+        Box::new(scenes::shatter::Shatter::new()),
     ]
 }
 
@@ -1032,7 +1035,7 @@ mod tests {
     #[test]
     fn registry_has_the_port_order_scenes() {
         let scenes = all_scenes();
-        assert_eq!(scenes.len(), 60);
+        assert_eq!(scenes.len(), 61);
 
         assert_eq!(scenes[0].name(), "Point10 Chromatic Line");
         assert_eq!(scenes[1].name(), "Point10 Chromatic Wave");
@@ -1104,6 +1107,7 @@ mod tests {
         assert_eq!(scenes[57].name(), "Bumpy Metaballs");
         assert_eq!(scenes[58].name(), "Tesseract");
         assert_eq!(scenes[59].name(), "Cyber Spore");
+
         assert!(
             scenes
                 .iter()
@@ -1134,7 +1138,7 @@ mod tests {
                 "Caustic Observatory 3D" | "Spore Grove" | "Tesseract"
             ) {
                 "mrdoob"
-            } else if matches!(scene.name(), "Bumpy Metaballs" | "Cyber Spore") {
+            } else if matches!(scene.name(), "Bumpy Metaballs" | "Cyber Spore" | "Shatter") {
                 "thespite"
             } else {
                 "Point10"
@@ -1354,8 +1358,8 @@ mod tests {
         let names: Vec<&str> = scenes.iter().map(|scene| scene.name()).collect();
         let unique_names: BTreeSet<&str> = names.iter().copied().collect();
         check!(
-            scenes.len() == 60,
-            "roster: expected 60 scenes, got {}",
+            scenes.len() == 61,
+            "roster: expected 61 scenes, got {}",
             scenes.len()
         );
         check!(
@@ -1429,12 +1433,12 @@ mod tests {
         )
         .expect("parse module-parity.json");
         check!(
-            manifest["counts"]["point10"].as_u64() == Some(60),
-            "manifest: point10 count is {:?}, expected 60",
+            manifest["counts"]["point10"].as_u64() == Some(61),
+            "manifest: point10 count is {:?}, expected 61",
             manifest["counts"]["point10"]
         );
         check!(
-            manifest["counts"]["total"].as_u64() == Some(561),
+            manifest["counts"]["total"].as_u64() == Some(562),
             "manifest: total is {:?}, expected 557",
             manifest["counts"]["total"]
         );
@@ -1445,8 +1449,8 @@ mod tests {
             .map(|name| name.as_str().expect("manifest module name"))
             .collect();
         check!(
-            manifest_names.len() == 60,
-            "manifest: expected 60 Point10 names, got {}",
+            manifest_names.len() == 61,
+            "manifest: expected 61 Point10 names, got {}",
             manifest_names.len()
         );
         check!(
@@ -1464,13 +1468,13 @@ mod tests {
         )
         .expect("parse docs/modules/modules.json");
         check!(
-            catalogue["counts"]["point10"].as_u64() == Some(60),
-            "catalogue: point10 count is {:?}, expected 60",
+            catalogue["counts"]["point10"].as_u64() == Some(61),
+            "catalogue: point10 count is {:?}, expected 61",
             catalogue["counts"]["point10"]
         );
         check!(
-            catalogue["counts"]["total"].as_u64() == Some(466),
-            "catalogue: total is {:?}, expected 466",
+            catalogue["counts"]["total"].as_u64() == Some(467),
+            "catalogue: total is {:?}, expected 467",
             catalogue["counts"]["total"]
         );
         let catalogue_modules = catalogue["modules"].as_array().expect("catalogue modules");
@@ -1524,7 +1528,7 @@ mod tests {
             "UI licence map: Spiky is missing from the exact CC BY-NC-SA 4.0 arm"
         );
         check!(
-            compact(&ui_model).contains("checked.len(), 60,"),
+            compact(&ui_model).contains("checked.len(), 61,"),
             "UI licence provenance test: expected count must move from 53 to 54"
         );
 
