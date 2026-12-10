@@ -7212,6 +7212,108 @@ void main() {
         );
     }
 
+    /// Screenshot regression: the live Vec order is `[InGlass(row 0),
+    /// New Group(unstamped), Circular Screen(row 2), Background(row 0)]`
+    /// because `createGroup` pushes unstamped and `^`/`v` (`orderByIds`)
+    /// reorder the Vec without stamping rows, while the Groups pane
+    /// displays by effective layer. Render/inherit order must follow the
+    /// displayed layers, so `Background` inherits only `InGlass` — never
+    /// the `New Group`/`Circular Screen` chain ahead of it in the Vec
+    /// (which put the iq tunnel under the Caustic Observatory group).
+    #[test]
+    fn previous_inherit_follows_effective_layers_not_vec_position() {
+        let Some(engine) = try_engine() else {
+            return;
+        };
+        let mut compositor = Compositor::new(&engine.device, &engine.queue);
+        compositor.resize(SIZE, SIZE);
+
+        let mut in_glass = group_with(
+            "group-ig",
+            "InGlass",
+            &["module-ig"],
+            GROUP_ENABLED,
+            1.0,
+            true,
+            false,
+            json!(-1),
+        );
+        in_glass.scene_row = Some(0);
+        let new_group = group_with(
+            "group-ng",
+            "New Group",
+            &["module-ng"],
+            GROUP_ENABLED,
+            1.0,
+            true,
+            true,
+            json!(-1),
+        );
+        let mut circular = group_with(
+            "group-circ",
+            "Circular Screen",
+            &["module-circ"],
+            GROUP_ENABLED,
+            1.0,
+            true,
+            true,
+            json!(-1),
+        );
+        circular.scene_row = Some(2);
+        let mut background = group_with(
+            "group-bg",
+            "Background",
+            &["module-bg"],
+            GROUP_ENABLED,
+            1.0,
+            true,
+            true,
+            json!(-1),
+        );
+        background.scene_row = Some(0);
+
+        let mut state = EngineState::new();
+        state.groups = vec![in_glass, new_group, circular, background];
+        state.modules.insert(
+            "module-ig".to_string(),
+            ball_module("module-ig", [255.0, 0.0, 0.0]),
+        );
+        state.modules.insert(
+            "module-ng".to_string(),
+            ball_module("module-ng", [0.0, 255.0, 0.0]),
+        );
+        state.modules.insert(
+            "module-circ".to_string(),
+            two_d_module("module-circ", "Texture 2D", json!({})),
+        );
+        state.modules.insert(
+            "module-bg".to_string(),
+            two_d_module("module-bg", "Texture 2D", json!({})),
+        );
+
+        compositor
+            .render_frame(&state, &frame_info())
+            .expect("frame renders");
+
+        let bg = read_group_texture(&compositor, "group-bg");
+        assert!(
+            red_dominant_pixels(&bg) > 0,
+            "Background must inherit the InGlass canvas (its layer predecessor)"
+        );
+        assert_eq!(
+            green_dominant_pixels(&bg),
+            0,
+            "Background must not inherit the New Group/Circular Screen chain \
+             ahead of it in the Vec but displayed in later Layers"
+        );
+
+        let circ = read_group_texture(&compositor, "group-circ");
+        assert!(
+            green_dominant_pixels(&circ) > 0,
+            "Circular Screen (Layer 3) inherits the New Group canvas as before"
+        );
+    }
+
     #[test]
     fn explicit_group_inherit_still_copies_the_named_group() {
         // The named-target behaviour is unchanged: the Effects Group copies

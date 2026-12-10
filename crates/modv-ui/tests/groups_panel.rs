@@ -44,6 +44,31 @@ fn module(id: &str, name: &str, group_id: &str) -> ModuleView {
 }
 
 #[test]
+fn group_module_count_has_a_hover_label() {
+    let snapshot = EngineSnapshot {
+        groups: vec![group("group-bg", "Background", "bands-1234")],
+        modules: vec![module("bands-1234", "Bands", "group-bg")],
+        ..Default::default()
+    };
+
+    let state = UiState::new();
+    let mut harness = Harness::builder()
+        .with_size([1280.0, 800.0])
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, state| {
+                modv_ui::shell::draw(ui, &snapshot, state);
+            },
+            state,
+        );
+    harness.run();
+
+    harness.hover_at(leftmost_label(&harness, "1").center());
+    harness.run();
+    harness.get_by_label("1 module in this Group");
+}
+
+#[test]
 fn unselected_groups_still_show_their_modules() {
     let snapshot = EngineSnapshot {
         groups: vec![
@@ -231,6 +256,49 @@ fn right_clicking_a_layer_saves_the_selected_group_into_the_applied_scene() {
     assert_eq!(
         replace.payload["groupIds"],
         serde_json::json!(["group-top"])
+    );
+}
+
+#[test]
+fn dragging_a_group_into_an_empty_layer_moves_it_there() {
+    let mut top = group("group-top", "Top", "bands-1234");
+    top.layer = 2;
+    let snapshot = build_snapshot(vec![top], vec![module("bands-1234", "Bands", "group-top")]);
+
+    let state = UiState::new();
+    let mut harness = Harness::builder()
+        .with_size([1280.0, 800.0])
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, state| {
+                modv_ui::shell::draw(ui, &snapshot, state);
+            },
+            state,
+        );
+    harness.run();
+
+    let top_rect = leftmost_label(&harness, "Top").center();
+    let layer_two = harness
+        .get_all_by_label("Layer 2")
+        .next()
+        .expect("Layer 2 header")
+        .rect()
+        .center();
+    drag(&mut harness, top_rect, layer_two);
+
+    let actions = harness.state_mut().take_actions();
+    let moved = actions
+        .iter()
+        .find(|action| action.action == "groups/moveGroupsToLayer")
+        .expect("dropping on an empty Layer queues a layer move");
+    assert_eq!(moved.payload["layer"], serde_json::json!(1));
+    assert_eq!(moved.payload["index"], serde_json::json!(0));
+    assert_eq!(moved.payload["groupIds"], serde_json::json!(["group-top"]));
+    assert!(
+        !actions
+            .iter()
+            .any(|action| action.action == "groups/orderByIds"),
+        "drag-only ordering: no Vec ^/v action"
     );
 }
 

@@ -3518,35 +3518,11 @@ impl Store {
     /// `groups/orderByIds` (`groups.js:248-254`) as its `REPLACE_GROUPS`
     /// mutation: non-Gallery Groups sorted by `sceneRow`, Gallery last.
     fn emit_group_order(&mut self) {
-        let mut ordered: Vec<Group> = self
-            .state
-            .groups
-            .iter()
-            .filter(|group| group.name != GALLERY_GROUP_NAME)
-            .cloned()
-            .collect();
-        ordered.sort_by(|a, b| {
-            let row_a = a.scene_row.unwrap_or(usize::MAX);
-            let row_b = b.scene_row.unwrap_or(usize::MAX);
-            // Within a row the outgoing (ghost) half draws first, so the
-            // incoming Group renders on top (`orderRowGroups` in
-            // `scenes.js:1300-1316` sorts `transitionGhost` before everything
-            // else; the later entry wins in the compositor's draw order).
-            let ghost_a = a.transition_ghost == Some(true);
-            let ghost_b = b.transition_ghost == Some(true);
-            row_a.cmp(&row_b).then_with(|| ghost_b.cmp(&ghost_a))
-        });
-
-        let gallery: Vec<Group> = self
-            .state
-            .groups
-            .iter()
-            .filter(|group| group.name == GALLERY_GROUP_NAME)
-            .cloned()
-            .collect();
-        let mut final_groups = ordered;
-        final_groups.extend(gallery);
-        self.state.groups = final_groups;
+        // Canonical visual order: effective Layer (stamped row, else the
+        // clamped Vec-index fallback — never `usize::MAX`), ghosts first
+        // within a layer, Gallery last. Delegates to the engine rule so
+        // the Vec, the saved document, and the compositor agree.
+        self.state.canonicalize_group_order();
 
         let value = Value::Array(self.state.groups.iter().map(json_value).collect());
         self.deltas

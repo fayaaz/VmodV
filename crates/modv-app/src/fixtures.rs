@@ -659,7 +659,7 @@ mod tests {
             snapshot["version"],
             json!(crate::store_ops::SNAPSHOT_VERSION)
         );
-        assert_eq!(snapshot["renderOrder"], json!([0, 2, 1]));
+        assert_eq!(snapshot["renderOrder"], json!([0, 1, 2]));
 
         // Each live Module owns one Input per prop plus the three meta
         // controls (the unregistered module created none and was removed),

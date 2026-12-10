@@ -1215,7 +1215,7 @@ impl Store {
         }
 
         let group = Group {
-            id,
+            id: id.clone(),
             name,
             hidden: bool_field(params, "hidden").unwrap_or(false),
             modules: string_array_field(params, "modules").unwrap_or_default(),
@@ -1247,10 +1247,18 @@ impl Store {
             extra: unknown_keys(params, CREATE_GROUP_KEYS),
         };
 
-        let value = json_value(&group);
         self.state.groups.push(group);
+        // Stamp hand-built groups into the canonical visual stack so a
+        // freshly created Group lands deterministically at the end of its
+        // effective Layer instead of relying on Vec-position fallback.
+        self.state.canonicalize_group_order();
+        let stored = self
+            .state
+            .find_group(&id)
+            .expect("just-created group is stored");
+        let value = json_value(stored);
         self.deltas
-            .push("groups/ADD_GROUP", json!({ "group": value }));
+            .push("groups/ADD_GROUP", json!({ "group": value.clone() }));
         Ok(value)
     }
 
@@ -1424,6 +1432,9 @@ impl Store {
         }
 
         self.state.groups = reordered;
+        // The ids list is the new visual order; stamp/reorder to it so the
+        // Vec, Layers, and Previous inheritance cannot desync again.
+        self.state.canonicalize_group_order();
         let value = Value::Array(self.state.groups.iter().map(json_value).collect());
         self.deltas
             .push("groups/REPLACE_GROUPS", json!({ "groups": value }));
@@ -5120,6 +5131,11 @@ impl Store {
         // blend would hide the key's removed pixels. Migrate before loading.
         crate::module_registry::migrate_legacy_colour_key_document(&mut preset);
         load_preset_into_state(&mut self.state, &preset)?;
+        // Persisted stacks may predate stamps or carry a Vec order that
+        // desynced from the displayed Layers (Vec-swapping ^/v). Stamp and
+        // reorder once on load so the flattened visual order is canonical
+        // for render, inheritance, and the next save alike.
+        self.state.canonicalize_group_order();
         // A saved snapshot carries whatever props existed when it was saved,
         // so registry-injected props (e.g. the synthetic `quality` enum on
         // ISF/Point10 modules) are missing from it. Merge them in — additive

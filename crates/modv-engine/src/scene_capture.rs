@@ -280,12 +280,14 @@ pub fn can_capture_scene(scene: &Value, live_groups: &[Group]) -> bool {
 /// running, requires at least one live Group stamped with `scene_id`, and
 /// returns the row-indexed snapshot.
 ///
-/// `row_count` is the performance grid height ([`crate::scene_rows::get_row_count`]).
-/// The returned array is padded with `None` to that height when the grid is
-/// taller than the stamped rows, so a capture keeps the column's row shape.
-/// Pass `0` for "derive the height from the stamped rows" (the JS behaviour).
-/// The height is clamped to [`MAX_CAPTURED_ROWS`] for the same reason the row
-/// indexes are: `get_row_count` derives it from a JSON `sceneRow`.
+/// `layer_count` is the performance grid height ([`crate::scene_rows::get_row_count`]).
+/// It only clamps unstamped Groups' fallback rows; it never pads the
+/// result — a capture stops at its deepest occupied layer (interior holes
+/// preserved), so a grid taller than the stack cannot invent a trailing
+/// empty Layer. Pass `0` for "derive the height from the stamped rows"
+/// (the JS behaviour). The height is clamped to [`MAX_CAPTURED_ROWS`] for
+/// the same reason the row indexes are: `get_row_count` derives it from a
+/// JSON `sceneRow`.
 pub fn capture_live_state(
     state: &EngineState,
     scene_id: &str,
@@ -333,9 +335,12 @@ pub fn capture_live_state(
     }
 
     entries.sort_by_key(|(row, _)| *row);
+    // Stop at the deepest occupied layer. Grid height must not pad a
+    // trailing empty Layer into the saved Scene (it would then ratchet:
+    // the next capture reads it back as part of the grid height).
     let height = entries
         .last()
-        .map_or(layer_count, |(row, _)| (row + 1).max(layer_count))
+        .map_or(0, |(row, _)| row + 1)
         .min(MAX_CAPTURED_ROWS);
     let mut layers = vec![Vec::new(); height];
     for (row, group) in entries {
@@ -647,18 +652,49 @@ mod tests {
     }
 
     #[test]
+    fn capture_live_state_does_not_invent_a_trailing_empty_layer() {
+        // Live regression: capturing the stack
+        // [InGlass(row 0), Background(row 0), Circle splash(row 2),
+        //  Circular Screen(row 2)] into its Scene added a 4th empty layer.
+        // The caller passed the performance-grid height (4, derived from
+        // `live_layers.len()` = stamped-group count) as `layer_count`;
+        // padding to it invented a trailing row no Group occupies. Interior
+        // holes are preserved; only trailing empties beyond the deepest
+        // occupied layer are trimmed.
+        let state = state_with(vec![
+            stamped("in-glass", "InGlass", "s1", 0),
+            stamped("background", "Background", "s1", 0),
+            stamped("circle-splash", "Circle splash", "s1", 2),
+            stamped("circular", "Circular Screen", "s1", 2),
+        ]);
+        let captured = capture_live_state(&state, "s1", 4, false).unwrap();
+
+        assert_eq!(captured.layers.len(), 3, "no invented trailing layer");
+        assert!(captured.layers[1].is_empty(), "interior hole preserved");
+        assert_eq!(
+            layer_ids(&captured),
+            vec![
+                vec![Some("in-glass"), Some("background")],
+                vec![],
+                vec![Some("circle-splash"), Some("circular")],
+            ]
+        );
+    }
+
+    #[test]
     fn capture_live_state_preserves_empty_layers() {
+        // Interior holes survive; the document stops at the deepest
+        // occupied layer even when the grid is taller (height 4 here).
         let state = state_with(vec![
             stamped("g0", "Top", "s1", 0),
             stamped("g2", "Bottom", "s1", 2),
         ]);
         let captured = capture_live_state(&state, "s1", 4, false).unwrap();
 
-        assert_eq!(captured.layers.len(), 4);
+        assert_eq!(captured.layers.len(), 3);
         assert_eq!(captured.layers[0][0]["id"], json!("g0"));
         assert!(captured.layers[1].is_empty());
         assert_eq!(captured.layers[2][0]["id"], json!("g2"));
-        assert!(captured.layers[3].is_empty());
     }
 
     #[test]
@@ -790,21 +826,25 @@ mod tests {
     }
 
     #[test]
-    fn capture_live_state_pads_to_the_grid_height() {
+    fn capture_live_state_does_not_pad_to_the_grid_height() {
+        // A taller performance grid must not invent trailing empty Layers
+        // in the saved Scene; the capture stops at the deepest Group.
         let state = state_with(vec![stamped("g0", "Background", "s1", 0)]);
         let captured = capture_live_state(&state, "s1", 4, false).unwrap();
 
-        assert_eq!(captured.layers.len(), 4);
+        assert_eq!(captured.layers.len(), 1);
         assert_eq!(captured.layers[0][0]["id"], json!("g0"));
-        assert!(captured.layers[1..].iter().all(Vec::is_empty));
     }
 
     #[test]
     fn capture_live_state_clamps_a_hostile_grid_height() {
+        // The hostile grid height only clamps fallback rows now; it must
+        // not size the result either.
         let state = state_with(vec![stamped("g0", "Background", "s1", 0)]);
         let captured = capture_live_state(&state, "s1", usize::MAX, false).unwrap();
 
-        assert_eq!(captured.layers.len(), MAX_CAPTURED_ROWS);
+        assert_eq!(captured.layers.len(), 1);
+        assert_eq!(captured.layers[0][0]["id"], json!("g0"));
     }
 
     #[test]

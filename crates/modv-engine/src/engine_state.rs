@@ -518,21 +518,110 @@ impl EngineState {
         self.groups.iter_mut().find(|group| group.id == id)
     }
 
-    /// Group indexes in render order. The Gallery Group, when present, is
-    /// moved to the end.
+    /// The Layer a Group displays in: its `sceneRow` stamp, or, for an
+    /// unstamped hand-built Group, its Vec index clamped to the deepest
+    /// stamped Layer. This mirrors `group_view_in_layer`'s UI fallback and
+    /// is the single rule shared by display, render, and inheritance so
+    /// the flattened visual order never desyncs from the Vec.
+    pub fn effective_layer(&self, index: usize) -> Option<usize> {
+        let group = self.groups.get(index)?;
+        if let Some(row) = group.scene_row {
+            return Some(row);
+        }
+        let max_layer = self
+            .groups
+            .iter()
+            .filter_map(|group| group.scene_row)
+            .max()
+            .unwrap_or(usize::MAX);
+        Some(index.min(max_layer))
+    }
+
+    /// Group indexes in visual/render order: by effective Layer, then Vec
+    /// order within the layer, with the Gallery Group always last.
     ///
-    /// Port of the `groupIndexRenderOrder` getter at `groups.js:111-123`:
-    /// callers must not assume the last entry is the Gallery Group
-    /// (`loop.js:630` skips it by name for gallery-less layouts).
+    /// Layers are only a grouping abstraction over this flattened list —
+    /// the top-to-bottom Groups-pane order is the canonical order, and
+    /// `Previous` inheritance resolves against it. Sorting by effective
+    /// Layer (stable, so Vec order breaks ties within a layer) keeps
+    /// render and `Previous` inherit resolution following the displayed
+    /// stack even when the Vec and the stamps desync.
+    ///
+    /// Within a layer a transition ghost sorts before the incoming Group
+    /// (mirroring `emit_group_order`), so the incoming Group draws on top.
+    ///
+    /// Port of the `groupIndexRenderOrder` getter at `groups.js:111-123`,
+    /// extended with the Layer sort: callers must not assume the last entry
+    /// is the Gallery Group (`loop.js:630` skips it by name for
+    /// gallery-less layouts).
     pub fn group_index_render_order(&self) -> Vec<usize> {
+        let gallery_index = self.find_gallery_index();
         let mut indexes: Vec<usize> = (0..self.groups.len()).collect();
 
-        if let Some(gallery_index) = self.find_gallery_index() {
-            indexes.splice(gallery_index..gallery_index + 1, []);
-            indexes.push(gallery_index);
-        }
+        indexes.sort_by(|&a, &b| {
+            let group_a = &self.groups[a];
+            let group_b = &self.groups[b];
+            let gallery_a = Some(a) == gallery_index;
+            let gallery_b = Some(b) == gallery_index;
+            if gallery_a != gallery_b {
+                // Non-Gallery first; the Gallery Group always renders last.
+                return gallery_a.cmp(&gallery_b);
+            }
+            let layer_a = self.effective_layer(a).unwrap_or(usize::MAX);
+            let layer_b = self.effective_layer(b).unwrap_or(usize::MAX);
+            let ghost_a = group_a.transition_ghost == Some(true);
+            let ghost_b = group_b.transition_ghost == Some(true);
+            layer_a
+                .cmp(&layer_b)
+                .then_with(|| (!ghost_a).cmp(&(!ghost_b)))
+        });
 
         indexes
+    }
+
+    /// The Groups themselves in visual/render order (see
+    /// [`Self::group_index_render_order`]).
+    pub fn groups_in_visual_order(&self) -> Vec<&Group> {
+        self.group_index_render_order()
+            .into_iter()
+            .filter_map(|index| self.groups.get(index))
+            .collect()
+    }
+
+    /// Stamp every unstamped Group with its effective Layer and reorder
+    /// the Vec into visual order, so persisted state, the snapshot, and
+    /// the compositor all read one unambiguous flattened list. Returns
+    /// `true` when anything changed.
+    pub fn canonicalize_group_order(&mut self) -> bool {
+        let order = self.group_index_render_order();
+        // Snapshot effective layers before stamping, so stamping one
+        // Group never changes another Group's fallback mid-pass.
+        let layers: Vec<Option<usize>> = (0..self.groups.len())
+            .map(|index| self.effective_layer(index))
+            .collect();
+        let mut changed = order
+            .iter()
+            .enumerate()
+            .any(|(position, &index)| position != index);
+        for (index, layer) in layers.iter().enumerate() {
+            if self.groups[index].scene_row.is_none()
+                && let Some(layer) = *layer
+            {
+                self.groups[index].scene_row = Some(layer);
+                changed = true;
+            }
+        }
+        if changed {
+            let mut by_index: Vec<Option<Group>> = std::mem::take(&mut self.groups)
+                .into_iter()
+                .map(Some)
+                .collect();
+            self.groups = order
+                .into_iter()
+                .map(|index| by_index[index].take().expect("index in range"))
+                .collect();
+        }
+        changed
     }
 
     /// Resolve which Group a `inheritFrom` target reads its canvas from.
@@ -755,6 +844,111 @@ mod tests {
         let mut state = EngineState::new();
         state.groups = vec![group("a", "A"), group("gal", GALLERY_GROUP_NAME)];
         assert_eq!(state.group_index_render_order(), vec![0, 1]);
+    }
+
+    #[test]
+    fn render_order_sorts_by_effective_layer_not_vec_position() {
+        // Screenshot regression: the live Vec order is
+        // [InGlass(row 0), New Group(unstamped), Circular Screen(row 2),
+        //  Background(row 0)] — `New Group` was created (pushed) and moved
+        // with ^/v, which reorder the Vec without stamping a row, while the
+        // Groups pane displays by effective layer (row, else Vec index).
+        // Render order must follow the displayed layers, so Background's
+        // `Previous` inherit resolves to InGlass, never to the New Group /
+        // Circular Screen canvases that happen to precede it in the Vec.
+        let mut state = EngineState::new();
+        let mut in_glass = group("in-glass", "InGlass");
+        in_glass.scene_row = Some(0);
+        let new_group = group("new-group", "New Group");
+        let mut circular = group("circular", "Circular Screen");
+        circular.scene_row = Some(2);
+        let mut background = group("background", "Background");
+        background.scene_row = Some(0);
+        state.groups = vec![in_glass, new_group, circular, background];
+
+        assert_eq!(
+            state.group_index_render_order(),
+            vec![0, 3, 1, 2],
+            "render order follows effective layers: InGlass, Background, \
+             New Group (Vec-index fallback 1), Circular Screen"
+        );
+
+        // Background sits at render position 1; its Previous inherit source
+        // is InGlass (position 0), not the Vec neighbour before it.
+        let rendered = indexmap::IndexMap::new();
+        let source = state.resolve_inherit_source(&InheritFrom::Previous(-1), 1, &rendered);
+        assert_eq!(source.map(|g| g.id.as_str()), Some("in-glass"));
+    }
+
+    #[test]
+    fn render_order_clamps_unstamped_fallback_to_stamped_range() {
+        // The pane's fallback for an unstamped Group is its Vec index
+        // clamped to the deepest stamped Layer — on the live stack
+        // Circular Screen sits at Vec 3 with rows {0, 2} present, so it
+        // clamps to layer 2 and renders after Circle splash (also row 2,
+        // earlier Vec position), giving the flattened visual order
+        // InGlass, Background, Circle splash, Circular Screen.
+        let mut state = EngineState::new();
+        let mut circle_splash = group("circle-splash", "Circle splash");
+        circle_splash.scene_row = Some(2);
+        let mut in_glass = group("in-glass", "InGlass");
+        in_glass.scene_row = Some(0);
+        let mut background = group("background", "Background");
+        background.scene_row = Some(0);
+        let circular_screen = group("circular-screen", "Circular Screen");
+        state.groups = vec![circle_splash, in_glass, background, circular_screen];
+
+        assert_eq!(state.group_index_render_order(), vec![1, 2, 0, 3]);
+        assert_eq!(
+            state
+                .group_index_render_order()
+                .iter()
+                .map(|index| state.groups[*index].id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["in-glass", "background", "circle-splash", "circular-screen"]
+        );
+    }
+
+    #[test]
+    fn canonicalize_group_order_stamps_and_reorders_to_visual_order() {
+        let mut state = EngineState::new();
+        let mut circle_splash = group("circle-splash", "Circle splash");
+        circle_splash.scene_row = Some(2);
+        let mut in_glass = group("in-glass", "InGlass");
+        in_glass.scene_row = Some(0);
+        let mut background = group("background", "Background");
+        background.scene_row = Some(0);
+        let circular_screen = group("circular-screen", "Circular Screen");
+        state.groups = vec![circle_splash, in_glass, background, circular_screen];
+
+        assert!(state.canonicalize_group_order());
+        assert_eq!(
+            state
+                .groups
+                .iter()
+                .map(|group| group.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["in-glass", "background", "circle-splash", "circular-screen"]
+        );
+        assert_eq!(state.groups[3].scene_row, Some(2));
+        assert!(!state.canonicalize_group_order(), "idempotent");
+    }
+
+    #[test]
+    fn render_order_puts_transition_ghost_first_within_its_layer() {
+        // `emit_group_order` sorts ghosts before the incoming Group of the
+        // same row so the incoming Group draws on top; the canonical render
+        // order keeps that even if the Vec desyncs.
+        let mut state = EngineState::new();
+        let incoming = group("b", "B");
+        let mut ghost = group("a-ghost", "A");
+        ghost.transition_ghost = Some(true);
+        let mut incoming_stamped = incoming;
+        incoming_stamped.scene_row = Some(0);
+        ghost.scene_row = Some(0);
+        state.groups = vec![incoming_stamped, ghost];
+
+        assert_eq!(state.group_index_render_order(), vec![1, 0]);
     }
 
     #[test]

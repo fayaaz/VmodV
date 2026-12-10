@@ -3544,11 +3544,26 @@ impl VmodvApp {
             .max()
             .unwrap_or(1)
             .max(1);
+        // Emit groups in the flattened visual order (effective Layer,
+        // then Vec order) — the same order the compositor renders and
+        // Previous inheritance resolves — so the pane's top-to-bottom
+        // list is the inheritance chain by construction.
         let groups = state
-            .groups
+            .group_index_render_order()
             .iter()
-            .enumerate()
-            .map(|(index, group)| group_view_in_layer(group, index, scene_layers))
+            .map(|&index| {
+                let group = &state.groups[index];
+                // Unstamped groups display at their engine effective
+                // layer, clamped to the Scene grid like stamped ones.
+                let mut view = group_view(group, group.scene_row.unwrap_or(index));
+                if group.scene_row.is_none()
+                    && let Some(layer) = state.effective_layer(index)
+                {
+                    view.layer = layer;
+                }
+                view.layer = view.layer.min(scene_layers.saturating_sub(1));
+                view
+            })
             .collect();
         let row_names = self.store.row_names();
         let disabled_cells = modv_engine::scene_rows::normalize_disabled_cells_for_scenes(
@@ -4653,16 +4668,6 @@ fn group_view(group: &Group, layer: usize) -> GroupView {
         pipeline: group.pipeline,
         module_ids: group.modules.clone(),
     }
-}
-
-/// Build a Group read model whose `layer` never points past the Scene layer
-/// grid. Un-stamped Groups fall back to their stack position, clamped to the
-/// deepest Scene layer list.
-fn group_view_in_layer(group: &Group, index: usize, scene_layers: usize) -> GroupView {
-    let mut view = group_view(group, index);
-    let max_layer = scene_layers.saturating_sub(1);
-    view.layer = view.layer.min(max_layer);
-    view
 }
 
 fn expression_views(state: &modv_engine::engine_state::EngineState) -> Vec<ExpressionView> {
@@ -6587,17 +6592,23 @@ module.exports = {
         }))
         .expect("group");
 
-        let view = group_view_in_layer(&group, 3, 3);
-        assert_eq!(view.layer, 2, "a free Group clamps to the last real Layer");
+        // The snapshot clamps every layer (stamped or effective-fallback)
+        // to the Scene grid; exercise the pure view builder the same way.
+        let clamp = |view: GroupView| view.layer.min(3_usize.saturating_sub(1));
+        assert_eq!(
+            clamp(group_view(&group, 3)),
+            2,
+            "a free Group clamps to the last real Layer"
+        );
 
         let mut stamped = group.clone();
         stamped.scene_row = Some(1);
-        assert_eq!(group_view_in_layer(&stamped, 3, 3).layer, 1);
+        assert_eq!(clamp(group_view(&stamped, 3)), 1);
 
         let mut stale = group;
         stale.scene_row = Some(9);
         assert_eq!(
-            group_view_in_layer(&stale, 0, 3).layer,
+            clamp(group_view(&stale, 0)),
             2,
             "a stale sceneRow cannot create a phantom Layer"
         );

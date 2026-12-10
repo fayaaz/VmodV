@@ -868,8 +868,7 @@ fn group_rows_drop_target(
     layer: usize,
     state: &mut UiState,
 ) {
-    if rows.is_empty()
-        || !egui::DragAndDrop::has_payload_of_type::<GroupDrag>(ui.ctx())
+    if !egui::DragAndDrop::has_payload_of_type::<GroupDrag>(ui.ctx())
         || !ui.rect_contains_pointer(block)
     {
         return;
@@ -879,7 +878,16 @@ fn group_rows_drop_target(
     };
 
     let gap = crate::module_drag::insertion_index(rows, pointer.y);
-    paint_row_insertion_marker(ui, rows, gap);
+    if rows.is_empty() {
+        ui.painter().rect_stroke(
+            block,
+            CornerRadius::ZERO,
+            Stroke::new(1.0, theme::ACCENT),
+            StrokeKind::Inside,
+        );
+    } else {
+        paint_row_insertion_marker(ui, rows, gap);
+    }
     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
 
     if ui.input(|input| input.pointer.any_released()) {
@@ -941,11 +949,6 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                         );
                     }
 
-                    let group_ids: Vec<String> = snapshot
-                        .groups
-                        .iter()
-                        .map(|group| group.id.clone())
-                        .collect();
                     // Show every Layer, including empty ones, so a new Group
                     // can be saved into an existing but empty Scene cell.
                     let layer_count = snapshot
@@ -981,11 +984,10 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                         response
                             .context_menu(|ui| group_save_menu(ui, snapshot, state, layer, None));
 
-                        let layer_groups: Vec<(usize, &crate::model::GroupView)> = snapshot
+                        let layer_groups: Vec<&crate::model::GroupView> = snapshot
                             .groups
                             .iter()
-                            .enumerate()
-                            .filter(|(_, group)| group.layer == layer)
+                            .filter(|group| group.layer == layer)
                             .collect();
                         if layer_groups.is_empty() {
                             ui.label(
@@ -996,7 +998,7 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                             );
                         }
                         let mut reorder_rows: Vec<egui::Rect> = Vec::new();
-                        for (index, group) in layer_groups {
+                        for group in layer_groups {
                             let selected = state.group_selection.contains(&group.id)
                                 || state.selected_group.as_deref() == Some(group.id.as_str());
                             let renaming =
@@ -1098,42 +1100,18 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                                         }
                                         state.group_selection.retain(|id| id != &group.id);
                                     }
-                                    if ui
-                                        .add_enabled(
-                                            index + 1 < snapshot.groups.len(),
-                                            egui::Button::new("v").small().frame(false),
-                                        )
-                                        .on_hover_text("Move Group down")
-                                        .clicked()
-                                    {
-                                        let mut ids = group_ids.clone();
-                                        ids.swap(index, index + 1);
-                                        state.push_action(
-                                            "groups/orderByIds",
-                                            serde_json::json!({ "ids": ids }),
-                                        );
-                                    }
-                                    if ui
-                                        .add_enabled(
-                                            index > 0,
-                                            egui::Button::new("^").small().frame(false),
-                                        )
-                                        .on_hover_text("Move Group up")
-                                        .clicked()
-                                    {
-                                        let mut ids = group_ids.clone();
-                                        ids.swap(index, index - 1);
-                                        state.push_action(
-                                            "groups/orderByIds",
-                                            serde_json::json!({ "ids": ids }),
-                                        );
-                                    }
-                                    ui.label(
+                                    let response = ui.label(
                                         egui::RichText::new(format!("{}", group.module_count()))
                                             .monospace()
                                             .size(11.0)
                                             .color(theme::MUTED),
                                     );
+                                    let count = group.module_count();
+                                    response.on_hover_text(if count == 1 {
+                                        "1 module in this Group".to_string()
+                                    } else {
+                                        format!("{count} modules in this Group")
+                                    });
                                 });
                             });
                             reorder_rows.push(header.response.rect);
@@ -1298,13 +1276,17 @@ fn groups_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiStat
                                 state,
                             );
                         }
-                        if let Some(first) = reorder_rows.first() {
-                            let block = egui::Rect::from_min_max(
+                        let block = if let Some(first) = reorder_rows.first() {
+                            egui::Rect::from_min_max(
                                 first.min,
                                 egui::pos2(first.right(), ui.cursor().top()),
-                            );
-                            group_rows_drop_target(ui, &reorder_rows, block, layer, state);
-                        }
+                            )
+                        } else {
+                            // Empty Layer: the header itself is the drop
+                            // block, so a dragged Group can land at gap 0.
+                            response.rect
+                        };
+                        group_rows_drop_target(ui, &reorder_rows, block, layer, state);
                     }
                 });
 

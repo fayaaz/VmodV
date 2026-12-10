@@ -10,8 +10,9 @@
 //! asserting the same stale value twice.
 //!
 //! VmodV equivalents of the JS steps are used where the shell has no direct
-//! DOM counterpart: the JS `showControls` click is the Group-name click here,
-//! and the JS drag-reorder is the VmodV Move up/down buttons. The JS checkbox
+//! DOM counterpart: the JS `showControls` click is the Group-name click here.
+//! Reordering is drag-only (`groups/moveGroupsToLayer`); the confusing
+//! Vec-swap ^/v buttons were removed. The JS checkbox
 //! is tri-state (`Checkbox.vue` with `allow-partial`): a plain click toggles
 //! 0/1 and an alt-click selects 2 ("drawn but not to the output canvas").
 
@@ -653,39 +654,20 @@ fn pipeline_state_can_be_toggled_between_0_and_1() {
 }
 
 #[test]
-fn groups_can_be_rearranged() {
-    let (mut harness, snapshot) = build();
+fn groups_have_no_vec_reorder_buttons() {
+    let (mut harness, _snapshot) = build();
+    harness.run();
 
-    // The VmodV pane reorders with the per-Group Move up/down buttons rather
-    // than a drag. The down button on the first Group swaps it with the
-    // second, exactly like `groupsCanBeRearranged.spec.js`'s drop.
-    row_button(&harness, "v", "Background").click();
-    let actions = run_and_apply(&mut harness, &snapshot);
-
-    let updates = find(&actions, "groups/orderByIds");
-    assert_eq!(updates.len(), 1, "one order action: {actions:?}");
+    // Drag-only ordering: there are no ^/v Vec-swap buttons on a Group row.
     assert_eq!(
-        updates[0].payload["ids"],
-        serde_json::json!(["group-fx", "group-bg"])
+        harness.query_all_by_label("^").count(),
+        0,
+        "no Move-up Vec button"
     );
-    let names: Vec<String> = snapshot
-        .lock()
-        .unwrap()
-        .groups
-        .iter()
-        .map(|group| group.name.clone())
-        .collect();
-    assert_eq!(names, ["Effects", "Background"]);
-
-    // Move it back up: the Group headers follow the new order, so Background
-    // is now the second row and its up button swaps it back.
-    row_button(&harness, "^", "Background").click();
-    let actions = run_and_apply(&mut harness, &snapshot);
-    let updates = find(&actions, "groups/orderByIds");
-    assert_eq!(updates.len(), 1, "one order action: {actions:?}");
     assert_eq!(
-        updates[0].payload["ids"],
-        serde_json::json!(["group-bg", "group-fx"])
+        harness.query_all_by_label("v").count(),
+        0,
+        "no Move-down Vec button"
     );
 }
 

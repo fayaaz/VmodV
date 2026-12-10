@@ -567,13 +567,17 @@ pub fn assign_scene_row_indexes(groups: &[Value], row_names: &[String]) -> Vec<O
     indexes
 }
 
-/// The performance-grid height: the deepest Scene layer list, the deepest live
-/// layer stamp, or the live stack length — whichever is greatest.
+/// The performance-grid height: the deepest Scene layer list or the
+/// deepest live layer stamp, whichever is greatest.
 ///
-/// A layer holds every Group stamped with its index, so the live stack length
-/// is only a fallback for an un-stamped, hand-built stack (one Group per
-/// layer). The result is clamped to [`MAX_SCENE_ROWS`] for the same
-/// hostile-document reason as before; the constant name predates layers.
+/// The stamped-Group *count* must not contribute: several Groups share one
+/// Layer, so `live_layers.len()` overestimates the height (4 Groups in
+/// Layers {0, 2} read as height 4) and a capture padded to it invented a
+/// trailing empty Layer that then ratcheted into every later capture. An
+/// un-stamped hand-built stack contributes nothing here; its Groups fall
+/// back to their Vec index at capture/display time. The result is clamped
+/// to [`MAX_SCENE_ROWS`] for the same hostile-document reason as before;
+/// the constant name predates layers.
 pub fn get_layer_count(scenes: &[Value], live_layers: &[usize]) -> usize {
     let mut layer_count = 0;
 
@@ -594,7 +598,7 @@ pub fn get_layer_count(scenes: &[Value], live_layers: &[usize]) -> usize {
         layer_count = layer_count.max(scene_row.saturating_add(1));
     }
 
-    layer_count.max(live_layers.len()).min(MAX_SCENE_ROWS)
+    layer_count.min(MAX_SCENE_ROWS)
 }
 
 /// `Layer N` for the zero-based layer index.
