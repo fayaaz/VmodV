@@ -2159,7 +2159,14 @@ mod tests {
         let restarted = sources
             .transport(&mut hub, &id, VideoTransportAction::Restart)
             .expect("restart");
-        assert_eq!(restarted.position_ms, 0);
+        // Restart seeks to the origin, but the clip is playing (at 2x), so
+        // the snapshot can already have advanced a few ms by the time it is
+        // taken — asserting exactly 0 flakes under parallel test load.
+        assert!(
+            restarted.position_ms < 250,
+            "restart returns to the origin (allowing playback to advance): {:?}",
+            restarted.position_ms
+        );
 
         sources.stop_all(&mut hub);
         assert!(hub.ids().is_empty(), "stop_all releases the pipeline");
