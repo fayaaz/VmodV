@@ -233,6 +233,17 @@ mod tests {
             module.fragment_wgsl.contains("props.u_view.x"),
             "the View prop must select the camera cut"
         );
+        let lens = prop("u_lens").expect("u_lens prop");
+        assert_eq!(
+            (lens.min, lens.max, lens.step, lens.default),
+            (0.25, 4.0, 0.01, 1.0),
+            "u_lens must match the shared Point10 lens magnification range"
+        );
+        assert!(
+            module.fragment_wgsl.contains("props.u_lens.x")
+                && module.fragment_wgsl.contains("sp.lens"),
+            "the Lens prop must feed the camera focal length"
+        );
         assert!(
             !module.fragment_wgsl.contains("ro = ro +"),
             "audio must never move the camera"

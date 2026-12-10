@@ -5175,6 +5175,15 @@
           "step": 1.0
         },
         {
+          "name": "u_lens",
+          "label": "Lens",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.25,
+          "max": 4.0,
+          "step": 0.01
+        },
+        {
           "name": "u_waves",
           "label": "Wave Height",
           "type": "float",
@@ -5438,6 +5447,14 @@
           "default": 0.0,
           "min": 0.0,
           "max": 7.0
+        },
+        {
+          "name": "lens",
+          "label": "Lens",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.25,
+          "max": 4.0
         },
         {
           "name": "waves",

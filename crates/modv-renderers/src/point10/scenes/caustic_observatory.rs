@@ -23,8 +23,8 @@
 use crate::point10::audio_bridge::AudioBridge;
 use crate::point10::postfx::{Composer, ToneMapping};
 use crate::point10::{
-    FULLSCREEN_TRIANGLE_WGSL, Point10Scene, SceneContext, SceneMeta, SceneProp, frame_dt,
-    read_scene_props, scene_props_with_levers,
+    FULLSCREEN_TRIANGLE_WGSL, LENS_PROP, Point10Scene, SceneContext, SceneMeta, SceneProp,
+    frame_dt, read_scene_props, scene_props_with_levers,
 };
 
 /// Registry name.
@@ -37,6 +37,7 @@ pub const CAUSTIC_PROPS: &[SceneProp] = &[
     SceneProp::float("orbitSpeed", "Orbit Speed", 0.15, 0.0, 1.0, 0.01),
     SceneProp::boolean("syncBpm", "Sync BPM", false),
     SceneProp::float("view", "View", 0.0, 0.0, 7.0, 1.0),
+    LENS_PROP,
     SceneProp::float("waves", "Wave Height", 1.0, 0.0, 2.0, 0.01),
     SceneProp::float("caustics", "Caustic Light", 1.0, 0.0, 2.0, 0.01),
     SceneProp::float("glow", "Bowl Glow", 1.0, 0.0, 3.0, 0.01),
@@ -65,6 +66,8 @@ pub struct CausticParams {
     pub sync_bpm: bool,
     /// Camera view index (0 Observatory, 1-4 schools, 5-7 room views).
     pub view: f32,
+    /// Focal zoom about the view's focus point (1.0 = upstream framing).
+    pub lens: f32,
     /// Water wave height.
     pub waves: f32,
     /// Caustic light strength.
@@ -106,6 +109,7 @@ impl Default for CausticParams {
             orbit_speed: 0.15,
             sync_bpm: false,
             view: 0.0,
+            lens: 1.0,
             waves: 1.0,
             caustics: 1.0,
             glow: 1.0,
@@ -127,7 +131,9 @@ impl Default for CausticParams {
 }
 
 /// Scene uniforms. The field order and padding are mirrored by
-/// `Point10CausticUniforms` in `caustic_observatory.wgsl` (128 bytes).
+/// `Point10CausticUniforms` in `caustic_observatory.wgsl` (144 bytes: the
+/// `lens` float sits before the 16-byte-aligned `sample` vec4, so three
+/// padding floats separate them in both layouts).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 struct CausticUniforms {
@@ -158,6 +164,8 @@ struct CausticUniforms {
     quality: f32,
     sync_bpm: f32,
     beat_phase: f32,
+    lens: f32,
+    _pad: [f32; 3],
     /// `.x` is `1` when a sample texture is bound; `yzw` is padding.
     sample: [f32; 4],
 }
@@ -221,6 +229,7 @@ impl CausticObservatory {
                 "orbitSpeed" => self.params.orbit_speed = value,
                 "syncBpm" => self.params.sync_bpm = value > 0.5,
                 "view" => self.params.view = value,
+                "lens" => self.params.lens = value,
                 "waves" => self.params.waves = value,
                 "caustics" => self.params.caustics = value,
                 "glow" => self.params.glow = value,
@@ -276,6 +285,8 @@ impl CausticObservatory {
             quality: p.quality,
             sync_bpm: if p.sync_bpm { 1.0 } else { 0.0 },
             beat_phase: self.beat_phase,
+            lens: p.lens,
+            _pad: [0.0; 3],
             sample: [if self.sample_on { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
         }
     }
@@ -565,6 +576,7 @@ mod tests {
             "orbitSpeed",
             "syncBpm",
             "view",
+            "lens",
             "waves",
             "caustics",
             "glow",
@@ -584,13 +596,30 @@ mod tests {
         ] {
             assert!(names.contains(&name), "missing prop {name}");
         }
-        assert_eq!(props.len(), 26);
+        assert_eq!(props.len(), 27);
         assert_eq!(
             props
                 .iter()
                 .find(|prop| prop.name == "view")
                 .map(|prop| prop.default),
             Some(0.0)
+        );
+    }
+
+    #[test]
+    fn lens_is_a_zoom_prop_defaulting_to_identity() {
+        let scene = CausticObservatory::new();
+        let lens = scene
+            .props()
+            .into_iter()
+            .find(|prop| prop.name == "lens")
+            .expect("Caustic Observatory 3D should expose a Lens zoom prop");
+        assert_eq!(lens.label, "Lens");
+        assert_eq!(lens.kind, crate::point10::ScenePropKind::Float);
+        assert_eq!(
+            (lens.default, lens.min, lens.max, lens.step),
+            (1.0, 0.25, 4.0, 0.01),
+            "Lens must match the shared Point10 lens magnification range"
         );
     }
 
@@ -674,14 +703,37 @@ mod tests {
     }
 
     #[test]
+    fn lens_reaches_params_and_the_uniform_block() {
+        let mut scene = CausticObservatory::new();
+        assert_eq!(
+            scene.params.lens, 1.0,
+            "Lens defaults to the vendor framing"
+        );
+        assert_eq!(scene.uniforms().lens, 1.0);
+
+        scene.apply_props(|key| (key == "lens").then_some(2.5));
+        assert_eq!(scene.params.lens, 2.5);
+        assert_eq!(scene.uniforms().lens, 2.5);
+
+        // Out-of-range values clamp through `SceneProp::read`, like every
+        // other numeric prop.
+        scene.apply_props(|key| (key == "lens").then_some(99.0));
+        assert_eq!(scene.params.lens, 4.0);
+        scene.apply_props(|key| (key == "lens").then_some(0.0));
+        assert_eq!(scene.params.lens, 0.25);
+    }
+
+    #[test]
     fn the_uniform_block_matches_the_wgsl_layout() {
-        // `Point10CausticUniforms` in caustic_observatory.wgsl: 28 floats for
-        // the scene controls (the last two are the sync flag and the beat
-        // clock) plus the `sample` vec4, a 128-byte uniform block.
-        assert_eq!(std::mem::size_of::<CausticUniforms>(), 128);
+        // `Point10CausticUniforms` in caustic_observatory.wgsl: 29 floats for
+        // the scene controls (the last three are the sync flag, the beat
+        // clock and the lens), three padding floats, then the `sample` vec4
+        // at its 16-byte alignment: a 144-byte uniform block.
+        assert_eq!(std::mem::size_of::<CausticUniforms>(), 144);
         let uniforms = CausticObservatory::new().uniforms();
         assert_eq!(uniforms.resolution, [1.0, 1.0]);
         assert_eq!(uniforms.view, 0.0);
+        assert_eq!(uniforms.lens, 1.0);
         assert_eq!(uniforms.contrast, 1.5);
     }
 

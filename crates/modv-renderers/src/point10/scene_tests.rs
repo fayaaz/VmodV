@@ -452,6 +452,46 @@ fn caustic_observatory_point10_carries_the_marine_life_and_views() {
     );
 }
 
+/// Lens is a focal zoom about the view's focus point: `1.0` is the vendor
+/// framing and `2.0` crops most of it away.
+#[test]
+fn caustic_observatory_lens_zooms_toward_the_focus_point() {
+    use crate::point10::scenes::caustic_observatory::CausticObservatory;
+
+    let differing = |a: &[u8], b: &[u8]| {
+        a.as_chunks::<4>()
+            .0
+            .iter()
+            .zip(b.as_chunks::<4>().0.iter())
+            .filter(|(x, y)| (0..3).any(|c| (x[c] as i32 - y[c] as i32).abs() > 8))
+            .count()
+    };
+
+    let mut identity = CausticObservatory::new();
+    identity.apply_props(|key| match key {
+        "lens" => Some(1.0),
+        _ => None,
+    });
+    let Some(identity_pixels) = render_owned_chain_two_frames(&mut identity, 128) else {
+        return;
+    };
+
+    let mut zoomed = CausticObservatory::new();
+    zoomed.apply_props(|key| match key {
+        "lens" => Some(2.0),
+        _ => None,
+    });
+    let Some(zoomed_pixels) = render_owned_chain_two_frames(&mut zoomed, 128) else {
+        return;
+    };
+
+    let changed = differing(&identity_pixels, &zoomed_pixels);
+    assert!(
+        changed > 128 * 128 / 5,
+        "Lens 2.0 did not zoom toward the focus point (only {changed} pixels changed)"
+    );
+}
+
 #[test]
 fn wormhole_renders() {
     let mut scene = crate::point10::scenes::wormhole::Wormhole::new();

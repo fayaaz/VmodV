@@ -930,6 +930,45 @@ fn caustic_observatory_sync_bpm_drives_the_orbit() {
     );
 }
 
+/// Lens magnifies the framing about each view's focus point: doubling it
+/// crops most of the default frame away, and `1.0` keeps the vendor framing.
+#[test]
+fn caustic_observatory_lens_zooms_toward_the_focus_point() {
+    let Some((device, queue)) = crate::test_gpu::gpu() else {
+        eprintln!("skipping Caustic Observatory lens check: no GPU adapter");
+        return;
+    };
+    let (width, height) = (192u32, 108u32);
+    let render = |lens: f32| {
+        render_caustic_frame_with_props(
+            &device,
+            &queue,
+            width,
+            height,
+            8.0,
+            RenderInputs::default().audio,
+            &[("u_view", 0.0), ("u_lens", lens)],
+        )
+    };
+
+    let identity = render(1.0);
+    let zoomed = render(2.0);
+    let changed = changed_fraction(&identity, &zoomed, 8);
+    assert!(
+        changed > 0.2,
+        "Lens 2.0 did not zoom toward the focus point ({:.1}% changed)",
+        changed * 100.0
+    );
+
+    let widened = render(0.5);
+    let changed = changed_fraction(&identity, &widened, 8);
+    assert!(
+        changed > 0.2,
+        "Lens 0.5 did not widen the framing ({:.1}% changed)",
+        changed * 100.0
+    );
+}
+
 /// The display grading props reach the final image.
 #[test]
 fn caustic_observatory_grading_changes_the_frame() {

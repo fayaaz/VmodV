@@ -31,6 +31,7 @@ struct Point10CausticUniforms {
   quality: f32,
   sync_bpm: f32,
   beat_phase: f32,
+  lens: f32,
   sample: vec4<f32>,
 }
 
@@ -81,6 +82,7 @@ fn causticSampleImage(uv: vec2<f32>) -> vec4<f32> {
   sp.shafts = pc.shafts;
   sp.quality = clamp(pc.quality, 0.4, 2.0);
   sp.view = i32(round(clamp(pc.view, 0.0, 7.0)));
+  sp.lens = clamp(pc.lens, 0.25, 4.0);
   sp.orbitSpeed = pc.orbit_speed;
   sp.syncBpm = pc.sync_bpm;
   sp.beatPhase = pc.beat_phase;

@@ -46,7 +46,8 @@
 //! clock, `Orbit Speed` turns the observatory view (unless `Sync BPM` is
 //! ticked, which drives it from the beat instead: half a column per beat, so a
 //! column passes the middle every other beat), `View` selects the upstream
-//! camera cuts, `Wave Height` and `Caustic Light` shape the water, `Bowl Glow`
+//! camera cuts, `Lens` zooms about the view's focus point (1.0 is the
+//! upstream framing), `Wave Height` and `Caustic Light` shape the water, `Bowl Glow`
 //! the orb and its focused ring, `Dispersion` the glass fringes, `Glass
 //! Thickness` the shell, `Stone Sheen` the polished treads, `Light Shafts` the
 //! volume, `Algae`/`Particles` the marine life, the grading props the
@@ -111,6 +112,7 @@ fn causticSampleImage(uv: vec2<f32>) -> vec4<f32> {
   sp.shafts = props.u_shafts.x;
   sp.quality = clamp(props.u_quality.x, 0.4, 2.0);
   sp.view = i32(round(clamp(props.u_view.x, 0.0, 7.0)));
+  sp.lens = clamp(props.u_lens.x, 0.25, 4.0);
   sp.orbitSpeed = props.u_orbitSpeed.x;
   sp.syncBpm = f32(props.u_syncBpm.x);
   sp.beatPhase = u.u_beat_phase;
@@ -170,6 +172,15 @@ pub(crate) fn module() -> ShaderModule {
             max: 7.0,
             step: 1.0,
             default: 0.0,
+        },
+        ShaderProp {
+            name: "u_lens".into(),
+            kind: PropKind::Float,
+            label: "Lens".into(),
+            min: 0.25,
+            max: 4.0,
+            step: 0.01,
+            default: 1.0,
         },
         ShaderProp {
             name: "u_waves".into(),

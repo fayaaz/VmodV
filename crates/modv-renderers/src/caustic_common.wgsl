@@ -390,6 +390,9 @@ struct SceneParams {
   quality: f32,
   // Camera view index (0 Observatory, 1-4 the schools, 5-7 the room views).
   view: i32,
+  // Focal zoom about the view's focus (look) point: 1.0 is the upstream
+  // framing, 2.0 doubles the subject size, 0.5 halves it.
+  lens: f32,
   orbitSpeed: f32,
   // Beat sync (0/1): when set, the observatory orbit ignores `orbitSpeed` and
   // turns half a column per beat from `beatPhase` (12 columns → 24 beats).
@@ -1285,7 +1288,11 @@ fn cameraFor(uv: vec2<f32>, sp: SceneParams) -> CameraRay {
   let fw = normalize(look - ro);
   let rt = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), fw));
   let up = cross(fw, rt);
-  let focal = 1.0 / tan(radians(fov) * 0.5);
+  // Lens: scale the focal length about the focus point instead of dollying
+  // the eye toward it, so zooming never pushes the camera into the bowl,
+  // the columns or out of the room. A missing/non-positive value is identity.
+  let lens = select(clamp(sp.lens, 0.25, 4.0), 1.0, !(sp.lens > 0.0));
+  let focal = lens / tan(radians(fov) * 0.5);
   let rd = normalize(uv.x * rt + uv.y * up + focal * fw);
   return CameraRay(ro, rd, fw, rt, up, focal);
 }

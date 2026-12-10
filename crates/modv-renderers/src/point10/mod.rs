@@ -591,8 +591,9 @@ pub fn scene_props_with_levers(schema: &[SceneProp]) -> Vec<SceneProp> {
 /// The user-facing Lens magnification prop the Plane9 camera scenes publish.
 ///
 /// `2.0` doubles the rendered size, `0.5` halves it and `1.0` is the vendor
-/// framing. Only the Plane9 scenes declare it (see [`plane9_scene_props`]); the
-/// Point10-authored scenes must not gain a dead control.
+/// framing. The Plane9 scenes declare it via [`plane9_scene_props`]; a
+/// Point10-authored scene may declare it directly when it wires the value
+/// into its camera (Caustic Observatory 3D does), but never as a dead control.
 pub const LENS_PROP: SceneProp = SceneProp::float("lens", "Lens", 1.0, 0.25, 4.0, 0.01);
 
 /// Resolve an incoming Lens value exactly like [`SceneProp::read`]:
@@ -605,8 +606,8 @@ pub fn lens_value(value: Option<f32>) -> f32 {
 /// scene's own schema.
 ///
 /// This is [`scene_props_with_levers`] plus Lens for the Plane9 presets only;
-/// the global helper stays Lens-free so the Point10-authored scenes keep their
-/// exact schemas.
+/// the global helper stays Lens-free so other Point10-authored scenes keep
+/// their exact schemas unless they declare Lens themselves.
 pub fn plane9_scene_props(schema: &[SceneProp]) -> Vec<SceneProp> {
     let mut props = Vec::with_capacity(audio_bridge::RESPONSIVENESS_PROPS.len() + 1 + schema.len());
     props.extend_from_slice(audio_bridge::RESPONSIVENESS_PROPS);
