@@ -184,7 +184,11 @@ impl HelpTopic {
             }
             Self::LiveOutput => {
                 "The Live Output is the composited frame from all enabled Groups, \
-                rendered in real time. It is the source used for screenshots and Scene previews."
+                rendered in real time. It is the source used for screenshots and Scene previews. \
+                 The Output picker above it can instead show a single Group's canvas, a \
+                 module's output, or a live input (camera, screen capture or video) — the \
+                 legacy Canvas Debugger list. The picker is only a viewer: the real output \
+                 window always shows the composited main frame."
             }
             Self::Inspector => {
                 "The Inspector shows the properties of the selected Module. Select a \

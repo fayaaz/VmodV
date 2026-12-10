@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use modv_ui::model::{GROUP_ENABLED, InheritTarget};
+use modv_ui::model::{GROUP_ENABLED, InheritTarget, TextureSourceView};
 use modv_ui::{EngineSnapshot, GroupView, ModuleView, UiAction, UiState};
 
 fn group(id: &str, name: &str, module_id: &str) -> GroupView {
@@ -320,6 +320,39 @@ fn choose_inherit(harness: &mut Harness<'static, UiState>, option: &str) {
         })
         .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
         .unwrap_or_else(|| panic!("no {option:?} option under the Inherit from selector"));
+    choice.click();
+    harness.run();
+}
+
+/// The live-output viewer's source picker (the legacy `Preview.vue` debug
+/// selector): its `Output` label sits above the preview image, so the combo
+/// on that row is the viewer picker, not a Groups-pane control.
+fn preview_combo<'a>(harness: &'a Harness<'static, UiState>) -> egui_kittest::Node<'a> {
+    let label = harness.get_by_label("Output").rect();
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .filter(|node| (node.rect().center().y - label.center().y).abs() < 14.0)
+        .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+        .expect("the live output viewer exposes an Output picker")
+}
+
+/// Open the viewer picker and click `option` (matched like `choose_inherit`:
+/// inside the combo's span, just below its button).
+fn choose_preview_output(harness: &mut Harness<'static, UiState>, option: &str) {
+    let combo = preview_combo(harness);
+    let button = combo.rect();
+    combo.click();
+    harness.run();
+    let choice = harness
+        .get_all_by_label(option)
+        .filter(|node| {
+            let rect = node.rect();
+            rect.top() >= button.bottom() - 1.0
+                && rect.left() >= button.left()
+                && rect.right() <= button.right()
+        })
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .unwrap_or_else(|| panic!("no {option:?} option under the Output picker"));
     choice.click();
     harness.run();
 }
@@ -629,6 +662,60 @@ fn composed_output_is_selectable_as_an_inherit_from_target() {
         1,
         "the closed selector shows the Composed Output target"
     );
+}
+
+#[test]
+fn live_output_viewer_can_pick_a_group_canvas() {
+    let (mut harness, snapshot) = build();
+    // The engine snapshot enumerates the live canvases the viewer can show
+    // (the fixture starts empty, like a snapshot built off-screen).
+    snapshot.lock().unwrap().texture_sources = vec![
+        TextureSourceView {
+            id: "group:group-bg".to_string(),
+            label: "Background canvas".to_string(),
+            kind: "group".to_string(),
+        },
+        TextureSourceView {
+            id: "group:group-fx".to_string(),
+            label: "Effects canvas".to_string(),
+            kind: "group".to_string(),
+        },
+    ];
+    harness.run();
+
+    // The viewer defaults to the composited main output (legacy `main`).
+    assert_eq!(
+        harness.get_all_by_value("Main Output").count(),
+        1,
+        "the viewer picker starts on Main Output"
+    );
+
+    choose_preview_output(&mut harness, "Background canvas");
+    assert_eq!(
+        harness.get_all_by_value("Background canvas").count(),
+        1,
+        "the viewer picker now shows the picked Group canvas"
+    );
+    assert_eq!(
+        harness.state().preview_source_id,
+        "group:group-bg",
+        "picking a canvas records the texture source id for the shell"
+    );
+
+    choose_preview_output(&mut harness, "Main Output");
+    assert_eq!(harness.state().preview_source_id, "main");
+}
+
+#[test]
+fn live_output_viewer_falls_back_to_main_for_a_stale_source() {
+    let (mut harness, _snapshot) = build();
+    // A pick whose source has left the catalogue (its Group was removed)
+    // must not strand the viewer: the next draw resets it to Main Output,
+    // the legacy `debugId` fallback (`canvasToDebug` on `main`).
+    harness.state_mut().preview_source_id = "group:gone".to_string();
+    harness.run();
+    assert_eq!(harness.state().preview_source_id, "main");
+    assert_eq!(harness.get_all_by_value("Main Output").count(), 1);
 }
 
 #[test]

@@ -19,11 +19,12 @@ use crate::layout::{
 };
 use crate::library_drag::MediaLibraryDrag;
 use crate::model::{
-    BPM_RANGE_MAX, BPM_RANGE_MIN, COMPOSITE_OPERATIONS, EngineSnapshot, LibraryKind, MediaAction,
-    MediaAssetView, MediaSourceView, ModuleMetaView, ModuleView, PropView, ScreenCaptureView,
-    VideoTransportAction, VideoTransportView, asset_meta_label, format_duration,
-    gallery_preview_key, group_enabled_indicator, letterbox_rect, module_license,
-    next_group_enabled, sample_rate_label, valid_bpm_range,
+    BPM_RANGE_MAX, BPM_RANGE_MIN, COMPOSITE_OPERATIONS, EngineSnapshot, LibraryKind,
+    MAIN_PREVIEW_LABEL, MAIN_PREVIEW_SOURCE_ID, MediaAction, MediaAssetView, MediaSourceView,
+    ModuleMetaView, ModuleView, PropView, ScreenCaptureView, VideoTransportAction,
+    VideoTransportView, asset_meta_label, format_duration, gallery_preview_key,
+    group_enabled_indicator, letterbox_rect, module_license, next_group_enabled,
+    preview_source_groups, preview_source_label, sample_rate_label, valid_bpm_range,
 };
 use crate::module_drag::{ModuleDrag, insertion_index, module_drop_action};
 use crate::panels::scene_grid::draw_scene_grid;
@@ -5179,9 +5180,52 @@ pub fn fit_preview_rect(available: egui::Vec2, resolution: [u32; 2]) -> egui::Re
 
 fn preview_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiState) {
     // The section is resizable; the preview fills it and letterboxes inside.
-    // The title is painted over the image rather than allocated above it so the
-    // section's content is exactly its frame height (a layout label here makes
-    // the resizable section grow by one text row on every frame).
+    // The source picker (the legacy `Preview.vue` debug selector) gets an
+    // allocated row above the image; the title stays painted over the image
+    // so only the picker costs height.
+    //
+    // A picked source that has left the catalogue (its Group/Module/source
+    // was removed) falls back to the main output rather than stranding the
+    // viewer on a canvas that will never exist again.
+    let sources = &snapshot.texture_sources;
+    if state.preview_source_id != MAIN_PREVIEW_SOURCE_ID
+        && !sources
+            .iter()
+            .any(|source| source.id == state.preview_source_id)
+    {
+        state.preview_source_id = MAIN_PREVIEW_SOURCE_ID.to_string();
+    }
+    let selected_label = preview_source_label(sources, &state.preview_source_id);
+    ui.horizontal(|ui| {
+        ui.label("Output");
+        egui::ComboBox::from_id_salt("live-output-source")
+            .selected_text(&selected_label)
+            .width(260.0)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(
+                        state.preview_source_id == MAIN_PREVIEW_SOURCE_ID,
+                        MAIN_PREVIEW_LABEL,
+                    )
+                    .on_hover_text("The composited main output")
+                    .clicked()
+                {
+                    state.preview_source_id = MAIN_PREVIEW_SOURCE_ID.to_string();
+                }
+                for (title, members) in preview_source_groups(sources) {
+                    ui.separator();
+                    ui.label(egui::RichText::new(title).strong().size(11.0));
+                    for source in members {
+                        if ui
+                            .selectable_label(state.preview_source_id == source.id, &source.label)
+                            .clicked()
+                        {
+                            state.preview_source_id = source.id.clone();
+                        }
+                    }
+                }
+            });
+    });
     let width = ui.available_width().max(120.0);
     let height = ui.available_height().max(80.0);
     let (container, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
@@ -5189,9 +5233,16 @@ fn preview_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiSta
         state.focus_help_topic(HelpTopic::LiveOutput);
     }
     // The container spans the full central width; the output is fitted inside
-    // it and the leftover panel background forms the letterbox bars.
+    // it and the leftover panel background forms the letterbox bars. A picked
+    // source fits by its own registered size (an input may not be 16:9).
+    let fit_resolution =
+        if state.preview_source_id == MAIN_PREVIEW_SOURCE_ID || state.preview_size == [0, 0] {
+            snapshot.resolution
+        } else {
+            [state.preview_size[0] as u32, state.preview_size[1] as u32]
+        };
     let image_rect =
-        fit_preview_rect(container.size(), snapshot.resolution).translate(container.min.to_vec2());
+        fit_preview_rect(container.size(), fit_resolution).translate(container.min.to_vec2());
     let painter = ui.painter();
     painter.rect_filled(image_rect, CornerRadius::same(0), theme::INPUT);
     if let Some(texture_id) = state.preview_texture {
@@ -5222,10 +5273,24 @@ fn preview_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiSta
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
     }
-    let aspect = if snapshot.resolution[0] > 0 && snapshot.resolution[1] > 0 {
-        snapshot.resolution[0] as f64 / snapshot.resolution[1] as f64
+    // The caption names the picked source and sizes from the texture the
+    // shell actually registered (a Group/module canvas at the output size),
+    // falling back to the main resolution before the first registration.
+    let (width, height) =
+        if state.preview_source_id == MAIN_PREVIEW_SOURCE_ID || state.preview_size == [0, 0] {
+            (snapshot.resolution[0], snapshot.resolution[1])
+        } else {
+            (state.preview_size[0] as u32, state.preview_size[1] as u32)
+        };
+    let aspect = if width > 0 && height > 0 {
+        width as f64 / height as f64
     } else {
         16.0 / 9.0
+    };
+    let source_caption = if state.preview_source_id == MAIN_PREVIEW_SOURCE_ID {
+        "compositor main texture".to_string()
+    } else {
+        format!("{selected_label} texture")
     };
     // Painted, not allocated: a trailing label here would make the resizable
     // section's content one row taller than its frame and the split would
@@ -5233,10 +5298,7 @@ fn preview_panel(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiSta
     painter.text(
         image_rect.left_bottom() + vec2(6.0, -4.0),
         egui::Align2::LEFT_BOTTOM,
-        format!(
-            "{}x{} ({aspect:.2}:1) compositor main texture",
-            snapshot.resolution[0], snapshot.resolution[1]
-        ),
+        format!("{width}x{height} ({aspect:.2}:1) {source_caption}"),
         egui::FontId::proportional(11.0),
         theme::MUTED,
     );

@@ -405,6 +405,10 @@ pub struct VmodvApp {
     output: Option<OutputWindow>,
     preview_id: Option<egui::TextureId>,
     preview_size: (u32, u32),
+    /// The viewer source the registered egui texture currently shows
+    /// (`main` when the pick fell back), and the pick last evaluated.
+    preview_source_applied: String,
+    preview_source_requested: String,
     /// Gallery/Scene hover textures owned by the UI context.
     preview_textures: HashMap<String, PreviewEntry>,
     preview_order: VecDeque<String>,
@@ -964,6 +968,8 @@ impl VmodvApp {
             output: None,
             preview_id: None,
             preview_size: (0, 0),
+            preview_source_applied: String::new(),
+            preview_source_requested: String::new(),
             preview_textures: HashMap::new(),
             preview_order: VecDeque::new(),
             preview_error_counts: HashMap::new(),
@@ -1449,14 +1455,32 @@ impl VmodvApp {
         }
     }
 
+    /// Whether the viewer's registered texture no longer shows the picked
+    /// source at its current size: the pick changed, the picked texture
+    /// appeared (or vanished, falling back to main), or it resized.
+    fn preview_needs_update(&self) -> bool {
+        let Some(compositor) = &self.compositor else {
+            return false;
+        };
+        let requested = &self.ui_state.preview_source_id;
+        match compositor.texture_view_for_source(requested) {
+            Some((resolved, _view, size)) => {
+                requested != &self.preview_source_requested
+                    || resolved != self.preview_source_applied
+                    || size != self.preview_size
+            }
+            None => self.preview_id.is_some(),
+        }
+    }
+
     fn update_preview_texture(&mut self) {
+        let requested = self.ui_state.preview_source_id.clone();
         let Some(compositor) = &self.compositor else {
             return;
         };
-        let Some(view) = compositor.main_texture_view() else {
+        let Some((resolved, view, size)) = compositor.texture_view_for_source(&requested) else {
             return;
         };
-        let size = compositor.main_texture_size();
         if size.0 == 0 || size.1 == 0 {
             return;
         }
@@ -1484,6 +1508,8 @@ impl VmodvApp {
             }
         }
         self.preview_size = size;
+        self.preview_source_applied = resolved;
+        self.preview_source_requested = requested;
         self.ui_state.preview_size = [size.0 as usize, size.1 as usize];
         self.ui_state.p0.shared_texture_ok = true;
     }
@@ -1597,11 +1623,7 @@ impl VmodvApp {
         }
         let scene_transition = self.prepare_scene_transition();
         self.render_engine(scene_transition);
-        if self
-            .compositor
-            .as_ref()
-            .is_some_and(|compositor| compositor.main_texture_size() != self.preview_size)
-        {
+        if self.preview_needs_update() {
             self.update_preview_texture();
         }
         self.present();
@@ -3620,69 +3642,68 @@ impl VmodvApp {
                 self.audio_capture_rate.get(),
             )
         };
-        // The texture picker is only drawn by the Inspector. Outside that tab
-        // the list is unused, so skip re-projecting every group/media/module
-        // into `TextureSourceView` each frame.
-        let inspector_visible = self.ui_state.is_tab_visible(SidePanelTab::Inspector);
-        let mut texture_sources = if inspector_visible {
-            state
-                .groups
-                .iter()
-                .map(|group| TextureSourceView {
-                    id: format!("group:{}", group.id),
-                    label: group.name.clone(),
-                    kind: "group".to_string(),
-                })
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
+        // Both the Inspector's texture picker and the live viewer's source
+        // picker draw from this catalogue, and the viewer is always on
+        // screen, so it is built every frame (the lists are small; the
+        // media poll below is shared either way). The internal Gallery
+        // Group is a preview render target, not a viewable canvas.
+        let mut texture_sources: Vec<TextureSourceView> = state
+            .groups
+            .iter()
+            .filter(|group| group.name != modv_engine::engine_state::GALLERY_GROUP_NAME)
+            .map(|group| TextureSourceView {
+                id: format!("group:{}", group.id),
+                label: group.name.clone(),
+                kind: "group".to_string(),
+            })
+            .collect();
         // One GStreamer poll for the whole snapshot: `statuses()` queries every
         // open clip, and this used to run twice per frame (textures + media
         // panel).
         let media_statuses = self.media_hub.statuses();
-        if inspector_visible {
-            texture_sources.extend(media_statuses.iter().map(|source| {
-                let kind = match source.kind {
-                    "camera" => "camera",
-                    "file" => "video",
-                    other => other,
-                };
-                TextureSourceView {
-                    id: source.source_id.clone(),
-                    label: format!("{} ({})", source.source_id, source.state),
-                    kind: kind.to_string(),
-                }
-            }));
-            // NDI receivers are textures the compositor uploads as `ndi:<id>`
-            // (the legacy `outputs/ADD_AUXILLARY` group); list them so the
-            // Inspector's texture picker can bind one.
-            texture_sources.extend(self.ndi_view.receivers.iter().map(|receiver| {
-                TextureSourceView {
+        texture_sources.extend(media_statuses.iter().map(|source| {
+            let kind = match source.kind {
+                "camera" => "camera",
+                "file" => "video",
+                other => other,
+            };
+            TextureSourceView {
+                id: source.source_id.clone(),
+                label: format!("{} ({})", source.source_id, source.state),
+                kind: kind.to_string(),
+            }
+        }));
+        // NDI receivers are textures the compositor uploads as `ndi:<id>`
+        // (the legacy `outputs/ADD_AUXILLARY` group); list them so the
+        // Inspector's texture picker can bind one.
+        texture_sources.extend(
+            self.ndi_view
+                .receivers
+                .iter()
+                .map(|receiver| TextureSourceView {
                     id: format!("ndi:{}", receiver.id),
                     label: format!("{} (NDI)", receiver.source_name),
                     kind: "ndi".to_string(),
-                }
-            }));
-            texture_sources.extend(state.modules.values().map(|module| {
-                let kind = match module
-                    .meta
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                {
-                    "isf" => "isf",
-                    "2d" => "two-d",
-                    "3d" | "point10" => "point10",
-                    _ => "isf",
-                };
-                TextureSourceView {
-                    id: format!("{kind}:{}", module.id),
-                    label: module.module_name.clone(),
-                    kind: kind.to_string(),
-                }
-            }));
-        }
+                }),
+        );
+        texture_sources.extend(state.modules.values().map(|module| {
+            let kind = match module
+                .meta
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+            {
+                "isf" => "isf",
+                "2d" => "two-d",
+                "3d" | "point10" => "point10",
+                _ => "isf",
+            };
+            TextureSourceView {
+                id: format!("{kind}:{}", module.id),
+                label: module.module_name.clone(),
+                kind: kind.to_string(),
+            }
+        }));
         let input_links = state
             .input_links
             .values()

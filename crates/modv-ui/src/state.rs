@@ -276,6 +276,11 @@ pub struct UiState {
     pub commands: Vec<UiCommand>,
     pub preview_texture: Option<egui::TextureId>,
     pub preview_size: [usize; 2],
+    /// The live viewer picker's source id (`main`, or a
+    /// [`crate::model::TextureSourceView`] id such as `group:<id>`). Local
+    /// to the shell: the app re-registers the egui texture from it, the
+    /// engine state is untouched. A stale id falls back to `main`.
+    pub preview_source_id: String,
     /// Hover-preview requests drained by the shell after drawing.
     pub preview_requests: Vec<PreviewRequest>,
     /// The last Gallery tile we requested a preview for, so a hover does not
@@ -1312,6 +1317,7 @@ impl UiState {
             commands: Vec::new(),
             preview_texture: None,
             preview_size: [0, 0],
+            preview_source_id: crate::model::MAIN_PREVIEW_SOURCE_ID.to_string(),
             preview_requests: Vec::new(),
             last_gallery_request: None,
             gallery_hover: None,

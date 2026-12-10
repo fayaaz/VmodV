@@ -1998,6 +1998,62 @@ pub struct TextureSourceView {
     pub kind: String,
 }
 
+/// The preview viewer's default source id: the composited main texture
+/// (the frame graph's `main` texture, `modv_render::MAIN_TEXTURE_ID`).
+pub const MAIN_PREVIEW_SOURCE_ID: &str = "main";
+/// The preview viewer's label for [`MAIN_PREVIEW_SOURCE_ID`], matching the
+/// legacy `Preview.vue` picker's first option.
+pub const MAIN_PREVIEW_LABEL: &str = "Main Output";
+
+/// The label the live viewer's picker shows for `source_id`: the source's
+/// catalogue label, `Main Output` for the main texture (and for a stale id
+/// the catalogue no longer contains, which the shell falls back from).
+pub fn preview_source_label(sources: &[TextureSourceView], source_id: &str) -> String {
+    if source_id == MAIN_PREVIEW_SOURCE_ID {
+        return MAIN_PREVIEW_LABEL.to_string();
+    }
+    sources
+        .iter()
+        .find(|source| source.id == source_id)
+        .map(|source| source.label.clone())
+        .unwrap_or_else(|| MAIN_PREVIEW_LABEL.to_string())
+}
+
+/// The viewer's optgroups (legacy `Preview.vue`): catalogue sources split
+/// by kind, in display order, empty groups omitted.
+pub fn preview_source_groups(
+    sources: &[TextureSourceView],
+) -> Vec<(&'static str, Vec<&TextureSourceView>)> {
+    const GROUPS: &[(&str, &[&str])] = &[
+        ("Groups", &["group"]),
+        ("Inputs", &["camera", "video", "screen"]),
+        ("Modules", &["isf", "two-d", "point10"]),
+        ("NDI", &["ndi"]),
+    ];
+    let mut grouped: Vec<(&'static str, Vec<&TextureSourceView>)> = GROUPS
+        .iter()
+        .filter_map(|(title, kinds)| {
+            let members: Vec<&TextureSourceView> = sources
+                .iter()
+                .filter(|source| kinds.contains(&source.kind.as_str()))
+                .collect();
+            (!members.is_empty()).then_some((*title, members))
+        })
+        .collect();
+    let known: Vec<&str> = GROUPS
+        .iter()
+        .flat_map(|(_, kinds)| kinds.iter().copied())
+        .collect();
+    let others: Vec<&TextureSourceView> = sources
+        .iter()
+        .filter(|source| !known.contains(&source.kind.as_str()))
+        .collect();
+    if !others.is_empty() {
+        grouped.push(("Other", others));
+    }
+    grouped
+}
+
 /// A hover-preview request emitted by the UI and answered by the shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PreviewRequest {
@@ -3070,6 +3126,37 @@ mod tests {
             out[channel] = ((value * alpha + 127) / 255).min(255) as u8;
         }
         out
+    }
+
+    #[test]
+    fn preview_sources_group_by_kind_with_main_labelled() {
+        let source = |id: &str, kind: &str| TextureSourceView {
+            id: id.to_string(),
+            label: id.to_string(),
+            kind: kind.to_string(),
+        };
+        let sources = vec![
+            source("screen:42", "screen"),
+            source("group:a", "group"),
+            source("camera:cam1", "camera"),
+            source("isf:m1", "isf"),
+            source("ndi:r1", "ndi"),
+            source("weird:x", "weird"),
+        ];
+        let grouped = preview_source_groups(&sources);
+        let titles: Vec<&str> = grouped.iter().map(|(title, _)| *title).collect();
+        assert_eq!(titles, ["Groups", "Inputs", "Modules", "NDI", "Other"]);
+        assert_eq!(grouped[1].1.len(), 2, "camera and screen are both Inputs");
+        assert_eq!(
+            preview_source_label(&sources, MAIN_PREVIEW_SOURCE_ID),
+            "Main Output"
+        );
+        assert_eq!(preview_source_label(&sources, "group:a"), "group:a");
+        assert_eq!(
+            preview_source_label(&sources, "group:gone"),
+            "Main Output",
+            "a stale source id falls back to the main label"
+        );
     }
 
     #[test]

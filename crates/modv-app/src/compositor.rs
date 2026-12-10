@@ -4336,6 +4336,36 @@ impl Compositor {
         self.main.as_ref().map(|main| main.view.clone())
     }
 
+    /// Resolve a live-viewer source id to a texture view and its size.
+    ///
+    /// `main` is the composited output; any other id is a live texture id
+    /// (`group:<id>`, `isf:<id>`, `two-d:<id>`, `point10:<id>`, a media
+    /// source id such as `camera:<id>`/`screen:<node>`, or `ndi:<id>`),
+    /// resolved through the same surface/media lookups texture props use.
+    /// Returns the *resolved* id alongside: an unknown or not-yet-rendered
+    /// source falls back to `main`, so callers can tell what they actually
+    /// registered (and re-check next frame for the picked texture to
+    /// appear). `None` only when no main texture exists yet.
+    pub fn texture_view_for_source(
+        &self,
+        source_id: &str,
+    ) -> Option<(String, wgpu::TextureView, (u32, u32))> {
+        if source_id != MAIN_TEXTURE_ID {
+            if let Some((view, size)) = self.surface_input(source_id) {
+                return Some((source_id.to_string(), view, size));
+            }
+            if let Some((view, size)) = self.media_texture_input(source_id) {
+                return Some((source_id.to_string(), view, size));
+            }
+        }
+        let size = self.main_texture_size();
+        if size == (0, 0) {
+            return None;
+        }
+        self.main_texture_view()
+            .map(|view| (MAIN_TEXTURE_ID.to_string(), view, size))
+    }
+
     /// The composited main texture's size, or `(0, 0)` before the first frame.
     pub fn main_texture_size(&self) -> (u32, u32) {
         match &self.main {
@@ -5985,6 +6015,39 @@ void main() { gl_FragColor = vec4(0.25, 0.5, 0.75, 1.0); }
             2,
             "invert over cleared group",
         );
+    }
+
+    #[test]
+    fn viewer_source_resolves_group_canvas_and_falls_back_to_main() {
+        let Some(engine) = try_engine() else {
+            return;
+        };
+        let mut compositor = Compositor::new(&engine.device, &engine.queue);
+        compositor.resize(SIZE, SIZE);
+        compositor
+            .render_frame(&invert_state(1.0), &frame_info())
+            .expect("frame renders");
+
+        // The picked Group canvas resolves to its own live texture.
+        let (resolved, _view, size) = compositor
+            .texture_view_for_source("group:group-a")
+            .expect("group resolves");
+        assert_eq!(resolved, "group:group-a");
+        assert_eq!(size, (SIZE, SIZE));
+
+        // Main resolves to the composited output.
+        let (resolved, _view, size) = compositor
+            .texture_view_for_source("main")
+            .expect("main resolves");
+        assert_eq!(resolved, "main");
+        assert_eq!(size, compositor.main_texture_size());
+
+        // An unknown source falls back to main, reporting the fallback so
+        // the shell can re-check once the picked texture appears.
+        let (resolved, _view, _size) = compositor
+            .texture_view_for_source("group:gone")
+            .expect("fallback resolves");
+        assert_eq!(resolved, "main");
     }
 
     #[test]
