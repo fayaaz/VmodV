@@ -334,9 +334,12 @@ fn applying_a_row_scene_only_replaces_that_row() {
     let mut store = Store::new();
     no_transition(&mut store);
 
-    let a0 = create_group(&mut store, "Row Apply A0", json!({}));
+    // Groups are stamped into their Layers explicitly: a freshly created
+    // Group otherwise joins the deepest stamped Layer (canonical order),
+    // so the second Group would land in Layer 0, not its own row.
+    let a0 = create_group(&mut store, "Row Apply A0", json!({ "sceneRow": 0 }));
     add_module(&mut store, &a0, "Ball");
-    let a1 = create_group(&mut store, "Row Apply A1", json!({}));
+    let a1 = create_group(&mut store, "Row Apply A1", json!({ "sceneRow": 1 }));
     add_module(&mut store, &a1, "Bands");
     let scene_a = save_scene(&mut store, "Row Apply A");
     let scene_a_id = scene_a["id"].as_str().expect("Scene A id").to_string();
@@ -344,9 +347,9 @@ fn applying_a_row_scene_only_replaces_that_row() {
     remove_group(&mut store, &a0);
     remove_group(&mut store, &a1);
 
-    let b0 = create_group(&mut store, "Row Apply B0", json!({}));
+    let b0 = create_group(&mut store, "Row Apply B0", json!({ "sceneRow": 0 }));
     add_module(&mut store, &b0, "Bands");
-    let b1 = create_group(&mut store, "Row Apply B1", json!({}));
+    let b1 = create_group(&mut store, "Row Apply B1", json!({ "sceneRow": 1 }));
     add_module(&mut store, &b1, "Ball");
     let scene_b = save_scene(&mut store, "Row Apply B");
     let scene_b_id = scene_b["id"].as_str().expect("Scene B id").to_string();
@@ -410,9 +413,9 @@ fn a_column_scene_apply_clears_a_row_the_scene_does_not_define() {
     let mut store = Store::new();
     no_transition(&mut store);
 
-    let a0 = create_group(&mut store, "Column Rows A0", json!({}));
+    let a0 = create_group(&mut store, "Column Rows A0", json!({ "sceneRow": 0 }));
     add_module(&mut store, &a0, "Ball");
-    let a1 = create_group(&mut store, "Column Rows A1", json!({}));
+    let a1 = create_group(&mut store, "Column Rows A1", json!({ "sceneRow": 1 }));
     add_module(&mut store, &a1, "Bands");
     let scene_a = save_scene(&mut store, "Column Rows A");
     let scene_a_id = scene_a["id"].as_str().expect("Scene A id").to_string();
@@ -577,7 +580,7 @@ fn a_background_row_fade_is_visible_through_inheriting_rows() {
         let background = create_group(
             &mut store,
             &format!("{name} Background"),
-            json!({ "inherit": false, "clearing": true }),
+            json!({ "inherit": false, "clearing": true, "sceneRow": 0 }),
         );
         let bar = add_module(&mut store, &background, "Bar");
         store
@@ -601,7 +604,7 @@ fn a_background_row_fade_is_visible_through_inheriting_rows() {
         let foreground = create_group(
             &mut store,
             &format!("{name} Foreground"),
-            json!({ "inherit": true, "clearing": true }),
+            json!({ "inherit": true, "clearing": true, "sceneRow": 1 }),
         );
         add_module(&mut store, &foreground, "Texture 2D");
         let scene = save_scene(&mut store, name);

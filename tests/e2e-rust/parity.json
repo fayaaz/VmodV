@@ -469,7 +469,7 @@
           "name": "groups can be rearranged",
           "status": "covered",
           "rust": [
-            "crates/modv-ui/tests/e2e_groups.rs:groups_can_be_rearranged"
+            "crates/modv-ui/tests/e2e_groups.rs:groups_have_no_vec_reorder_buttons"
           ],
           "notes": ""
         }

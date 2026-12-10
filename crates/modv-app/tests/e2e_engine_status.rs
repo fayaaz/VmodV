@@ -277,10 +277,21 @@ fn live_state_capture_and_save_current_as_scene_work_over_the_socket() {
         captured.get("error").is_none(),
         "the live rows are captured: {captured}"
     );
-    assert_eq!(
-        captured["scene"]["layers"][0]["groups"][0]["id"],
-        json!(live_id),
-        "the captured Scene holds the live Group: {captured}"
+    // The capture records the live stack in canonical visual order: the
+    // shell's free default Group sits in Layer 0 ahead of the Scene's
+    // stamped Group, so the live Group is found by id rather than assumed
+    // to be first.
+    let captured_live = captured["scene"]["layers"][0]["groups"]
+        .as_array()
+        .expect("captured Layer 0 groups")
+        .iter()
+        .find(|group| group["id"] == json!(live_id))
+        .expect("the captured Scene holds the live Group");
+    assert!(
+        captured_live["modules"]
+            .as_array()
+            .is_some_and(|modules| !modules.is_empty()),
+        "the captured live Group keeps its Modules: {captured}"
     );
 
     let saved = app.dispatch(
