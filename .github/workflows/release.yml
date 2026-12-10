@@ -720,7 +720,7 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
       BASE_IMAGE: ubuntu:24.04
-      DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain-ubuntu-24-04-${{ matrix.arch }}
+      DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain-ubuntu-24-04-${{ matrix.arch }} --cache-to type=gha,mode=max,scope=rust-toolchain-ubuntu-24-04-${{ matrix.arch }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -743,16 +743,10 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Build Rust toolchain image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: rust
-          tags: modv-rust:local
-          load: true
-          cache-from: type=gha,scope=rust-toolchain-ubuntu-24-04-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=rust-toolchain-ubuntu-24-04-${{ matrix.arch }}
-
+      # `make engine` builds the toolchain image through `docker-rust` with
+      # the GHA cache args above; a separate build-push step would build it
+      # again (it cannot stamp the Makefile's source label, so the make
+      # target would rebuild and reload the same image).
       - name: Build modv (release, ubuntu:24.04 base)
         run: make engine ARGS="-p modv-app --bin modv"
 
@@ -853,16 +847,9 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Build Rust toolchain image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: rust
-          tags: modv-rust:local
-          load: true
-          cache-from: type=gha,scope=rust-toolchain-${{ matrix.cache_scope }}
-          cache-to: type=gha,mode=max,scope=rust-toolchain-${{ matrix.cache_scope }}
-
+      # `make vmodv-deb-prebuilt` builds the toolchain image through
+      # `docker-rust` with the GHA cache args above; no separate build-push
+      # step (it would be built twice — see `build-deb-binary`).
       # `make vmodv-deb-prebuilt` runs the canonical packaging script against
       # the prebuilt binary in this base's toolchain image; the script still
       # runs the full package checker (including starting the binary).
