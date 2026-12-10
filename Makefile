@@ -560,7 +560,9 @@ coverage-lcov: docker-cargo-volume
 # lcov sums the per-line counts; genhtml renders the combined tracefile as one
 # report. When the host provides lcov/genhtml (CI installs them with apt) the
 # merge runs directly instead of building the Rust toolchain image just to
-# run two classification tools in a container.
+# run two classification tools in a container; the profiles record in-container
+# `/app/...` source paths, so the host branch remaps them to this checkout
+# before genhtml resolves the sources.
 coverage-merge:
 	@mkdir -p "$(CURDIR)/coverage"
 	@if command -v lcov >/dev/null 2>&1 && command -v genhtml >/dev/null 2>&1; then \
@@ -572,7 +574,8 @@ coverage-merge:
 			-a coverage/profiles/renderers/rest/lcov.info \
 			-a coverage/profiles/e2e/lcov.info \
 			-o coverage/lcov.info \
-		&& genhtml coverage/lcov.info --output-directory coverage/html \
+		&& sed "s|^SF:/app/|SF:$(CURDIR)/|" coverage/lcov.info > coverage/lcov-remapped.info \
+		&& genhtml coverage/lcov-remapped.info --output-directory coverage/html \
 			--title "VmodV line coverage"; \
 	else \
 		$(MAKE) docker-rust && $(DOCKER) run --rm --user "$(HOST_UID):$(HOST_GID)" -e HOME=/tmp \
