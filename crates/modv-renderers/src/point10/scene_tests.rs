@@ -423,20 +423,17 @@ fn dump_shatter_frame() {
     });
     let bridge = AudioBridge::new();
     let target = TestTarget::new(&device, width, height);
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("shatter-dump"),
-    });
-    // Two frames with zero dt after the first: the first proves placement
-    // uploads survive, the second is the settled still.
-    scene.update(1.0 / 60.0, &bridge);
-    scene.render(&mut encoder, &target.view);
-    queue.submit(Some(encoder.finish()));
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("shatter-dump-2"),
-    });
-    scene.update(0.0, &bridge);
-    scene.render(&mut encoder, &target.view);
-    queue.submit(Some(encoder.finish()));
+    // Twelve frames so the shadow mask's temporal history (8 frames,
+    // upstream's maxHistory) converges, as it does live in the app.
+    for i in 0..12 {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("shatter-dump"),
+        });
+        scene.update(if i == 0 { 1.0 / 60.0 } else { 0.0 }, &bridge);
+        scene.render(&mut encoder, &target.view);
+        queue.submit(Some(encoder.finish()));
+        let _ = target.read(&device, &queue);
+    }
     let bytes = target.read(&device, &queue);
 
     std::fs::create_dir_all(&directory).expect("the output directory is created");

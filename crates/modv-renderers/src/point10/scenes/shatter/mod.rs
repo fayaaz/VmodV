@@ -21,10 +21,14 @@
 //!   to get a new object.
 //! * The camera still auto-orbits at the `rotation` prop's speed, as with
 //!   upstream's OrbitControls `autoRotate`; there is no pointer orbit.
-//! * Shadows use upstream's own noise-free `getShadowFixed` PCF instead of
-//!   the temporal denoised mask + PCSS chain, DOF gathers at full resolution
+//! * Direct shadows use upstream's half-res shadow mask (PCSS trace →
+//!   8-frame temporal accumulation → à-trous blur, `ShadowMaskPass`), but
+//!   with shadowNormalBias 0.06 instead of 0.02: without the screen-space
+//!   GI bounce that fills grazing self-shadow upstream, the upstream bias
+//!   leaves a hard wedge shadow along torn-edge walls at progress 0. DOF
+//!   gathers at full resolution
 //!   instead of upstream's tiled half-res + lens averaging, and occlusion is
-//!   a compact horizon-based SSAO (8 directions × 5 steps, `aoMin` floor
+//!   a compact bent-cone SAO (12 hemisphere samples, `aoMin` floor
 //!   0.2 as in `2/main.js`) instead of the temporal GTAO/GI system. The
 //!   environment prefilter is a Fibonacci-cone average instead of PMREM
 //!   (Cyber Spore's approach).
@@ -856,6 +860,16 @@ struct Gpu {
     queue: wgpu::Queue,
     mesh_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
+    depth_pipeline: wgpu::RenderPipeline,
+    mesh_layout: wgpu::BindGroupLayout,
+    env_view: wgpu::TextureView,
+    env_sampler: wgpu::Sampler,
+    cmp_sampler: wgpu::Sampler,
+    mask_layout: wgpu::BindGroupLayout,
+    mask_pipelines: MaskPipelines,
+    mask_uniforms: [wgpu::Buffer; 4],
+    mask: Option<MaskState>,
+    prev_vp: Mat4,
     bind_groups: [wgpu::BindGroup; 5], // shell, chip-lite, fill, plain-core, plain-drop
     shadow_bind_group: wgpu::BindGroup,
     frame_buffer: wgpu::Buffer,
@@ -882,6 +896,45 @@ struct Gpu {
     dummy_depth: Target,
     sh_irradiance: [[f32; 4]; 9],
     light_color: [f32; 3],
+}
+
+/// Uniform for the shadow-mask passes (`mask.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct MaskUbo {
+    view_inverse: Mat4,
+    prev_vp: Mat4,
+    shadow_matrix: Mat4,
+    view: Mat4,
+    proj: [f32; 4],
+    misc0: [f32; 4],
+    misc1: [f32; 4],
+    res: [f32; 4],
+    misc3: [f32; 4],
+}
+
+struct MaskPipelines {
+    trace: wgpu::RenderPipeline,
+    temporal: wgpu::RenderPipeline,
+    blur: wgpu::RenderPipeline,
+}
+
+struct HistTarget {
+    accum: Target,
+    geo: Target,
+}
+
+struct MaskState {
+    trace: Target,
+    geo: Target,
+    history: [HistTarget; 2],
+    blur: [Target; 2],
+    trace_bg: wgpu::BindGroup,
+    temporal_bg: [wgpu::BindGroup; 2],
+    blur_bg0: [wgpu::BindGroup; 2],
+    blur_bg1: wgpu::BindGroup,
+    history_index: usize,
+    history_valid: bool,
 }
 
 struct PostPipelines {
@@ -1422,7 +1475,7 @@ impl Point10Scene for Shatter {
             ],
             light_color: [light_color[0], light_color[1], light_color[2], 0.0],
             sh,
-            misc: [0.0, studio::CUBE_MIPS as f32 - 1.0, 0.0, 0.0],
+            misc: [0.0, studio::CUBE_MIPS as f32 - 1.0, frame_no as f32, 0.0],
         };
         gpu.ensure_targets(w, h);
         gpu.write_frame(&base_frame);
@@ -1435,7 +1488,32 @@ impl Point10Scene for Shatter {
             exposure,
             bloom,
         );
-        gpu.render_frame(encoder, target, placements, aperture, subject, bg);
+        // view_inverse for the shadow mask (look_at inverse: axes as
+        // columns, eye as translation).
+        let zaxis = normalize(eye);
+        let xaxis = normalize(cross([0.0, 1.0, 0.0], zaxis));
+        let yaxis = cross(zaxis, xaxis);
+        let view_inverse: Mat4 = [
+            [xaxis[0], xaxis[1], xaxis[2], 0.0],
+            [yaxis[0], yaxis[1], yaxis[2], 0.0],
+            [zaxis[0], zaxis[1], zaxis[2], 0.0],
+            [eye[0], eye[1], eye[2], 1.0],
+        ];
+        gpu.render_frame(
+            encoder,
+            target,
+            placements,
+            aperture,
+            subject,
+            bg,
+            &view,
+            &view_inverse,
+            &view_proj,
+            &shadow_matrix,
+            proj[0][0],
+            proj[1][1],
+            frame_no,
+        );
     }
 
     fn dispose(&mut self) {
@@ -1540,6 +1618,26 @@ impl Gpu {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: fs,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: fs,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -1631,6 +1729,22 @@ impl Gpu {
             wgpu::TextureFormat::Depth32Float,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         );
+        let dummy_color = Target::new(
+            &device,
+            "shatter-dummy",
+            1,
+            1,
+            wgpu::TextureFormat::Rgba16Float,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let dummy_depth = Target::new(
+            &device,
+            "shatter-dummy-depth",
+            1,
+            1,
+            wgpu::TextureFormat::Depth32Float,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
         let frame_buffer = empty_buffer(
             &device,
             "shatter-frame",
@@ -1703,6 +1817,14 @@ impl Gpu {
                         binding: 6,
                         resource: pieces_storage.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: wgpu::BindingResource::TextureView(&dummy_color.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: wgpu::BindingResource::TextureView(&dummy_color.view),
+                    },
                 ],
             })
         });
@@ -1729,7 +1851,7 @@ impl Gpu {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
                 depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
@@ -1758,7 +1880,10 @@ impl Gpu {
             },
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
+                // Front faces only, as upstream's shadow variant
+                // (`shadowSide` defaults to the material's FrontSide):
+                // inner shell surfaces must not shadow from inside.
+                cull_mode: Some(wgpu::Face::Back),
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -1772,6 +1897,190 @@ impl Gpu {
             fragment: None,
             multiview_mask: None,
             cache: None,
+        });
+
+        // Depth prepass (for the shadow mask trace), same layout/bindings.
+        let depth_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("shatter-depth-pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &mesh_shader,
+                entry_point: Some("vs_depth"),
+                compilation_options: Default::default(),
+                buffers: &[Some(PeelVertex::layout()), Some(instance_layout())],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        });
+
+        // Shadow-mask pipelines (trace / temporal / blur).
+        let mask_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("shatter-mask"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("mask.wgsl"))),
+        });
+        let mask_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("shatter-mask-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: fs,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: fs,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: fs,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: fs,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: fs,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: fs,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: fs,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: fs,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
+        });
+        let mask_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("shatter-mask-pl"),
+            bind_group_layouts: &[Some(&mask_layout)],
+            immediate_size: 0,
+        });
+        let mask_target = |label: &str, entry: &str, formats: &[wgpu::TextureFormat]| {
+            let targets: Vec<Option<wgpu::ColorTargetState>> = formats
+                .iter()
+                .map(|&format| {
+                    Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })
+                })
+                .collect();
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&mask_pl),
+                vertex: wgpu::VertexState {
+                    module: &mask_shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &mask_shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &targets,
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let mask_pipelines = MaskPipelines {
+            trace: mask_target(
+                "shatter-mask-trace",
+                "fs_trace",
+                &[
+                    wgpu::TextureFormat::Rgba16Float,
+                    wgpu::TextureFormat::Rgba32Float,
+                ],
+            ),
+            temporal: mask_target(
+                "shatter-mask-temporal",
+                "fs_temporal",
+                &[
+                    wgpu::TextureFormat::Rgba16Float,
+                    wgpu::TextureFormat::Rgba32Float,
+                ],
+            ),
+            blur: mask_target(
+                "shatter-mask-blur",
+                "fs_blur",
+                &[wgpu::TextureFormat::Rgba16Float],
+            ),
+        };
+        let mask_uniforms: [wgpu::Buffer; 4] = std::array::from_fn(|i| {
+            empty_buffer(
+                &device,
+                &format!("shatter-mask-u{i}"),
+                std::mem::size_of::<MaskUbo>() as u64,
+                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            )
         });
 
         // Post layout + pipelines.
@@ -1868,22 +2177,6 @@ impl Gpu {
             fxaa: mk_post("shatter-fxaa", "fs_fxaa", ctx.target_format),
         };
 
-        let dummy_color = Target::new(
-            &device,
-            "shatter-dummy",
-            1,
-            1,
-            wgpu::TextureFormat::Rgba16Float,
-            wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let dummy_depth = Target::new(
-            &device,
-            "shatter-dummy-depth",
-            1,
-            1,
-            wgpu::TextureFormat::Depth32Float,
-            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
-        );
         // The shadow pass cannot bind the main groups: they sample the very
         // shadow texture the pass renders into. This group swaps in a dummy
         // depth view; `vs_shadow` only reads bindings 0 and 6.
@@ -1923,6 +2216,14 @@ impl Gpu {
                     binding: 6,
                     resource: pieces_storage.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&dummy_color.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&dummy_color.view),
+                },
             ],
         });
 
@@ -1931,6 +2232,16 @@ impl Gpu {
             queue,
             mesh_pipeline,
             shadow_pipeline,
+            depth_pipeline,
+            mesh_layout,
+            env_view: env,
+            env_sampler,
+            cmp_sampler,
+            mask_layout,
+            mask_pipelines,
+            mask_uniforms,
+            mask: None,
+            prev_vp: IDENTITY4,
             bind_groups,
             shadow_bind_group,
             frame_buffer,
@@ -2090,6 +2401,191 @@ impl Gpu {
             width: w,
             height: h,
         });
+
+        // Shadow-mask targets at half res (ceil(w/2), like GIPass.setSize),
+        // ping-pong history, and the bind groups that sample them. The mesh
+        // bind groups are rebuilt against the blurred mask output.
+        let (hw, hh) = (w.div_ceil(2), h.div_ceil(2));
+        let mk = |label: &str| {
+            Target::new(
+                &self.device,
+                label,
+                hw,
+                hh,
+                wgpu::TextureFormat::Rgba16Float,
+                color_usage,
+            )
+        };
+        let trace = mk("shatter-mask-trace");
+        // Geo targets are Rgba32Float: the packed normal reaches ~1.7e7,
+        // past Rgba16Float's range (upstream's geo target is FloatType too).
+        let mk_geo = |label: &str| {
+            Target::new(
+                &self.device,
+                label,
+                hw,
+                hh,
+                wgpu::TextureFormat::Rgba32Float,
+                color_usage,
+            )
+        };
+        let geo = mk_geo("shatter-mask-geo");
+        let history: [HistTarget; 2] = std::array::from_fn(|i| HistTarget {
+            accum: mk(&format!("shatter-mask-hist{i}")),
+            geo: mk_geo(&format!("shatter-mask-histgeo{i}")),
+        });
+        let blur: [Target; 2] = std::array::from_fn(|i| mk(&format!("shatter-mask-blur{i}")));
+        let depth_view = self.targets.as_ref().unwrap().depth.view.clone();
+        let dummy_c = self.dummy_color.view.clone();
+        let dummy_d = self.dummy_depth.view.clone();
+        let mk_bg = |uniform: &wgpu::Buffer,
+                     depth: &wgpu::TextureView,
+                     a: &wgpu::TextureView,
+                     b: &wgpu::TextureView,
+                     c: &wgpu::TextureView,
+                     d: &wgpu::TextureView,
+                     shadow: &wgpu::TextureView| {
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("shatter-mask-bg"),
+                layout: &self.mask_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(depth),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(a),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(b),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(c),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(d),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::TextureView(shadow),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: wgpu::BindingResource::Sampler(&self.cmp_sampler),
+                    },
+                ],
+            })
+        };
+        let trace_bg = mk_bg(
+            &self.mask_uniforms[0],
+            &depth_view,
+            &dummy_c,
+            &dummy_c,
+            &dummy_c,
+            &dummy_c,
+            &self.shadow_target.view,
+        );
+        let temporal_bg: [wgpu::BindGroup; 2] = std::array::from_fn(|write| {
+            let read = 1 - write;
+            mk_bg(
+                &self.mask_uniforms[1],
+                &dummy_d,
+                &trace.view,
+                &geo.view,
+                &history[read].accum.view,
+                &history[read].geo.view,
+                &dummy_d,
+            )
+        });
+        let blur_bg0: [wgpu::BindGroup; 2] = std::array::from_fn(|write| {
+            mk_bg(
+                &self.mask_uniforms[2],
+                &dummy_d,
+                &history[write].accum.view,
+                &geo.view,
+                &dummy_c,
+                &dummy_c,
+                &dummy_d,
+            )
+        });
+        let blur_bg1 = mk_bg(
+            &self.mask_uniforms[3],
+            &dummy_d,
+            &blur[0].view,
+            &geo.view,
+            &dummy_c,
+            &dummy_c,
+            &dummy_d,
+        );
+        self.bind_groups = std::array::from_fn(|i| {
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("shatter-mesh-bindgroup"),
+                layout: &self.mesh_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &self.frame_buffer,
+                            offset: 0,
+                            size: std::num::NonZeroU64::new(std::mem::size_of::<FrameUbo>() as u64),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: self.material_buffers[i].as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&self.env_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&self.env_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(&self.shadow_target.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::Sampler(&self.cmp_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: self.pieces_storage.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: wgpu::BindingResource::TextureView(&blur[1].view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: wgpu::BindingResource::TextureView(&geo.view),
+                    },
+                ],
+            })
+        });
+        self.mask = Some(MaskState {
+            trace,
+            geo,
+            history,
+            blur,
+            trace_bg,
+            temporal_bg,
+            blur_bg0,
+            blur_bg1,
+            history_index: 0,
+            history_valid: false,
+        });
+        self.prev_vp = IDENTITY4;
     }
 
     fn upload_materials(&self, ubos: [MatUbo; 5]) {
@@ -2254,7 +2750,7 @@ impl Gpu {
         let ssao = PostUbo {
             proj00: proj_f / aspect,
             proj11: proj_f,
-            ao_radius: 1.0,
+            ao_radius: 0.0,
             near: CAMERA_NEAR,
             far: CAMERA_FAR,
             ..Default::default()
@@ -2325,14 +2821,172 @@ impl Gpu {
         );
     }
 
-    fn render_frame(
+    fn write_mask_uniforms(
         &self,
+        view: &Mat4,
+        view_inverse: &Mat4,
+        shadow_matrix: &Mat4,
+        proj00: f32,
+        proj11: f32,
+        frame_no: u32,
+    ) {
+        let (Some(targets), Some(mask)) = (self.targets.as_ref(), self.mask.as_ref()) else {
+            return;
+        };
+        let (w, h) = (targets.width, targets.height);
+        let (hw, hh) = (w.div_ceil(2), h.div_ceil(2));
+        let base = MaskUbo {
+            view_inverse: *view_inverse,
+            prev_vp: self.prev_vp,
+            shadow_matrix: *shadow_matrix,
+            view: *view,
+            proj: [proj00, proj11, CAMERA_NEAR, CAMERA_FAR],
+            misc0: [frame_no as f32, 0.0, mask.history_valid as u32 as f32, 8.0],
+            // depthTolerance, normalThreshold, historyClamp, planeSigma (GIPass defaults)
+            misc1: [0.03, 0.8, 2.0, 0.01],
+            res: [w as f32, h as f32, hw as f32, hh as f32],
+            // normalPower, lightSize (tan(keySize)*0.8), shadowBias, shadowNormalBias.
+            // The bias is 0.06 rather than upstream's 0.02 (see module docs).
+            misc3: [16.0, studio::KEY_SIZE.tan() * 0.8, 0.0005, 0.06],
+        };
+        let write = |buf: &wgpu::Buffer, ubo: &MaskUbo| {
+            self.queue
+                .write_buffer(buf, 0, bytemuck::cast_slice(std::slice::from_ref(ubo)));
+        };
+        write(&self.mask_uniforms[0], &base);
+        write(&self.mask_uniforms[1], &base);
+        let mut blur0 = base;
+        blur0.misc0[1] = 1.0;
+        write(&self.mask_uniforms[2], &blur0);
+        let mut blur1 = base;
+        blur1.misc0[1] = 2.0;
+        write(&self.mask_uniforms[3], &blur1);
+    }
+
+    /// Every mesh draw of the burst, with the shadow/depth bind group
+    /// (single group, dummy mask) or the per-material groups for the main
+    /// pass. `vs_shadow`/`vs_depth` read only bindings 0 and 6.
+    fn draw_scene(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        p: &Placements,
+        built: &GpuBuffers,
+        subject: &Subject,
+        shadow_bg: bool,
+    ) {
+        let glow_chips = subject.shell.glow > 0.0;
+        let draw = |pass: &mut wgpu::RenderPass,
+                    vbo: &wgpu::Buffer,
+                    inst: &wgpu::Buffer,
+                    verts: u32,
+                    instances: u32,
+                    slot: u64,
+                    mat: usize| {
+            pass.set_vertex_buffer(0, vbo.slice(..));
+            pass.set_vertex_buffer(1, inst.slice(..));
+            if shadow_bg {
+                pass.set_bind_group(0, &self.shadow_bind_group, &[(slot * FRAME_SLOT) as u32]);
+            } else {
+                pass.set_bind_group(0, &self.bind_groups[mat], &[(slot * FRAME_SLOT) as u32]);
+            }
+            pass.draw(0..verts, 0..instances);
+        };
+        draw(
+            pass,
+            &built.piece_vbo,
+            &self.dummy_instance,
+            built.piece_count,
+            1,
+            SLOT_PIECES,
+            0,
+        );
+        if let Some(core) = &built.core_vbo {
+            draw(
+                pass,
+                core,
+                &self.dummy_instance,
+                built.core_count,
+                1,
+                SLOT_CORE,
+                3,
+            );
+        }
+        for i in 0..3 {
+            if !p.chunk_mats[i].is_empty() {
+                draw(
+                    pass,
+                    &built.chunk_vbos[i],
+                    &self.chunk_instances[i],
+                    chunk_vert_count(&built.chunk_vbos[i]),
+                    p.chunk_mats[i].len() as u32,
+                    SLOT_INSTANCED,
+                    2,
+                );
+            }
+            let chip_mat = if glow_chips { 0 } else { 1 };
+            if !p.chip_mats[i].is_empty() {
+                draw(
+                    pass,
+                    &built.chip_vbos[i],
+                    &self.chip_instances[i],
+                    chip_vert_count(i),
+                    p.chip_mats[i].len() as u32,
+                    SLOT_INSTANCED,
+                    chip_mat,
+                );
+            }
+            if !p.big_chip_mats[i].is_empty() {
+                draw(
+                    pass,
+                    &built.chip_vbos[i],
+                    &self.big_chip_instances[i],
+                    chip_vert_count(i),
+                    p.big_chip_mats[i].len() as u32,
+                    SLOT_INSTANCED,
+                    0,
+                );
+            }
+        }
+        if !p.drop_mats.is_empty() {
+            draw(
+                pass,
+                &built.drop_vbo,
+                &self.drop_instances,
+                DROP_VERTS,
+                p.drop_mats.len() as u32,
+                SLOT_INSTANCED,
+                4,
+            );
+        }
+        if !p.fleck_mats.is_empty() {
+            draw(
+                pass,
+                &built.sac_vbo,
+                &self.fleck_instances,
+                SAC_VERTS,
+                p.fleck_mats.len() as u32,
+                SLOT_INSTANCED,
+                2,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_frame(
+        &mut self,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         p: &Placements,
         aperture: f32,
         subject: &Subject,
         bg: V3,
+        view: &Mat4,
+        view_inverse: &Mat4,
+        view_proj: &Mat4,
+        shadow_matrix: &Mat4,
+        proj00: f32,
+        proj11: f32,
+        frame_no: u32,
     ) {
         let Some(targets) = self.targets.as_ref() else {
             return;
@@ -2340,7 +2994,6 @@ impl Gpu {
         let Some(built) = self.built.as_ref() else {
             return;
         };
-        let glow_chips = subject.shell.glow > 0.0;
 
         // --- shadow pass
         {
@@ -2360,96 +3013,101 @@ impl Gpu {
                 multiview_mask: None,
             });
             pass.set_pipeline(&self.shadow_pipeline);
-            let draw = |pass: &mut wgpu::RenderPass,
-                        vbo: &wgpu::Buffer,
-                        inst: &wgpu::Buffer,
-                        verts: u32,
-                        instances: u32,
-                        slot: u64,
-                        _mat: usize| {
-                pass.set_vertex_buffer(0, vbo.slice(..));
-                pass.set_vertex_buffer(1, inst.slice(..));
-                pass.set_bind_group(0, &self.shadow_bind_group, &[(slot * FRAME_SLOT) as u32]);
-                pass.draw(0..verts, 0..instances);
-            };
-            draw(
-                &mut pass,
-                &built.piece_vbo,
-                &self.dummy_instance,
-                built.piece_count,
-                1,
-                SLOT_PIECES,
-                0,
-            );
-            if let Some(core) = &built.core_vbo {
-                draw(
-                    &mut pass,
-                    core,
-                    &self.dummy_instance,
-                    built.core_count,
-                    1,
-                    SLOT_CORE,
-                    3,
-                );
+            self.draw_scene(&mut pass, p, built, subject, true);
+        }
+
+        // --- depth prepass (feeds the shadow mask trace)
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shatter-depth"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &targets.depth.view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.depth_pipeline);
+            self.draw_scene(&mut pass, p, built, subject, true);
+        }
+
+        // --- shadow mask: trace -> temporal -> blur x2 (ShadowMaskPass)
+        let write_idx = self.mask.as_ref().map_or(1, |m| 1 - m.history_index);
+        if let Some(mask) = self.mask.as_ref() {
+            self.write_mask_uniforms(view, view_inverse, shadow_matrix, proj00, proj11, frame_no);
+            // Trace (writes trace + geo).
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("shatter-mask-trace"),
+                    color_attachments: &[
+                        Some(fullscreen_attachment(&mask.trace.view)),
+                        Some(fullscreen_attachment(&mask.geo.view)),
+                    ],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.mask_pipelines.trace);
+                pass.set_bind_group(0, &mask.trace_bg, &[]);
+                pass.draw(0..3, 0..1);
             }
-            for i in 0..3 {
-                if !p.chunk_mats[i].is_empty() {
-                    draw(
-                        &mut pass,
-                        &built.chunk_vbos[i],
-                        &self.chunk_instances[i],
-                        chunk_vert_count(&built.chunk_vbos[i]),
-                        p.chunk_mats[i].len() as u32,
-                        SLOT_INSTANCED,
-                        2,
-                    );
-                }
-                if !p.chip_mats[i].is_empty() {
-                    draw(
-                        &mut pass,
-                        &built.chip_vbos[i],
-                        &self.chip_instances[i],
-                        chip_vert_count(i),
-                        p.chip_mats[i].len() as u32,
-                        SLOT_INSTANCED,
-                        1,
-                    );
-                }
-                if !p.big_chip_mats[i].is_empty() {
-                    draw(
-                        &mut pass,
-                        &built.chip_vbos[i],
-                        &self.big_chip_instances[i],
-                        chip_vert_count(i),
-                        p.big_chip_mats[i].len() as u32,
-                        SLOT_INSTANCED,
-                        0,
-                    );
-                }
+            // Temporal accumulation into history[write].
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("shatter-mask-temporal"),
+                    color_attachments: &[
+                        Some(fullscreen_attachment(&mask.history[write_idx].accum.view)),
+                        Some(fullscreen_attachment(&mask.history[write_idx].geo.view)),
+                    ],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.mask_pipelines.temporal);
+                pass.set_bind_group(0, &mask.temporal_bg[write_idx], &[]);
+                pass.draw(0..3, 0..1);
             }
-            if !p.drop_mats.is_empty() {
-                draw(
-                    &mut pass,
-                    &built.drop_vbo,
-                    &self.drop_instances,
-                    DROP_VERTS,
-                    p.drop_mats.len() as u32,
-                    SLOT_INSTANCED,
-                    4,
-                );
+            // A-trous blur: pass 0 (step 1) then pass 1 (step 2).
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("shatter-mask-blur0"),
+                    color_attachments: &[Some(fullscreen_attachment(&mask.blur[0].view))],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.mask_pipelines.blur);
+                pass.set_bind_group(0, &mask.blur_bg0[write_idx], &[]);
+                pass.draw(0..3, 0..1);
             }
-            if !p.fleck_mats.is_empty() {
-                draw(
-                    &mut pass,
-                    &built.sac_vbo,
-                    &self.fleck_instances,
-                    SAC_VERTS,
-                    p.fleck_mats.len() as u32,
-                    SLOT_INSTANCED,
-                    2,
-                );
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("shatter-mask-blur1"),
+                    color_attachments: &[Some(fullscreen_attachment(&mask.blur[1].view))],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.mask_pipelines.blur);
+                pass.set_bind_group(0, &mask.blur_bg1, &[]);
+                pass.draw(0..3, 0..1);
             }
         }
+        if let Some(mask) = self.mask.as_mut() {
+            mask.history_index = write_idx;
+            mask.history_valid = true;
+        }
+        self.prev_vp = *view_proj;
 
         // --- main HDR pass
         {
@@ -2472,7 +3130,9 @@ impl Gpu {
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &targets.depth.view,
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
+                        // Depth prepass already filled this; the main pass
+                        // re-renders the same geometry against it.
+                        load: wgpu::LoadOp::Load,
                         store: wgpu::StoreOp::Store,
                     }),
                     stencil_ops: None,
@@ -2482,99 +3142,10 @@ impl Gpu {
                 multiview_mask: None,
             });
             pass.set_pipeline(&self.mesh_pipeline);
-            let draw = |pass: &mut wgpu::RenderPass,
-                        vbo: &wgpu::Buffer,
-                        inst: &wgpu::Buffer,
-                        verts: u32,
-                        instances: u32,
-                        slot: u64,
-                        mat: usize| {
-                pass.set_vertex_buffer(0, vbo.slice(..));
-                pass.set_vertex_buffer(1, inst.slice(..));
-                pass.set_bind_group(0, &self.bind_groups[mat], &[(slot * FRAME_SLOT) as u32]);
-                pass.draw(0..verts, 0..instances);
-            };
-            draw(
-                &mut pass,
-                &built.piece_vbo,
-                &self.dummy_instance,
-                built.piece_count,
-                1,
-                SLOT_PIECES,
-                0,
-            );
-            if let Some(core) = &built.core_vbo {
-                draw(
-                    &mut pass,
-                    core,
-                    &self.dummy_instance,
-                    built.core_count,
-                    1,
-                    SLOT_CORE,
-                    3,
-                );
-            }
-            for i in 0..3 {
-                if !p.chunk_mats[i].is_empty() {
-                    draw(
-                        &mut pass,
-                        &built.chunk_vbos[i],
-                        &self.chunk_instances[i],
-                        chunk_vert_count(&built.chunk_vbos[i]),
-                        p.chunk_mats[i].len() as u32,
-                        SLOT_INSTANCED,
-                        2,
-                    );
-                }
-                let chip_mat = if glow_chips { 0 } else { 1 };
-                if !p.chip_mats[i].is_empty() {
-                    draw(
-                        &mut pass,
-                        &built.chip_vbos[i],
-                        &self.chip_instances[i],
-                        chip_vert_count(i),
-                        p.chip_mats[i].len() as u32,
-                        SLOT_INSTANCED,
-                        chip_mat,
-                    );
-                }
-                if !p.big_chip_mats[i].is_empty() {
-                    draw(
-                        &mut pass,
-                        &built.chip_vbos[i],
-                        &self.big_chip_instances[i],
-                        chip_vert_count(i),
-                        p.big_chip_mats[i].len() as u32,
-                        SLOT_INSTANCED,
-                        0,
-                    );
-                }
-            }
-            if !p.drop_mats.is_empty() {
-                draw(
-                    &mut pass,
-                    &built.drop_vbo,
-                    &self.drop_instances,
-                    DROP_VERTS,
-                    p.drop_mats.len() as u32,
-                    SLOT_INSTANCED,
-                    4,
-                );
-            }
-            if !p.fleck_mats.is_empty() {
-                draw(
-                    &mut pass,
-                    &built.sac_vbo,
-                    &self.fleck_instances,
-                    SAC_VERTS,
-                    p.fleck_mats.len() as u32,
-                    SLOT_INSTANCED,
-                    2,
-                );
-            }
+            self.draw_scene(&mut pass, p, built, subject, false);
         }
 
-        // --- AO (horizon SSAO standing in for the temporal GTAO)
+        // --- AO (bent-cone SAO standing in for the temporal GTAO)
         {
             let bg = self.post_bindgroup(
                 &self.ssao_buffer,
@@ -2764,6 +3335,7 @@ mod tests {
     fn mesh_and_post_wgsl_validate() {
         wgsl_ok(include_str!("mesh.wgsl")).expect("mesh.wgsl must validate");
         wgsl_ok(include_str!("post.wgsl")).expect("post.wgsl must validate");
+        wgsl_ok(include_str!("mask.wgsl")).expect("mask.wgsl must validate");
     }
 
     #[test]
@@ -2970,6 +3542,38 @@ mod tests {
         let gz = g[2] / g[3];
         assert!((-1.0..=1.0).contains(&gz), "gl depth {gz}");
         assert!((gz * 0.5 + 0.5 - z).abs() < 1e-5, "z agreement {gz} vs {z}");
+    }
+
+    #[test]
+    fn shadow_coords_sanity() {
+        // The shadow camera must agree with the key light direction: a
+        // point moved toward the light projects to (nearly) the same shadow
+        // uv at a smaller depth, in both the wgpu and GL-style matrices.
+        let (vp, gm) = shadow_camera([0.0, 0.0, 0.0], 2.18);
+        let light = studio::KEY_DIRECTION;
+        let p = [-0.5f32, -0.5, 0.7];
+        let toward = add(p, scale(light, 0.5));
+        let away = sub(p, scale(light, 0.5));
+        let proj = |m: &Mat4, pt: V3| {
+            let c = crate::point10::scenes::cube_mesh::transform_point(m, pt);
+            (c[0] / c[3], c[1] / c[3], c[2] / c[3])
+        };
+        for (label, m) in [("wgpu", &vp), ("gl", &gm)] {
+            let (x0, y0, z0) = proj(m, p);
+            let (x1, y1, z1) = proj(m, toward);
+            let (x2, y2, z2) = proj(m, away);
+            eprintln!(
+                "{label}: p=({x0:.3},{y0:.3},{z0:.3}) toward=({x1:.3},{y1:.3},{z1:.3}) away=({x2:.3},{y2:.3},{z2:.3})"
+            );
+            assert!(
+                (x0 - x1).abs() < 0.02 && (y0 - y1).abs() < 0.02,
+                "{label}: moving toward the light must keep shadow uv"
+            );
+            assert!(
+                z1 < z0 && z0 < z2,
+                "{label}: depth must decrease toward the light"
+            );
+        }
     }
 
     #[test]

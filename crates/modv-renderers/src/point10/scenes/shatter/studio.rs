@@ -268,9 +268,10 @@ impl Studio {
                 let mut irradiance = [0.0; 3];
                 let panels: [(&Panel, [f32; 3]); 2] = [(&key, tint), (&fill, fill_tint)];
                 for (panel, colour) in panels {
-                    if !with_key && std::ptr::eq(panel, &key) {
-                        continue;
-                    }
+                    // Both panel lights always light the cyc: upstream's SH
+                    // bake hides only the key *mesh* (`key.mesh.visible =
+                    // false`); its SpotLight still lights the cyc. Only the
+                    // key panel's own radiance (below) is withheld.
                     let light = [
                         panel.direction[0] * KEY_DISTANCE,
                         panel.direction[1] * KEY_DISTANCE,

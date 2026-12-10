@@ -3,8 +3,10 @@
 // `modules/pipeline/PipelineMaterial.js` + `shaders/pipeline/brdf.js`:
 // direct key light (GGX + Charlie sheen + thin-sheet transmission), SH
 // irradiance from the baked studio (key removed), prefiltered-cube specular
-// (split-sum fit), and the noise-free fixed-radius PCF shadow
-// (`getShadowFixed`) standing in for the denoised shadow mask + PCSS chain.
+// (split-sum fit), the half-res temporal shadow mask (`mask.wgsl`,
+// ported from ShadowMaskPass) sampled with the giUpsample weights and the
+// per-pixel `getShadow` PCSS fallback, plus the noise-free
+// `getShadowFixed` for the transmission back term.
 // `vObjectPosition` is the pre-instance position, exactly as upstream.
 
 struct Frame {
@@ -15,7 +17,7 @@ struct Frame {
     light_dir: vec4<f32>,
     light_color: vec4<f32>,
     sh: array<vec4<f32>, 9>,
-    misc: vec4<f32>, // x: mode (0 instanced, 1 pieces, 2 identity), y: envMaxLod
+    misc: vec4<f32>, // x: mode (0 instanced, 1 pieces, 2 identity), y: envMaxLod, z: frame counter
 };
 struct Mat {
     outer_color: vec4<f32>,
@@ -39,6 +41,8 @@ struct Mat {
 @group(0) @binding(4) var shadow_map: texture_depth_2d;
 @group(0) @binding(5) var shadow_cmp: sampler_comparison;
 @group(0) @binding(6) var<storage, read> pieces: array<mat4x4<f32>>;
+@group(0) @binding(7) var shadow_mask: texture_2d<f32>;
+@group(0) @binding(8) var shadow_geo: texture_2d<f32>;
 
 struct VsIn {
     @location(0) pos: vec3<f32>,
@@ -104,6 +108,14 @@ fn vs_shadow(input: VsIn) -> @builtin(position) vec4<f32> {
     let m = model_matrix(input);
     let world = m * vec4<f32>(input.pos, 1.0);
     return frame.shadow_vp * world;
+}
+
+// Depth prepass for the shadow mask trace (upstream's depth prepass).
+@vertex
+fn vs_depth(input: VsIn) -> @builtin(position) vec4<f32> {
+    let m = model_matrix(input);
+    let world = m * vec4<f32>(input.pos, 1.0);
+    return frame.view_proj * world;
 }
 
 // ---------------------------------------------------------------- noise GLSL
@@ -454,10 +466,24 @@ fn eval_sh(n: vec3<f32>) -> vec3<f32> {
 
 // ------------------------------------------------- shadow (getShadowFixed)
 
-fn shadow_vogel(i: i32, n: i32) -> vec2<f32> {
-    let r = sqrt((f32(i) + 0.5) / f32(n));
-    let a = f32(i) * 2.399963229728653;
+fn shadow_vogel(i: i32, n: i32, phi: f32, jitter: f32) -> vec2<f32> {
+    let r = sqrt((f32(i) + jitter) / f32(n));
+    let a = f32(i) * 2.399963229728653 + phi;
     return r * vec2<f32>(cos(a), sin(a));
+}
+
+fn shadow_noise(p: vec2<f32>) -> vec2<f32> {
+    // Screen-space hash pair (upstream rotates the kernel by this per pixel;
+    // ours is static per pixel instead of rotating by frame, since there is
+    // no temporal denoise accumulation).
+    let h1 = fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+    let h2 = fract(52.9829189 * fract(dot(p + vec2<f32>(17.31, 9.77), vec2<f32>(0.06711056, 0.00583715))));
+    return vec2<f32>(h1, h2);
+}
+
+fn shadow_raw_depth(uv: vec2<f32>) -> f32 {
+    let c = clamp(vec2<i32>(uv * 2048.0), vec2<i32>(0), vec2<i32>(2047));
+    return textureLoad(shadow_map, c, 0u);
 }
 
 fn shadow_plane_gradient(n: vec3<f32>, ndl: f32, world_per_uv: f32, world_per_depth: f32) -> vec2<f32> {
@@ -494,16 +520,186 @@ fn get_shadow_fixed(world_pos: vec3<f32>, world_normal: vec3<f32>, radius_texels
     let radius = radius_texels / map_size;
     var lit = 0.0;
     for (var i = 0; i < 12; i++) {
-        let o = shadow_vogel(i, 12) * radius;
+        let o = shadow_vogel(i, 12, 0.0, 0.5) * radius;
         lit += textureSampleCompare(shadow_map, shadow_cmp, c.xy + o, shadow_ref(z_r, grad, o, 1.0 / map_size));
     }
     return mix(1.0, lit / 12.0, fade * smoothstep(0.0, 0.12, ndl));
+}
+
+// PCSS-style direct shadow (`shadow.js getShadow` without the temporal
+// denoised mask): blocker search, penumbra from the blocker depth gap and
+// the softbox size (tan(0.45) * 0.8 from the studio bake), PCF taps. The
+// kernel rotation is static per pixel (see shadow_noise).
+fn get_shadow(world_pos: vec3<f32>, world_normal: vec3<f32>, frag_xy: vec2<f32>) -> f32 {
+    let m = frame.shadow_matrix;
+    let row0 = vec3<f32>(m[0][0], m[1][0], m[2][0]);
+    let row2 = vec3<f32>(m[0][2], m[1][2], m[2][2]);
+    let l_dir = -normalize(row2);
+    let world_per_uv = 2.0 / length(row0);
+    let world_per_depth = 2.0 / length(row2);
+    let n = normalize(world_normal);
+    let ndl = dot(n, l_dir);
+    if (ndl <= 0.0) { return 1.0; }
+    let map_size = 2048.0;
+    let texel_world = world_per_uv / map_size;
+    // 0.06 rather than upstream's shadowNormalBias 0.02: see mod.rs (the
+    // missing GI bounce would otherwise leave a hard grazing wedge).
+    let offset = n * (0.06 + texel_world * (1.5 + 3.0 * (1.0 - ndl)));
+    let sc = m * vec4<f32>(world_pos + offset, 1.0);
+    var c = sc.xyz / sc.w * 0.5 + 0.5;
+    let edge = min(c.xy, 1.0 - c.xy);
+    let fade = smoothstep(0.0, 0.02, min(edge.x, edge.y)) * step(0.0, c.z);
+    if (fade <= 0.0) { return 1.0; }
+    let z_r = min(c.z, 1.0);
+    let grad = shadow_plane_gradient(n, ndl, world_per_uv, world_per_depth);
+    // Rotating by frame: successive frames sample different taps, so the
+    // eye/display averages the PCF grain (upstream denoises temporally).
+    let noise = shadow_noise(frag_xy + vec2<f32>(frame.misc.z * 17.31, frame.misc.z * 9.77));
+    let phi = noise.x * 6.283185307179586;
+    let texel = 1.0 / map_size;
+    let light_size = 0.386; // tan(keySize 0.45) * 0.8, from the studio bake
+    let search_radius = clamp(light_size * c.z * world_per_depth / world_per_uv, texel, 0.12);
+    let d_c = shadow_raw_depth(c.xy);
+    var blockers = select(0.0, 1.0, d_c < shadow_ref(z_r, grad, vec2<f32>(0.0), texel));
+    var blocker_sum = d_c * blockers;
+    for (var i = 0; i < 24; i++) {
+        var o = shadow_vogel(i, 24, phi, noise.y);
+        o *= length(o) * search_radius;
+        let d = shadow_raw_depth(c.xy + o);
+        if (d < shadow_ref(z_r, grad, o, texel)) {
+            blocker_sum += d;
+            blockers += 1.0;
+        }
+    }
+    if (blockers == 0.0) { return 1.0; }
+    let z_b = blocker_sum / blockers;
+    let penumbra = (c.z - z_b) * world_per_depth * light_size / world_per_uv;
+    // A small floor keeps the contact terminator from going knife-edge
+    // (upstream's temporal mask denoise provides the equivalent smoothing).
+    let radius = clamp(max(penumbra, 0.015), texel, 0.12);
+    var lit = 0.0;
+    for (var i = 0; i < 48; i++) {
+        let o = shadow_vogel(i, 48, phi, noise.y) * radius;
+        lit += textureSampleCompare(shadow_map, shadow_cmp, c.xy + o, shadow_ref(z_r, grad, o, texel));
+    }
+    let result = mix(1.0, lit / 48.0, fade);
+    let self_shadow = 1.0 - smoothstep(2.0, 6.0, (c.z - z_b) * world_per_depth / texel_world);
+    return mix(1.0, result, mix(1.0, smoothstep(0.0, 0.12, ndl), self_shadow));
+}
+
+// ------------------------------------------- shadow mask upsample (gi.js)
+
+fn gi_oct_decode(e_in: vec2<f32>) -> vec3<f32> {
+    var e = e_in;
+    var n = vec3<f32>(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    let t = max(-n.z, 0.0);
+    n.x += select(-t, t, e.x >= 0.0);
+    n.y += select(-t, t, e.y >= 0.0);
+    return normalize(n);
+}
+
+fn gi_unpack_normal(v: f32) -> vec3<f32> {
+    let a = floor(v / 4096.0);
+    return gi_oct_decode(vec2<f32>(a, v - a * 4096.0) / 4095.0 * 2.0 - 1.0);
+}
+
+fn gi_linear_depth(d: f32) -> f32 {
+    // Camera near/far set in 2/main.js (0.2 / 60).
+    return 0.2 * 60.0 / (60.0 - d * (60.0 - 0.2));
+}
+
+struct GiU {
+    t0: vec2<i32>,
+    t1: vec2<i32>,
+    t2: vec2<i32>,
+    t3: vec2<i32>,
+    w: vec4<f32>,
+    match_: f32,
+}
+
+// giUpsampleWeights from gi.js, against the half-res geo target (binding 8):
+// bilinear over the four texels around this pixel, weighted by depth and
+// normal similarity; when none match, the best texel of the 3x3.
+fn gi_upsample_weights(world_normal: vec3<f32>, frag_z: f32, frag_xy: vec2<f32>) -> GiU {
+    var u: GiU;
+    u.match_ = 1.0;
+    let hs = vec2<i32>(textureDimensions(shadow_geo));
+    let z = gi_linear_depth(frag_z);
+    let z_tol = 0.02 * z + 2.0 * fwidth(z);
+    let use_n = dot(world_normal, world_normal) > 0.0;
+    let n = select(vec3<f32>(0.0), normalize(world_normal), use_n);
+    let f = (frag_xy - 0.5) * 0.5;
+    let b = vec2<i32>(floor(f));
+    let fr = f - vec2<f32>(b);
+    var ts = array<vec2<i32>, 4>(
+        clamp(b, vec2<i32>(0), hs - vec2<i32>(1)),
+        clamp(b + vec2<i32>(1, 0), vec2<i32>(0), hs - vec2<i32>(1)),
+        clamp(b + vec2<i32>(0, 1), vec2<i32>(0), hs - vec2<i32>(1)),
+        clamp(b + vec2<i32>(1, 1), vec2<i32>(0), hs - vec2<i32>(1)),
+    );
+    var ws = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
+    for (var i = 0; i < 4; i++) {
+        let o = vec2<i32>(i & 1, i >> 1);
+        let g = textureLoad(shadow_geo, ts[i], 0);
+        let dz = abs(g.x - z) / z_tol;
+        let wn = select(1.0, pow(max(dot(n, gi_unpack_normal(g.y)), 0.0), 8.0), use_n);
+        let bw = mix(vec2<f32>(1.0) - fr, fr, vec2<f32>(f32(o.x), f32(o.y)));
+        ws[i] = bw.x * bw.y * exp(-dz) * wn;
+    }
+    u.t0 = ts[0];
+    u.t1 = ts[1];
+    u.t2 = ts[2];
+    u.t3 = ts[3];
+    u.w = vec4<f32>(ws[0], ws[1], ws[2], ws[3]);
+    let wsum = ws[0] + ws[1] + ws[2] + ws[3];
+    if (wsum > 0.02) {
+        u.w /= wsum;
+    } else {
+        var best_w = 0.0;
+        var best = u.t0;
+        let c = vec2<i32>(round(f));
+        for (var yy = -1; yy <= 1; yy++) {
+            for (var xx = -1; xx <= 1; xx++) {
+                let t = clamp(c + vec2<i32>(xx, yy), vec2<i32>(0), hs - vec2<i32>(1));
+                let g = textureLoad(shadow_geo, t, 0);
+                let dz = abs(g.x - z) / z_tol;
+                let wn = select(1.0, pow(max(dot(n, gi_unpack_normal(g.y)), 0.0), 8.0), use_n);
+                let w = exp(-dz) * (0.05 + wn);
+                if (w > best_w) {
+                    best_w = w;
+                    best = t;
+                }
+            }
+        }
+        u.t0 = best;
+        u.t1 = best;
+        u.t2 = best;
+        u.t3 = best;
+        u.w = vec4<f32>(select(0.0, 1.0, best_w > 0.0), 0.0, 0.0, 0.0);
+        u.match_ = best_w;
+    }
+    return u;
+}
+
+fn gi_upsample_apply(u: GiU) -> vec4<f32> {
+    var r = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    if (u.w.y + u.w.z + u.w.w > 0.0) {
+        r = textureLoad(shadow_mask, u.t0, 0) * u.w.x
+            + textureLoad(shadow_mask, u.t1, 0) * u.w.y
+            + textureLoad(shadow_mask, u.t2, 0) * u.w.z
+            + textureLoad(shadow_mask, u.t3, 0) * u.w.w;
+    } else if (u.w.x > 0.0) {
+        r = textureLoad(shadow_mask, u.t0, 0);
+    }
+    return r;
 }
 
 // ---------------------------------------------------------------------- main
 
 @fragment
 fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
+    // input.clip is the fragment position in the fragment shader.
+    let frag_coord = input.clip;
     world_pos_ofs = input.world_pos;
     let n_geo = normalize(input.world_normal);
     var s: Surface;
@@ -543,7 +739,14 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     let ndl = clamp(dot(n, l_dir), 0.0, 1.0) * smoothstep(-0.2, 0.0, dot(n_geo, l_dir));
     let ndh = clamp(dot(n, h), 0.0, 1.0);
     let vdh = clamp(dot(v, h), 0.0, 1.0);
-    let shadow = get_shadow_fixed(p_world, n_geo, 3.0);
+    // Denoised half-res shadow mask (temporal + blur), with the per-pixel
+    // PCSS fallback where the mask has no matching texel (upstream:
+    // maskMatch < 0.05 -> getShadow).
+    let gi_u = gi_upsample_weights(n_geo, input.clip.z, frag_coord.xy);
+    var shadow = gi_upsample_apply(gi_u).a;
+    if (gi_u.match_ < 0.05) {
+        shadow = get_shadow(p_world, n_geo, frag_coord.xy);
+    }
     let e = frame.light_color.xyz * ndl * shadow;
     let direct_specular = e * f_schlick(vdh, f0) * d_ggx(ndh, alpha) * v_smith(alpha, ndv, ndl);
     let direct_diffuse = e * diffuse_color * INV_PI;

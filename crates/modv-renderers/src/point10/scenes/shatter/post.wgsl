@@ -115,11 +115,12 @@ fn fs_dof(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 
 // ------------------------------------------------------------------------ ao
 
-// Horizon-based screen-space AO standing in for the pipeline's temporal
-// GTAO (`gi.a`, with `aoMin = 0.2` set in `2/main.js` and `aoPower = 1`):
-// eight tangent directions, five steps each, occluders above the horizon
-// darken. Applied to the whole HDR colour (upstream applies it mainly to
-// the indirect terms, with direct light already shadowed here).
+// Bent-cone screen-space AO (McGuire-style SAO) standing in for the
+// pipeline's temporal GTAO (`gi.a`, with `aoMin = 0.2` set in `2/main.js`
+// and `aoPower = 1`): twelve hemisphere samples around the normal with a
+// smooth range check, which is ring-free where a horizon march contours.
+// Applied to the whole HDR colour (upstream applies it mainly to the
+// indirect terms, with direct light already shadowed here).
 fn ao_view_pos(uv: vec2<f32>, d: f32) -> vec3<f32> {
     let z = linear_depth(d);
     let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
@@ -140,8 +141,15 @@ fn fs_ssao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let p = ao_view_pos(uv, d0);
     let px = clamp(coord + vec2<i32>(1, 0), vec2<i32>(0), dims_i - vec2<i32>(1));
     let py = clamp(coord + vec2<i32>(0, 1), vec2<i32>(0), dims_i - vec2<i32>(1));
-    let dx = ao_view_pos(vec2<f32>(px) / dims, textureLoad(t_depth, px, 0u)) - p;
-    let dy = ao_view_pos(vec2<f32>(py) / dims, textureLoad(t_depth, py, 0u)) - p;
+    let depth_x = textureLoad(t_depth, px, 0u);
+    let depth_y = textureLoad(t_depth, py, 0u);
+    // At silhouettes the depth neighbours are background; the reconstructed
+    // normal would be garbage, so leave those pixels unoccluded.
+    if (depth_x >= 1.0 || depth_y >= 1.0) {
+        return vec4<f32>(color, 1.0);
+    }
+    let dx = ao_view_pos(vec2<f32>(px) / dims, depth_x) - p;
+    let dy = ao_view_pos(vec2<f32>(py) / dims, depth_y) - p;
     var n = cross(dy, dx);
     if (length(n) < 1e-8) {
         return vec4<f32>(color, 1.0);
@@ -149,33 +157,40 @@ fn fs_ssao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     n = normalize(n);
     if (n.z < 0.0) { n = -n; }
     // Tangent basis (view space, camera looks down -z, so n.z >= 0 here).
-    let tangent = normalize(vec3<f32>(-n.y, n.x, 0.0) + vec3<f32>(1e-4));
+    // Pick an axis that is never near-parallel to n (the naive
+    // (-n.y, n.x, 0) degenerates for camera-facing normals).
+    let up_ref = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(n.y) < 0.9);
+    let tangent = normalize(cross(up_ref, n));
     let bitangent = cross(n, tangent);
-    var visibility = 0.0;
-    let slices = 8;
-    let steps = 5;
-    for (var s = 0; s < slices; s++) {
-        let a = f32(s) * 6.2831853 / f32(slices);
-        let dir = tangent * cos(a) + bitangent * sin(a);
-        var horizon = 0.0;
-        for (var k = 1; k <= steps; k++) {
-            let t = post_u.ao_radius * f32(k) / f32(steps);
-            let sp = p + dir * t;
-            // Project the sample point back to texture space.
-            let ndc = vec2<f32>(sp.x * post_u.proj00 / (-sp.z), sp.y * post_u.proj11 / (-sp.z));
-            let suv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-            if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) { continue; }
-            let scoord = clamp(vec2<i32>(suv * dims), vec2<i32>(0), dims_i - vec2<i32>(1));
-            // Elevation of the sampled surface above this pixel's tangent
-            // plane, seen from p along dir.
-            let sv = ao_view_pos(suv, textureLoad(t_depth, scoord, 0u)) - p;
-            let hd = max(dot(sv, dir), 1e-4);
-            let height = dot(sv, n);
-            horizon = max(horizon, atan2(height, hd));
-        }
-        visibility += cos(clamp(horizon, 0.0, 1.5707963));
+    // Hemisphere samples (golden-angle disc, rotated per pixel by a hash so
+    // the sampling pattern dithers instead of ringing).
+    let rotation = fract(52.9829189 * fract(dot(frag.xy, vec2<f32>(0.06711056, 0.00583715)))) * 6.2831853;
+    let p_depth = -p.z;
+    var occlusion = 0.0;
+    let samples = 12;
+    for (var k = 0; k < samples; k++) {
+        let r_frac = sqrt((f32(k) + 0.5) / f32(samples));
+        let a = f32(k) * 2.399963229728653 + rotation;
+        let dir = tangent * (cos(a) * r_frac)
+            + bitangent * (sin(a) * r_frac)
+            + n * sqrt(max(1.0 - r_frac * r_frac, 0.0));
+        let sp = p + dir * post_u.ao_radius;
+        if (sp.z >= -0.01) { continue; }
+        let ndc = vec2<f32>(sp.x * post_u.proj00 / (-sp.z), sp.y * post_u.proj11 / (-sp.z));
+        let suv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) { continue; }
+        let scoord = clamp(vec2<i32>(suv * dims), vec2<i32>(0), dims_i - vec2<i32>(1));
+        let surf_depth = linear_depth(textureLoad(t_depth, scoord, 0u));
+        // Occluded when the surface at the sample's screen position is in
+        // front of the sample point; the range check fades occluders whose
+        // depth differs from this pixel's by more than the AO radius.
+        let diff = (-sp.z) - surf_depth;
+        let occ = smoothstep(0.0, post_u.ao_radius * 0.15, diff + 0.01);
+        let range_check = smoothstep(0.0, 1.0, post_u.ao_radius / max(abs(p_depth - surf_depth), 1e-4));
+        // smoothstep(0,1,x) caps at 1; values above 1 mean "near in depth".
+        occlusion += occ * min(range_check * 1.0, 1.0);
     }
-    var ao = visibility / f32(slices);
+    var ao = 1.0 - occlusion / f32(samples);
     ao = clamp(ao, 0.2, 1.0);
     return vec4<f32>(color * ao, 1.0);
 }
