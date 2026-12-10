@@ -28,16 +28,41 @@ use crate::headless::{HeadlessTarget, read_back_rgba8};
 
 const SIZE: u32 = 64;
 
-fn try_engine() -> Option<Engine> {
-    match Engine::new(&EngineConfig {
-        force_fallback_adapter: true,
-    }) {
-        Ok(engine) => Some(engine),
-        Err(error) => {
-            eprintln!("skipping headless pixel test: no adapter ({error})");
-            None
+/// The one fallback engine for this test binary, created on first use.
+///
+/// Creating a fresh `wgpu::Instance` per test is a known lavapipe crash
+/// source when `cargo test` runs tests in parallel threads, so every GPU
+/// test in this crate shares this engine — the same pattern `modv-app`'s
+/// `gpu_test` and `modv-renderers`' `test_gpu` use. The engine is leaked:
+/// the process exits with it.
+static SHARED_ENGINE: std::sync::OnceLock<Option<&'static Engine>> = std::sync::OnceLock::new();
+
+pub(crate) fn try_engine() -> Option<&'static Engine> {
+    *SHARED_ENGINE.get_or_init(|| {
+        match Engine::new(&EngineConfig {
+            force_fallback_adapter: true,
+        }) {
+            Ok(engine) => Some(Box::leak(Box::new(engine))),
+            Err(error) => {
+                eprintln!("skipping headless pixel test: no adapter ({error})");
+                None
+            }
         }
-    }
+    })
+}
+
+#[test]
+fn gpu_tests_share_one_engine() {
+    let Some(first) = try_engine() else {
+        eprintln!("skipping: no GPU adapter in this environment");
+        return;
+    };
+    let second = try_engine().expect("the shared engine stays available");
+    assert!(
+        std::ptr::eq(first, second),
+        "each try_engine() call created its own engine; parallel tests would \
+         hand lavapipe concurrent Instance creation"
+    );
 }
 
 /// Create a solid texture filled with `rgba` (premultiplied, as the
@@ -155,8 +180,8 @@ fn row_fade_half_progress_blends() {
         return;
     };
     let mut surfaces = TextureSurfaces::new();
-    insert_surfaces(&engine, &mut surfaces, &[("from", RED), ("to", GREEN)]);
-    let fade = scratch_texture(&engine);
+    insert_surfaces(engine, &mut surfaces, &[("from", RED), ("to", GREEN)]);
+    let fade = scratch_texture(engine);
     surfaces.insert(id("fade"), fade.clone());
 
     let graph = FrameGraph {
@@ -174,7 +199,7 @@ fn row_fade_half_progress_blends() {
         .execute(&graph, &mut surfaces)
         .expect("row fade must execute");
 
-    let pixels = read_pixels(&engine, &fade);
+    let pixels = read_pixels(engine, &fade);
     assert_pixels_close(&pixels, [64, 128, 0, 191], 1, "row fade at progress 0.5");
 }
 
@@ -219,7 +244,7 @@ fn composite_modes_pixel_math() {
 
     for &(mode, expected) in cases {
         let mut surfaces = TextureSurfaces::new();
-        insert_surfaces(&engine, &mut surfaces, &[("src", RED), ("dst", BLUE)]);
+        insert_surfaces(engine, &mut surfaces, &[("src", RED), ("dst", BLUE)]);
         let graph = FrameGraph {
             nodes: vec![PassNode::Composite {
                 source: id("src"),
@@ -236,7 +261,7 @@ fn composite_modes_pixel_math() {
         let dst = surfaces
             .get(&id("dst"))
             .expect("dst surface stays registered");
-        let pixels = read_pixels(&engine, dst);
+        let pixels = read_pixels(engine, dst);
         assert_pixels_close(&pixels, expected, 2, mode.name());
     }
 }
@@ -252,7 +277,7 @@ fn normal_source_over_alpha() {
     };
     for blend in [BlendMode::Normal, BlendMode::SourceOver] {
         let mut surfaces = TextureSurfaces::new();
-        insert_surfaces(&engine, &mut surfaces, &[("src", RED), ("dst", BLUE)]);
+        insert_surfaces(engine, &mut surfaces, &[("src", RED), ("dst", BLUE)]);
         let graph = FrameGraph {
             nodes: vec![PassNode::Composite {
                 source: id("src"),
@@ -269,7 +294,7 @@ fn normal_source_over_alpha() {
         let dst = surfaces
             .get(&id("dst"))
             .expect("dst surface stays registered");
-        let pixels = read_pixels(&engine, dst);
+        let pixels = read_pixels(engine, dst);
         assert_pixels_close(&pixels, [128, 0, 128, 255], 1, blend.name());
     }
 }
@@ -284,7 +309,7 @@ fn normal_composite_avoids_the_full_frame_scratch() {
     };
     for blend in [BlendMode::Normal, BlendMode::SourceOver] {
         let mut surfaces = TextureSurfaces::new();
-        insert_surfaces(&engine, &mut surfaces, &[("src", RED), ("dst", BLUE)]);
+        insert_surfaces(engine, &mut surfaces, &[("src", RED), ("dst", BLUE)]);
         let graph = FrameGraph {
             nodes: vec![PassNode::Composite {
                 source: id("src"),
@@ -302,7 +327,7 @@ fn normal_composite_avoids_the_full_frame_scratch() {
         let dst = surfaces
             .get(&id("dst"))
             .expect("dst surface stays registered");
-        let pixels = read_pixels(&engine, dst);
+        let pixels = read_pixels(engine, dst);
         assert_pixels_close(&pixels, [128, 0, 128, 255], 1, blend.name());
         assert_eq!(
             executor.scratch_acquisitions(),
@@ -321,7 +346,7 @@ fn non_separable_composite_still_uses_the_scratch() {
         return;
     };
     let mut surfaces = TextureSurfaces::new();
-    insert_surfaces(&engine, &mut surfaces, &[("src", RED), ("dst", BLUE)]);
+    insert_surfaces(engine, &mut surfaces, &[("src", RED), ("dst", BLUE)]);
     let graph = FrameGraph {
         nodes: vec![PassNode::Composite {
             source: id("src"),
@@ -339,7 +364,7 @@ fn non_separable_composite_still_uses_the_scratch() {
     let dst = surfaces
         .get(&id("dst"))
         .expect("dst surface stays registered");
-    let pixels = read_pixels(&engine, dst);
+    let pixels = read_pixels(engine, dst);
     // Hue(red, blue): retain red's hue and blue's saturation/luminance.
     // set_lum clips [1, 0, 0] to luma 0.11, yielding [0.3667, 0, 0].
     assert_pixels_close(&pixels, [94, 0, 0, 255], 1, "hue");
@@ -355,7 +380,7 @@ fn composite_missing_texture_reports_error() {
         return;
     };
     let mut surfaces = TextureSurfaces::new();
-    insert_surfaces(&engine, &mut surfaces, &[("src", RED)]);
+    insert_surfaces(engine, &mut surfaces, &[("src", RED)]);
     let graph = FrameGraph {
         nodes: vec![PassNode::Composite {
             source: id("src"),
@@ -383,7 +408,7 @@ fn composite_scales_a_larger_source_down_onto_the_destination() {
         return;
     };
     let mut surfaces = TextureSurfaces::new();
-    insert_surfaces(&engine, &mut surfaces, &[("src", RED)]);
+    insert_surfaces(engine, &mut surfaces, &[("src", RED)]);
     // dst is a smaller, solid blue canvas; the source must stretch into it.
     let small = engine.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("modv-test-small"),
@@ -441,7 +466,7 @@ fn composite_scales_a_larger_source_down_onto_the_destination() {
         width: 32,
         height: 32,
     };
-    let pixels = read_back_rgba8(&engine, &target).expect("read-back must succeed");
+    let pixels = read_back_rgba8(engine, &target).expect("read-back must succeed");
     for (index, chunk) in pixels.as_chunks::<4>().0.iter().enumerate() {
         assert!(
             chunk[0] > 200 && chunk[1] < 60 && chunk[2] < 60 && chunk[3] > 200,
@@ -522,9 +547,9 @@ fn normal_composite_accepts_a_destination_without_copy_dst() {
     };
     for blend in [BlendMode::Normal, BlendMode::SourceOver] {
         let mut surfaces = TextureSurfaces::new();
-        insert_surfaces(&engine, &mut surfaces, &[("src", RED)]);
+        insert_surfaces(engine, &mut surfaces, &[("src", RED)]);
         let dst = texture_with_usage(
-            &engine,
+            engine,
             BLUE,
             wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
@@ -550,7 +575,7 @@ fn normal_composite_accepts_a_destination_without_copy_dst() {
         let dst = surfaces
             .get(&id("dst"))
             .expect("dst surface stays registered");
-        let pixels = read_pixels(&engine, dst);
+        let pixels = read_pixels(engine, dst);
         assert_pixels_close(&pixels, RED, 0, blend.name());
     }
 }
@@ -563,9 +588,9 @@ fn non_separable_composite_rejects_a_destination_without_copy_dst() {
         return;
     };
     let mut surfaces = TextureSurfaces::new();
-    insert_surfaces(&engine, &mut surfaces, &[("src", RED)]);
+    insert_surfaces(engine, &mut surfaces, &[("src", RED)]);
     let dst = texture_with_usage(
-        &engine,
+        engine,
         BLUE,
         wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
@@ -606,7 +631,7 @@ fn frame_graph_module_slots_compile_and_noop() {
         return;
     };
     let mut surfaces = TextureSurfaces::new();
-    insert_surfaces(&engine, &mut surfaces, &[("target", RED)]);
+    insert_surfaces(engine, &mut surfaces, &[("target", RED)]);
     let graph = FrameGraph {
         nodes: vec![
             PassNode::Module {
@@ -643,7 +668,7 @@ fn frame_graph_module_slots_compile_and_noop() {
     let target = surfaces
         .get(&id("target"))
         .expect("target stays registered");
-    let pixels = read_pixels(&engine, target);
+    let pixels = read_pixels(engine, target);
     assert_pixels_close(&pixels, RED, 0, "module nodes leave the target untouched");
 }
 
@@ -655,7 +680,7 @@ fn execute_clears_main_texture_to_transparent() {
         return;
     };
     let mut surfaces = TextureSurfaces::new();
-    surfaces.insert(id(MAIN_TEXTURE_ID), solid_texture(&engine, RED));
+    surfaces.insert(id(MAIN_TEXTURE_ID), solid_texture(engine, RED));
     let graph = FrameGraph::new();
     let mut executor = Executor::new(&engine.device, &engine.queue);
     executor
@@ -665,6 +690,6 @@ fn execute_clears_main_texture_to_transparent() {
     let main = surfaces
         .get(&id(MAIN_TEXTURE_ID))
         .expect("main stays registered");
-    let pixels = read_pixels(&engine, main);
+    let pixels = read_pixels(engine, main);
     assert_pixels_close(&pixels, [0, 0, 0, 0], 0, "main after default clear");
 }

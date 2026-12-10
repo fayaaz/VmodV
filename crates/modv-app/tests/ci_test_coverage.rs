@@ -198,6 +198,10 @@ fn gpu_shader_tests_run_serially_in_the_renderer_job() {
          share one lavapipe device and virtual displays, so serial execution is required"
     );
 
+    // The renderer suite is sharded across parallel matrix jobs: each shard
+    // still runs serially inside its own runner (`--test-threads=1` in every
+    // shard's args), so no runner ever executes two lavapipe suites at once,
+    // but the shards no longer queue behind each other on one runner.
     for (name, file, renderer_job, e2e_job) in [
         ("vmodv.yml", "vmodv.yml", "renderers", "e2e"),
         (
@@ -209,17 +213,29 @@ fn gpu_shader_tests_run_serially_in_the_renderer_job() {
     ] {
         let workflow = read_text(&root.join(".github/workflows").join(file));
         let renderers = job_block(&workflow, renderer_job);
-        let renderer_suite = renderers
-            .lines()
-            .position(|line| line.contains("make test-renderers"))
-            .unwrap_or_else(|| panic!("{name}'s `{renderer_job}` job must run renderers"));
-        let shader = renderers
-            .lines()
-            .position(|line| line.contains("make test-shader-gpu"))
-            .unwrap_or_else(|| panic!("{name}'s `{renderer_job}` job must run GPU shaders"));
         assert!(
-            renderer_suite < shader,
-            "{name}'s renderer and shader suites share lavapipe and must stay serial"
+            renderers.contains("make test-renderers-shard"),
+            "{name}'s `{renderer_job}` job must run renderer shards via the \
+             `test-renderers-shard` recipe"
+        );
+        for shard in [
+            "point10::scene_tests::",
+            "test_gpu_isf::",
+            "test_gpu_render::",
+            "--skip point10::scene_tests::",
+            "--skip test_gpu_isf::",
+            "--skip test_gpu_render::",
+        ] {
+            assert!(
+                renderers.contains(shard),
+                "{name}'s `{renderer_job}` shards must partition the suite by `{shard}`"
+            );
+        }
+        assert_eq!(
+            renderers.matches("--test-threads=1").count(),
+            4,
+            "{name}'s `{renderer_job}` must keep each of its four shards serial \
+             (`--test-threads=1` per shard)"
         );
         assert!(
             !renderers.contains("make test-e2e-vmodv"),
@@ -243,10 +259,12 @@ fn gpu_shader_tests_run_serially_in_the_renderer_job() {
              shader step does not run the same suite twice"
         );
         assert!(
-            workspace_sweep.contains("--test-threads=1"),
-            "{name}'s workspace test step must include `--test-threads=1` alongside \
-             `--workspace` and `--skip test_gpu`: GPU suites share one lavapipe \
-             device and serial execution is required"
+            workspace_sweep.contains("--test-threads=4"),
+            "{name}'s workspace test step must include `--test-threads=4` alongside \
+             `--workspace` and `--skip test_gpu`: the `test_gpu` suites are owned \
+             by the renderer job, and the GPU tests that remain here share one \
+             engine per binary (see `gpu_test`/`graph_tests`), so they are safe \
+             to run in parallel up to the runner's core count"
         );
     }
 }
@@ -304,14 +322,26 @@ fn workspace_tests_run_in_their_own_parallel_job() {
         for required in [
             "--exclude modv-app",
             "--exclude modv-renderers",
+            "--exclude modv-ui",
             "--skip test_gpu",
-            "--test-threads=1",
+            "--test-threads=4",
         ] {
             assert!(
                 workspace_sweep.contains(required),
                 "{name}'s workspace sweep must contain `{required}`; got:\n{workspace_sweep}"
             );
         }
+        // modv-ui's kittest suites build a fresh wgpu Instance per test
+        // inside egui_kittest; parallel threads there segfault lavapipe
+        // (observed locally), so the crate runs serial in its own step.
+        let ui_step = workspace
+            .lines()
+            .find(|line| line.contains("-p modv-ui"))
+            .unwrap_or_else(|| panic!("{name}'s workspace job must run modv-ui tests"));
+        assert!(
+            ui_step.contains("--test-threads=1"),
+            "{name}'s modv-ui step must stay serial (`--test-threads=1`); got:\n{ui_step}"
+        );
 
         assert!(
             app.contains("make engine-test ARGS=\"-p modv-app --lib"),
@@ -332,8 +362,10 @@ fn workspace_tests_run_in_their_own_parallel_job() {
 #[test]
 fn renderers_tests_run_in_their_own_parallel_job() {
     // Point10 volume simulations, ISF corpus checks and GPU shader units share
-    // one lavapipe device, so they stay serial together—but on a separate runner
-    // from lint/unit tests and the real-binary e2e suites.
+    // one lavapipe device, so each shard stays serial—but the suite is sharded
+    // across parallel matrix runners, separate from lint/unit tests and the
+    // real-binary e2e suites. The shards partition the crate by test-name
+    // filter: scene tests, the two GPU mega-suites, and everything else.
     let root = repo_root();
     let makefile = read_text(&root.join("Makefile"));
     let recipe = recipe_for(&makefile, "test-renderers");
@@ -352,6 +384,14 @@ fn renderers_tests_run_in_their_own_parallel_job() {
         "Makefile's `test-renderers` recipe must `--skip test_gpu` so the dedicated \
          shader step does not run the same tests twice"
     );
+    let shard_recipe = recipe_for(&makefile, "test-renderers-shard");
+    assert!(
+        shard_recipe.contains("run-cargo-test")
+            && shard_recipe.contains("-p modv-renderers")
+            && shard_recipe.contains("$(SHARD_ARGS)"),
+        "Makefile must expose a `test-renderers-shard` recipe that runs one \
+         filtered partition of the crate under the coverage wrapper; got:\n{shard_recipe}"
+    );
 
     for (name, file, renderer_job, test_job) in [
         ("vmodv.yml", "vmodv.yml", "renderers", "test"),
@@ -365,9 +405,16 @@ fn renderers_tests_run_in_their_own_parallel_job() {
         let workflow = read_text(&root.join(".github/workflows").join(file));
         let renderers = job_block(&workflow, renderer_job);
         assert!(
-            renderers.contains("make test-renderers") && renderers.contains("make test-shader-gpu"),
-            "{name}'s `{renderer_job}` job must own both renderer and GPU shader suites"
+            renderers.contains("make test-renderers-shard"),
+            "{name}'s `{renderer_job}` job must own the renderer and GPU shader \
+             suites via its shards"
         );
+        for shard in ["scene-tests", "gpu-isf", "gpu-render", "rest"] {
+            assert!(
+                renderers.contains(&format!("shard: {shard}")),
+                "{name}'s `{renderer_job}` matrix must define the `{shard}` shard"
+            );
+        }
         let test = job_block(&workflow, test_job);
         assert!(
             !test.contains("make test-renderers") && !test.contains("make test-shader-gpu"),
@@ -390,9 +437,10 @@ fn renderers_tests_run_in_their_own_parallel_job() {
         "release renderer validation must run on every main push, not only releases"
     );
     assert!(
-        !renderers
-            .lines()
-            .any(|line| line.trim_start().starts_with("if:")),
+        // Job-level keys sit at four spaces in the block; step-level `if:`
+        // conditions (the matrix cache steps) are deeper and do not gate
+        // the job on the release decision.
+        !renderers.lines().any(|line| line.starts_with("    if:")),
         "release renderer validation must not be gated on should_release"
     );
 }

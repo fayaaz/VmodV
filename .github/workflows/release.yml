@@ -93,7 +93,7 @@ jobs:
   # real-binary e2e validation. Like every validation leg, this runs on every
   # main push (including those that do not cut a release) and gates `publish`.
   validate-workspace:
-    name: Workspace tests (modv-app, modv-renderers excluded, serial)
+    name: Workspace tests (modv-app, modv-renderers excluded)
     runs-on: ubuntu-latest
     needs: version
     timeout-minutes: 120
@@ -104,15 +104,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # One shared Linux test cache for every validation job: the target tree
+      # is ~3 GB compressed, and per-job keys kept three copies of it in the
+      # 10 GB cache quota, evicting each other (and the BuildKit caches).
       - name: Cache cargo registry and target
         uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
             crates/target
-          key: ${{ runner.os }}-release-workspace-cargo-${{ hashFiles('crates/Cargo.lock') }}
+          key: ${{ runner.os }}-release-cargo-${{ hashFiles('crates/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-release-workspace-cargo-
             ${{ runner.os }}-release-cargo-
 
       - name: Prepare Linux runner
@@ -134,10 +136,17 @@ jobs:
       - name: Clean stale coverage artifacts
         run: make coverage-clean
 
-      # GPU/kittest suites share one lavapipe device. Renderer/GPU suites run
-      # in `validate-renderers`; `--skip test_gpu` keeps them out of this sweep.
-      - name: Workspace tests (modv-app, modv-renderers excluded, serial)
-        run: make engine-test ARGS="--workspace --exclude modv-app --exclude modv-renderers -- --test-threads=1 --skip test_gpu"
+      # Renderer/GPU suites run in `validate-renderers`; `--skip test_gpu`
+      # keeps them out of this sweep. The GPU tests that remain share one
+      # engine per test binary, so the sweep runs parallel (4 threads =
+      # the runner's core count). modv-ui is excluded here and runs serial
+      # below: its kittest suites create a wgpu Instance per test inside
+      # egui_kittest, which segfaults lavapipe under parallel threads.
+      - name: Workspace tests (modv-app, modv-renderers, modv-ui excluded)
+        run: make engine-test ARGS="--workspace --exclude modv-app --exclude modv-renderers --exclude modv-ui -- --test-threads=4 --skip test_gpu"
+
+      - name: modv-ui tests (serial)
+        run: make engine-test ARGS="-p modv-ui -- --test-threads=1 --skip test_gpu"
 
       - name: Generate coverage profile
         run: make coverage-lcov
@@ -205,9 +214,11 @@ jobs:
       - name: Clean stale coverage artifacts
         run: make coverage-clean
 
-      # Serial: the modv-app GPU/kittest suites share one lavapipe device.
-      - name: modv-app unit tests (serial)
-        run: make engine-test ARGS="-p modv-app --lib -- --test-threads=1"
+      # The modv-app GPU tests share one engine per test binary (see
+      # `gpu_test`), so the unit suite runs parallel (4 threads = the
+      # runner's core count); the static guards stay serial.
+      - name: modv-app unit tests
+        run: make engine-test ARGS="-p modv-app --lib -- --test-threads=4"
 
       # The remaining coverage vmodv.yml runs on PRs. Both workflows call the
       # same Makefile recipe so their static-guard list cannot drift.
@@ -225,14 +236,33 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Renderer/GPU suites share lavapipe and stay serial together, but run on a
-  # separate runner from lint/unit tests and real-binary e2e. No
-  # `should_release` guard: every main push is validated exactly once.
+  # Renderer/GPU suites share lavapipe, so each shard stays serial
+  # (`--test-threads=1`), but the suite is partitioned by test-name filter
+  # across parallel matrix runners instead of two sequential steps on one
+  # runner. The shards are disjoint and their union is the whole crate:
+  # Point10 scene tests, the ISF corpus GPU sweep, the built-in shader GPU
+  # sweep, and everything else. No `should_release` guard: every main push
+  # is validated exactly once. The `scene-tests` shard owns saving the
+  # shared Linux test cache; the other shards restore it (every shard
+  # compiles the same test binary, so the saved target serves all of them).
   validate-renderers:
-    name: Renderer and GPU shader tests (serial)
+    name: Renderer tests (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: scene-tests
+            args: "--lib point10::scene_tests:: -- --test-threads=1"
+            save-cache: true
+          - shard: gpu-isf
+            args: "--lib test_gpu_isf:: -- --test-threads=1"
+          - shard: gpu-render
+            args: "--lib test_gpu_render:: -- --test-threads=1"
+          - shard: rest
+            args: "-- --test-threads=1 --skip point10::scene_tests:: --skip test_gpu_isf:: --skip test_gpu_render::"
     runs-on: ubuntu-latest
     needs: version
-    timeout-minutes: 120
+    timeout-minutes: 90
     env:
       DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain
       COVERAGE: "1"
@@ -241,14 +271,25 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Cache cargo registry and target
+        if: ${{ matrix.save-cache }}
         uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
             crates/target
-          key: ${{ runner.os }}-release-renderers-cargo-${{ hashFiles('crates/Cargo.lock') }}
+          key: ${{ runner.os }}-release-cargo-${{ hashFiles('crates/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-release-renderers-cargo-
+            ${{ runner.os }}-release-cargo-
+
+      - name: Restore cargo registry and target
+        if: ${{ !matrix.save-cache }}
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            .cargo-cache
+            crates/target
+          key: ${{ runner.os }}-release-cargo-${{ hashFiles('crates/Cargo.lock') }}
+          restore-keys: |
             ${{ runner.os }}-release-cargo-
 
       - name: Prepare Linux runner
@@ -270,11 +311,8 @@ jobs:
       - name: Clean stale coverage artifacts
         run: make coverage-clean
 
-      - name: modv-renderers tests (serial)
-        run: make test-renderers
-
-      - name: GPU shader unit tests (serial)
-        run: make test-shader-gpu
+      - name: modv-renderers shard tests (serial)
+        run: make test-renderers-shard SHARD_ARGS="${{ matrix.args }}"
 
       - name: Generate coverage profile
         run: make coverage-lcov
@@ -282,7 +320,7 @@ jobs:
       - name: Upload coverage profile
         uses: actions/upload-artifact@v7
         with:
-          name: vmodv-coverage-renderers
+          name: vmodv-coverage-renderers-${{ matrix.shard }}
           path: coverage/lcov.info
           if-no-files-found: error
           retention-days: 7
@@ -308,9 +346,8 @@ jobs:
           path: |
             .cargo-cache
             crates/target
-          key: ${{ runner.os }}-release-e2e-cargo-${{ hashFiles('crates/Cargo.lock') }}
+          key: ${{ runner.os }}-release-cargo-${{ hashFiles('crates/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-release-e2e-cargo-
             ${{ runner.os }}-release-cargo-
 
       - name: Prepare Linux runner
@@ -375,11 +412,29 @@ jobs:
           name: vmodv-coverage-validate
           path: coverage/profiles/validate
 
-      - name: Download renderer profile
+      - name: Download renderer scene-tests profile
         uses: actions/download-artifact@v8
         with:
-          name: vmodv-coverage-renderers
-          path: coverage/profiles/renderers
+          name: vmodv-coverage-renderers-scene-tests
+          path: coverage/profiles/renderers/scene-tests
+
+      - name: Download renderer gpu-isf profile
+        uses: actions/download-artifact@v8
+        with:
+          name: vmodv-coverage-renderers-gpu-isf
+          path: coverage/profiles/renderers/gpu-isf
+
+      - name: Download renderer gpu-render profile
+        uses: actions/download-artifact@v8
+        with:
+          name: vmodv-coverage-renderers-gpu-render
+          path: coverage/profiles/renderers/gpu-render
+
+      - name: Download renderer rest profile
+        uses: actions/download-artifact@v8
+        with:
+          name: vmodv-coverage-renderers-rest
+          path: coverage/profiles/renderers/rest
 
       - name: Download e2e profile
         uses: actions/download-artifact@v8
@@ -387,21 +442,11 @@ jobs:
           name: vmodv-coverage-e2e
           path: coverage/profiles/e2e
 
-      - name: Prepare Linux runner
-        uses: ./.github/actions/prepare-linux-runner
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Build Rust toolchain image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: rust
-          tags: modv-rust:local
-          load: true
-          cache-from: type=gha,scope=rust-toolchain
-          cache-to: type=gha,mode=max,scope=rust-toolchain
+      # The merge only needs lcov/genhtml; installing them on the runner is
+      # far cheaper than building the Rust toolchain image to run them in a
+      # container (and immune to that image cache's evictions).
+      - name: Install lcov tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lcov
 
       - name: Merge coverage profiles
         run: make coverage-merge
@@ -450,15 +495,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Cache cargo registry and target
-        uses: actions/cache@v6
-        with:
-          path: |
-            .cargo-cache
-            crates/target
-          key: ${{ runner.os }}-release-${{ matrix.arch }}-cargo-${{ hashFiles('crates/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-release-${{ matrix.arch }}-cargo-
+      # No actions/cache step: the build runs in BuildKit, whose cache
+      # mounts hold the cargo target; the host crates/target stays empty.
 
       - name: Prepare Linux runner
         uses: ./.github/actions/prepare-linux-runner
@@ -661,14 +699,82 @@ jobs:
           retention-days: 7
           compression-level: 0
 
+  # Build the `modv` binary once per architecture, on the oldest Ubuntu base
+  # (24.04): its glibc is the floor every newer base satisfies, so the same
+  # binary packages into every Ubuntu .deb. Building it per base recompiled
+  # the whole workspace eight times for two distinct binaries.
+  build-deb-binary:
+    name: Build modv binary for .debs (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    needs: version
+    if: ${{ needs.version.outputs.should_release == 'true' }}
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      BASE_IMAGE: ubuntu:24.04
+      DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain-ubuntu-24-04-${{ matrix.arch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v6
+        with:
+          path: |
+            .cargo-cache
+            crates/target
+          key: ${{ runner.os }}-release-${{ matrix.arch }}-cargo-${{ hashFiles('crates/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-release-${{ matrix.arch }}-cargo-
+
+      - name: Prepare Linux runner
+        uses: ./.github/actions/prepare-linux-runner
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build Rust toolchain image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: rust
+          tags: modv-rust:local
+          load: true
+          cache-from: type=gha,scope=rust-toolchain-ubuntu-24-04-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=rust-toolchain-ubuntu-24-04-${{ matrix.arch }}
+
+      - name: Build modv (release, ubuntu:24.04 base)
+        run: make engine ARGS="-p modv-app --bin modv"
+
+      - name: Upload modv binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: modv-deb-binary-${{ matrix.arch }}
+          path: crates/target/release/modv
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
   # Build one host-dependent .deb per supported Ubuntu base on each native
   # architecture: amd64 on x86_64 runners and arm64 on GitHub's arm64 runners.
-  # Kept separate from the release job so a slow or flaky Ubuntu leg cannot
-  # delay tagging: the debs are attached after the release already exists.
+  # Each leg only stages the prebuilt binary (see `build-deb-binary`) into
+  # that base's package tree. Kept separate from the release job so a slow or
+  # flaky Ubuntu leg cannot delay tagging: the debs are attached after the
+  # release already exists.
   linux-debs:
     name: Build Ubuntu .deb (${{ matrix.image }}, ${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    needs: version
+    needs: [version, build-deb-binary]
     if: ${{ needs.version.outputs.should_release == 'true' }}
     timeout-minutes: 90
     strategy:
@@ -726,8 +832,8 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
       # Each Ubuntu base and architecture has its own layer stack, so scope its
-      # toolchain cache separately; `make vmodv-deb` builds the image through
-      # `docker-rust`.
+      # toolchain cache separately; `make vmodv-deb-prebuilt` builds the image
+      # through `docker-rust`.
       DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain-${{ matrix.cache_scope }} --cache-to type=gha,mode=max,scope=rust-toolchain-${{ matrix.cache_scope }}
     steps:
       - name: Checkout
@@ -735,16 +841,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Cache cargo registry and target
-        uses: actions/cache@v6
+      - name: Download prebuilt modv binary
+        uses: actions/download-artifact@v8
         with:
-          path: |
-            .cargo-cache
-            crates/target
-          key: ${{ runner.os }}-release-${{ matrix.arch }}-cargo-${{ hashFiles('crates/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-release-${{ matrix.arch }}-cargo-
-            ${{ runner.os }}-release-cargo-
+          name: modv-deb-binary-${{ matrix.arch }}
+          path: prebuilt
 
       - name: Prepare Linux runner
         uses: ./.github/actions/prepare-linux-runner
@@ -752,11 +853,21 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      # `make vmodv-deb` builds the multistage Dockerfile with the GHA cache
-      # args from DOCKER_BUILD_ARGS above; no separate uncached `docker build`
-      # step is needed.
+      - name: Build Rust toolchain image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: rust
+          tags: modv-rust:local
+          load: true
+          cache-from: type=gha,scope=rust-toolchain-${{ matrix.cache_scope }}
+          cache-to: type=gha,mode=max,scope=rust-toolchain-${{ matrix.cache_scope }}
+
+      # `make vmodv-deb-prebuilt` runs the canonical packaging script against
+      # the prebuilt binary in this base's toolchain image; the script still
+      # runs the full package checker (including starting the binary).
       - name: Build Ubuntu .deb
-        run: make vmodv-deb BASE_IMAGE="${{ matrix.image }}" DEB_ARCH="${{ matrix.arch }}"
+        run: make vmodv-deb-prebuilt BASE_IMAGE="${{ matrix.image }}" DEB_ARCH="${{ matrix.arch }}"
         env:
           VMODV_VERSION: ${{ env.VERSION }}
           DEB_SUFFIX: ${{ matrix.suffix }}

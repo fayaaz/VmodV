@@ -371,6 +371,31 @@ fn deb_script_advertises_the_dry_run_contract() {
     );
 }
 
+#[test]
+fn explicit_binary_skips_the_cargo_build_in_real_mode() {
+    // The release workflow builds the `modv` binary once per architecture and
+    // hands it to every per-Ubuntu packaging leg via `--binary`. Real mode
+    // must then package that file as-is instead of recompiling the workspace
+    // in every leg; the default (no `--binary`) keeps building from source.
+    let text = read(&repo_root().join("tools/vmodv-deb.sh"));
+    assert_contains(
+        &text,
+        "EXPLICIT_BINARY=1",
+        "tools/vmodv-deb.sh must record when --binary was passed explicitly",
+    );
+    let build = text
+        .find("cargo build --locked --release")
+        .expect("tools/vmodv-deb.sh must build the binary in default real mode");
+    let guard = text[..build]
+        .rfind("if [")
+        .expect("the cargo build must sit behind a conditional");
+    let condition = &text[guard..build];
+    assert!(
+        condition.contains("EXPLICIT_BINARY"),
+        "the cargo build must be skipped for an explicit --binary; guard was:\n{condition}"
+    );
+}
+
 /// Build the minimal fake project used by the `.deb` dry-run tests and invoke
 /// the producer without cargo, dpkg-deb or the checker. Uses an x86_64 host and
 /// an x86_64 ELF stub by default.
@@ -929,7 +954,7 @@ fn release_workflow_builds_and_publishes_ubuntu_debs_for_both_arches() {
         "the linux-debs job",
     );
     assert_contains(&linux, "BASE_IMAGE", "the linux-debs job");
-    assert_contains(&linux, "make vmodv-deb", "the linux-debs job");
+    assert_contains(&linux, "make vmodv-deb-prebuilt", "the linux-debs job");
     assert_contains(&linux, "DEB_SUFFIX", "the linux-debs job");
     assert_contains(&linux, "DEB_ARCH", "the linux-debs job");
     assert_contains(
@@ -938,8 +963,32 @@ fn release_workflow_builds_and_publishes_ubuntu_debs_for_both_arches() {
         "the linux-debs job",
     );
     assert_contains(&needs_line(&linux), "version", "the linux-debs job's needs");
-    // The job no longer runs a bare `docker build`: `make vmodv-deb` builds the
-    // multistage Dockerfile through Buildx, with the cached toolchain layers.
+    assert_contains(
+        &needs_line(&linux),
+        "build-deb-binary",
+        "the linux-debs job's needs",
+    );
+    assert_contains(
+        &linux,
+        "name: modv-deb-binary-${{ matrix.arch }}",
+        "the linux-debs job",
+    );
+    // The binary is built once per architecture on the oldest Ubuntu base
+    // (ubuntu:24.04, whose glibc every newer base satisfies) and packaged
+    // unchanged by every leg; building it per leg recompiled the workspace
+    // eight times to produce one binary per architecture. The packaging legs
+    // still build the per-base Rust toolchain image through Buildx, with the
+    // cached layers, and run the canonical script against the prebuilt file.
+    let binary = job_block(&text, "build-deb-binary").expect(
+        "release.yml has no `build-deb-binary` job: the .deb legs would have to \
+         rebuild the binary per Ubuntu base",
+    );
+    assert_contains(&binary, "ubuntu:24.04", "the build-deb-binary job");
+    assert_contains(
+        &binary,
+        "name: modv-deb-binary-${{ matrix.arch }}",
+        "the build-deb-binary job",
+    );
     let makefile = read(&repo_root().join("Makefile"));
     assert_contains(
         &makefile,

@@ -140,10 +140,7 @@ fn pr_ci_measures_coverage_and_publishes_the_html_artifact() {
                 "make test-static-guards",
             ][..],
         ),
-        (
-            "renderers",
-            &["make test-renderers", "make test-shader-gpu"][..],
-        ),
+        ("renderers", &["make test-renderers-shard"][..]),
         ("e2e", &["make test-e2e-vmodv"][..]),
     ] {
         let block = job_block(&workflow, job);
@@ -161,26 +158,29 @@ fn pr_ci_measures_coverage_and_publishes_the_html_artifact() {
     }
 
     let coverage = job_block(&workflow, "coverage");
-    for (job, artifact, profile) in [
-        (
-            "workspace",
-            "vmodv-coverage-workspace",
-            "coverage/profiles/workspace",
-        ),
-        ("test", "vmodv-coverage-test", "coverage/profiles/validate"),
-        (
-            "renderers",
-            "vmodv-coverage-renderers",
-            "coverage/profiles/renderers",
-        ),
-        ("e2e", "vmodv-coverage-e2e", "coverage/profiles/e2e"),
-    ] {
+    for job in ["workspace", "test", "renderers", "e2e"] {
         assert!(
             coverage.contains(job),
             "the coverage job must depend on `{job}`"
         );
+    }
+    for (artifact, profile) in [
+        ("vmodv-coverage-workspace", "coverage/profiles/workspace"),
+        ("vmodv-coverage-test", "coverage/profiles/validate"),
+        ("vmodv-coverage-e2e", "coverage/profiles/e2e"),
+    ] {
         assert!(
             coverage.contains(artifact) && coverage.contains(profile),
+            "the coverage job must download `{artifact}` into `{profile}`"
+        );
+    }
+    for shard in ["scene-tests", "gpu-isf", "gpu-render", "rest"] {
+        let (artifact, profile) = (
+            format!("vmodv-coverage-renderers-{shard}"),
+            format!("coverage/profiles/renderers/{shard}"),
+        );
+        assert!(
+            coverage.contains(&artifact) && coverage.contains(&profile),
             "the coverage job must download `{artifact}` into `{profile}`"
         );
     }
@@ -271,11 +271,20 @@ fn release_merges_all_four_profiles_into_one_coverage_report() {
     for (artifact, profile) in [
         ("vmodv-coverage-workspace", "coverage/profiles/workspace"),
         ("vmodv-coverage-validate", "coverage/profiles/validate"),
-        ("vmodv-coverage-renderers", "coverage/profiles/renderers"),
         ("vmodv-coverage-e2e", "coverage/profiles/e2e"),
     ] {
         assert!(
             coverage.contains(artifact) && coverage.contains(profile),
+            "the coverage job must download `{artifact}` into `{profile}`"
+        );
+    }
+    for shard in ["scene-tests", "gpu-isf", "gpu-render", "rest"] {
+        let (artifact, profile) = (
+            format!("vmodv-coverage-renderers-{shard}"),
+            format!("coverage/profiles/renderers/{shard}"),
+        );
+        assert!(
+            coverage.contains(&artifact) && coverage.contains(&profile),
             "the coverage job must download `{artifact}` into `{profile}`"
         );
     }
@@ -309,10 +318,12 @@ fn makefile_merges_lcov_profiles_and_builds_html() {
         recipe.contains("coverage/profiles/workspace/lcov.info"),
         "`coverage-merge` must include the independent workspace profile"
     );
-    assert!(
-        recipe.contains("coverage/profiles/renderers/lcov.info"),
-        "`coverage-merge` must include the independent renderer/GPU profile"
-    );
+    for shard in ["scene-tests", "gpu-isf", "gpu-render", "rest"] {
+        assert!(
+            recipe.contains(&format!("coverage/profiles/renderers/{shard}/lcov.info")),
+            "`coverage-merge` must include the independent renderer shard profile `{shard}`"
+        );
+    }
     assert!(
         makefile_recipe(&makefile, "coverage-lcov").contains("--lcov"),
         "release validation jobs need a cheap LCOV-only target"
@@ -408,7 +419,7 @@ fn ci_cleans_once_then_verifies_unit_test_coverage_was_retained() {
     for (job, first_suite) in [
         ("workspace", "make engine-test ARGS=\"--workspace"),
         ("test", "make engine-test ARGS=\"-p modv-app --lib"),
-        ("renderers", "make test-renderers"),
+        ("renderers", "make test-renderers-shard"),
         ("e2e", "make test-e2e-vmodv"),
     ] {
         let block = job_block(&pr, job);
@@ -444,7 +455,7 @@ fn ci_cleans_once_then_verifies_unit_test_coverage_was_retained() {
     for (job, first_suite) in [
         ("validate-workspace", "make engine-test ARGS=\"--workspace"),
         ("validate", "make engine-test ARGS=\"-p modv-app --lib"),
-        ("validate-renderers", "make test-renderers"),
+        ("validate-renderers", "make test-renderers-shard"),
         ("validate-e2e", "make test-e2e-vmodv"),
     ] {
         let block = job_block(&release, job);

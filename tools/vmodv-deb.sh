@@ -18,7 +18,10 @@
 # Modes
 #   real (default)  cargo build + stage + dpkg-deb + tools/vmodv-deb-check.sh.
 #                   DEB_SUFFIX from the environment is appended to the artifact
-#                   name and forwarded to the checker.
+#                   name and forwarded to the checker. With an explicit
+#                   --binary the cargo build is skipped and that file is
+#                   packaged as-is (the release workflow builds the binary
+#                   once per architecture and reuses it for every Ubuntu base).
 #   --dry-run       stage the identical package tree from explicit fake inputs
 #                   (guarded by crates/modv-app/tests/deb_package.rs): no cargo
 #                   build, no dpkg-deb and no checker invocation. The staged
@@ -34,6 +37,7 @@
 set -euo pipefail
 
 DRY_RUN=0
+EXPLICIT_BINARY=0
 ROOT="${ROOT:-}"
 BINARY=""
 DIST_ARG=""
@@ -57,7 +61,7 @@ while [ "$#" -gt 0 ]; do
     case "$1" in
         --dry-run)         DRY_RUN=1; shift ;;
         --project-root)    ROOT="${2:?--project-root needs a value}"; shift 2 ;;
-        --binary)          BINARY="${2:?--binary needs a value}"; shift 2 ;;
+        --binary)          BINARY="${2:?--binary needs a value}"; EXPLICIT_BINARY=1; shift 2 ;;
         --dist)            DIST_ARG="${2:?--dist needs a value}"; shift 2 ;;
         --version)         VERSION_ARG="${2:?--version needs a value}"; shift 2 ;;
         --suffix)          SUFFIX_ARG="${2:?--suffix needs a value}"; shift 2 ;;
@@ -139,7 +143,7 @@ install -d -m 0755 \
 
 # The crate version is packaging metadata's default; APP_VERSION/VMODV_VERSION
 # only override the .deb version (the AppImage does the same).
-if [ "$DRY_RUN" -eq 0 ]; then
+if [ "$DRY_RUN" -eq 0 ] && [ "$EXPLICIT_BINARY" -eq 0 ]; then
     cargo build --locked --release --manifest-path "$ROOT/crates/Cargo.toml" \
         -p modv-app --bin modv
 fi

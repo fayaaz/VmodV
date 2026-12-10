@@ -262,10 +262,18 @@ fn cargo_cache_keys_are_scoped_per_workflow() {
             )),
             "REL-08: {name} must use a `{prefix}-cargo` cache key"
         );
-        assert!(
-            text.contains(&format!("-{prefix}-${{{{ matrix.arch }}}}-cargo-")),
-            "REL-08: {name} must keep the `{prefix}` prefix on its per-arch cache key"
-        );
+        // Per-arch keys, where a job keeps one (the native Windows/macOS
+        // builds), must carry the same workflow prefix.
+        for key_line in text
+            .lines()
+            .filter(|line| line.contains("key:") && line.contains("${{ matrix.arch }}-cargo"))
+        {
+            assert!(
+                key_line.contains(&format!("-{prefix}-${{{{ matrix.arch }}}}-cargo-")),
+                "REL-08: {name} per-arch cache key must keep the `{prefix}` \
+                 prefix: {key_line}"
+            );
+        }
         assert!(
             !text.contains("${{ runner.os }}-cargo-"),
             "REL-08: {name} still uses the unscoped `runner.os-cargo` cache key, \

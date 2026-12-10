@@ -319,19 +319,7 @@ impl TexturePool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device::{Engine, EngineConfig};
-
-    fn try_engine() -> Option<Engine> {
-        match Engine::new(&EngineConfig {
-            force_fallback_adapter: true,
-        }) {
-            Ok(engine) => Some(engine),
-            Err(error) => {
-                eprintln!("skipping texture pool test: no adapter ({error})");
-                None
-            }
-        }
-    }
+    use crate::graph_tests::try_engine;
 
     fn key(index: u32) -> TexturePoolKey {
         TexturePoolKey {

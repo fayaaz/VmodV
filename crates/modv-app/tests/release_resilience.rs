@@ -342,8 +342,8 @@ fn renderer_and_e2e_validation_run_in_independent_jobs() {
         "`validate` must only run lint and modv-app unit/guard tests"
     );
     assert!(
-        renderers.contains("make test-renderers") && renderers.contains("make test-shader-gpu"),
-        "`validate-renderers` must own the renderer and GPU shader suites"
+        renderers.contains("make test-renderers-shard"),
+        "`validate-renderers` must own the renderer and GPU shader suites via its shards"
     );
     assert!(
         !renderers.contains("make test-e2e-vmodv"),
@@ -465,7 +465,11 @@ fn each_artifact_is_built_only_once_in_the_release_workflow() {
         ("AppImage bundle check", "make vmodv-appimage-check"),
         ("Windows ZIP", "bash tools/windows-portable.sh"),
         ("macOS bundle", "bash tools/macos-portable.sh"),
-        ("Ubuntu .deb", "make vmodv-deb"),
+        ("Ubuntu .deb", "make vmodv-deb-prebuilt"),
+        (
+            "modv binary for .debs",
+            "make engine ARGS=\"-p modv-app --bin modv\"",
+        ),
     ] {
         let count = command_invocations(&text, command);
         assert_eq!(

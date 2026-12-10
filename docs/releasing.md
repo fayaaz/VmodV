@@ -38,7 +38,9 @@ Merge commits are ignored.
    (native x86_64 and aarch64 legs), `windows-portable`, `macos-portable`
    (both architectures) and `linux-debs` (four Ubuntu bases on amd64 and
    arm64, built on native runners) — and
-   uploaded as a workflow artifact.
+   uploaded as a workflow artifact. The `.deb` legs package a single
+   per-architecture binary built once on the oldest base (`ubuntu:24.04`,
+   in `build-deb-binary`) instead of recompiling it per base.
    A separate `attach-*` job waits for the release and for that one build:
    when the build succeeds it downloads the artifact and runs
    `gh release upload --clobber`. `build-appimage` and `macos-portable` are
@@ -59,7 +61,8 @@ Merge commits are ignored.
    all four independent validation jobs pass: `validate-workspace` (workspace
    tests excluding `modv-app` and `modv-renderers`), `validate` (lint,
    `modv-app` unit and static guard tests), `validate-renderers`
-   (`modv-renderers` and GPU shader suites), and `validate-e2e` (real-binary
+   (`modv-renderers` and GPU shader suites, partitioned into four parallel
+   serial shards by test-name filter), and `validate-e2e` (real-binary
    suites). A failed or cancelled run can therefore strand an invisible draft.
    `.github/workflows/nightly-cleanup.yml` runs at 03:00 UTC
    and calls `tools/prune-draft-releases.sh` to delete drafts older than a day

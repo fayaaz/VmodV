@@ -147,30 +147,21 @@ fn has_arch_condition(step: &str, arch: &str) -> bool {
     })
 }
 
-fn assert_cargo_cache_is_per_arch(block: &str, context: &str) {
-    let cache = job_steps(block)
-        .into_iter()
-        .find(|step| {
-            step.contains("uses: actions/cache@")
-                && step.contains(".cargo-cache")
-                && step.contains("crates/target")
-        })
-        .unwrap_or_else(|| panic!("{context} has no cargo registry/target cache step"));
+/// These jobs build through BuildKit, whose cache mounts hold the cargo
+/// target inside the build; the host `crates/target` stays empty, so an
+/// actions/cache step for it restored and saved a ~0 MB archive on every
+/// run. Architecture isolation for these jobs comes from the per-arch
+/// BuildKit GHA scopes (asserted by the callers), not from a host cache
+/// key, so the dead step must not come back.
+fn assert_no_host_cargo_cache(block: &str, context: &str) {
+    let dead = job_steps(block).into_iter().find(|step| {
+        step.contains("uses: actions/cache@")
+            && (step.contains(".cargo-cache") || step.contains("crates/target"))
+    });
     assert!(
-        cache
-            .lines()
-            .any(|line| line.trim_start().starts_with("key:") && line.contains("matrix.arch")),
-        "{context}'s cargo cache key is shared between architectures; include matrix.arch so \
-         arm64 cannot restore x86_64 target artifacts:\n{cache}"
-    );
-    let restore_keys = cache
-        .split_once("restore-keys:")
-        .map(|(_, keys)| keys)
-        .unwrap_or_default();
-    assert!(
-        restore_keys.contains("matrix.arch"),
-        "{context}'s cargo restore-keys prefix is shared between architectures; include \
-         matrix.arch in the fallback prefix too:\n{cache}"
+        dead.is_none(),
+        "{context} caches the host cargo tree, but its build runs in BuildKit \
+         mounts and the host tree stays empty: {dead:?}"
     );
 }
 
@@ -455,7 +446,7 @@ fn release_workflow_builds_the_arm64_appimage_on_the_arm64_runner() {
             "the shared build-appimage matrix steps must run `{command}` for both architectures"
         );
     }
-    assert_cargo_cache_is_per_arch(&build, "release.yml build-appimage");
+    assert_no_host_cargo_cache(&build, "release.yml build-appimage");
     let gha_cache_lines: Vec<&str> = build
         .lines()
         .filter(|line| line.contains("type=gha"))
@@ -655,8 +646,8 @@ fn ci_workflows_scope_caches_per_architecture() {
     let ci_package = job_block(&ci, "package")
         .expect("vmodv.yml has no package job whose caches must be arch-scoped");
 
-    assert_cargo_cache_is_per_arch(&release_build, "release.yml build-appimage");
-    assert_cargo_cache_is_per_arch(&ci_package, "vmodv.yml package");
+    assert_no_host_cargo_cache(&release_build, "release.yml build-appimage");
+    assert_no_host_cargo_cache(&ci_package, "vmodv.yml package");
 
     let release_gha_caches: Vec<&str> = release_build
         .lines()

@@ -116,6 +116,15 @@ fn repo_root() -> PathBuf {
         .expect("the repository root resolves")
 }
 
+/// The generated module catalogue, built once from the canonical ISF corpus
+/// and shared read-only. Building it walks the registry and translates every
+/// ISF preview, which dominated this suite when each provenance test rebuilt
+/// it; sharing the value changes no assertion.
+fn generated_document() -> &'static serde_json::Value {
+    static DOCUMENT: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    DOCUMENT.get_or_init(|| build_document(&repo_root().join("resources/isf")))
+}
+
 fn toml_string(value: &str) -> String {
     let value = value.trim();
     value
@@ -1835,9 +1844,8 @@ fn plane9_batch_ten_registry_provenance_catalogue_and_gpu_contract() {
         );
     }
 
-    let corpus = repo_root().join("resources/isf");
-    let generated = build_document(&corpus);
-    let (metadata, previews) = split_documents(&generated);
+    let generated = generated_document();
+    let (metadata, previews) = split_documents(generated);
     let committed: Value = serde_json::from_str(include_str!("../../../docs/modules/modules.json"))
         .expect("the committed module catalogue is valid JSON");
     check!(
@@ -2142,9 +2150,8 @@ fn plane9_batch_two_seven_registry_provenance_catalogue_and_gpu_contract() {
         );
     }
 
-    let corpus = repo_root().join("resources/isf");
-    let generated = build_document(&corpus);
-    let (metadata, previews) = split_documents(&generated);
+    let generated = generated_document();
+    let (metadata, previews) = split_documents(generated);
     let committed: Value = serde_json::from_str(include_str!("../../../docs/modules/modules.json"))
         .expect("the committed module catalogue is valid JSON");
     check!(
@@ -2816,8 +2823,8 @@ fn plane9_effect_rename_preserves_registry_aliases_metadata_licences_and_catalog
 
     // G — the generator and both checked-in catalogue projections use the same
     // canonical registry names and expected shader/ISF counts.
-    let generated = build_document(&corpus);
-    let (metadata, previews) = split_documents(&generated);
+    let generated = generated_document();
+    let (metadata, previews) = split_documents(generated);
     let committed_metadata: Value =
         serde_json::from_str(include_str!("../../../docs/modules/modules.json"))
             .expect("the committed module catalogue is valid JSON");

@@ -129,7 +129,7 @@ GUI_RUN_ARGS := --net=host --shm-size=1g --ulimit core=0 $(DRI_ARGS) $(GUI_ENV) 
 MIN_FREE_GB ?= 20
 
 .DEFAULT_GOAL := build
-.PHONY: build appimage vmodv-appimage-check vmodv-deb vmodv-deb-check clean dev vmodv vmodv-debug vmodv-shot lint format test-e2e test-e2e-vmodv coverage-clean coverage-report coverage-lcov coverage-merge coverage-summary engine engine-test engine-lint engine-run rave-reencode shell docker-rust docker-wasm docker-cargo-volume docker-package docker-reset disk-guard disk-clean disk-clean-targets version web-check web-test web-build web-serve
+.PHONY: build appimage vmodv-appimage-check vmodv-deb vmodv-deb-prebuilt vmodv-deb-check clean dev vmodv vmodv-debug vmodv-shot lint format test-e2e test-e2e-vmodv test-renderers-shard coverage-clean coverage-report coverage-lcov coverage-merge coverage-summary engine engine-test engine-lint engine-run rave-reencode shell docker-rust docker-wasm docker-cargo-volume docker-package docker-reset disk-guard disk-clean disk-clean-targets version web-check web-test web-build web-serve
 
 disk-guard:
 	@free=$$(df -Pk "$(CURDIR)" | awk 'NR==2 {print int($$4/1048576)}'); \
@@ -230,6 +230,25 @@ vmodv-deb: disk-guard
 		--target deb \
 		--output type=local,dest="$(DIST_DIR)" \
 		$(DOCKER_BUILD_ARGS) .
+
+# Package a .deb around a prebuilt binary at prebuilt/modv: the release
+# workflow builds the binary once per architecture (on the oldest Ubuntu
+# base) and every per-Ubuntu leg then only stages and checks the package
+# tree, instead of recompiling the workspace eight times. The script's
+# explicit --binary skips its cargo build.
+vmodv-deb-prebuilt: docker-rust
+	mkdir -p "$(DIST_DIR)" prebuilt
+	$(DOCKER) run --rm \
+		--ulimit core=0 \
+		--user "$(HOST_UID):$(HOST_GID)" \
+		-e HOME=/tmp \
+		-e APP_VERSION="$(VMODV_VERSION)" \
+		-e DEB_ARCH="$(DEB_ARCH)" \
+		-e DEB_SUFFIX="$(DEB_SUFFIX)" \
+		-v "$(CURDIR)":/app \
+		-w /app \
+		"$(RUST_IMAGE)" \
+		bash /app/tools/vmodv-deb.sh --binary /app/prebuilt/modv --dist /app/$(DIST_DIR)
 
 # Re-run the metadata/file-list/binary checks on an already-built package.
 vmodv-deb-check: docker-rust
@@ -353,10 +372,21 @@ test-renderers: docker-cargo-volume
 	$(call run-cargo-test,test -p modv-renderers -- --test-threads=1 --skip test_gpu)
 
 # GPU-executed shader unit tests (compute shim, built-in registry, ISF corpus).
-# CI runs this step immediately before the e2e suites in the same job, and
-# skips these tests in the workspace sweep so they are not run twice.
+# Local/full-suite companion to `test-renderers`: CI runs the same tests in
+# the `test_gpu_isf`/`test_gpu_render` shards (see `test-renderers-shard`),
+# and skips them in the workspace sweep so they are not run twice.
 test-shader-gpu: docker-cargo-volume
 	$(call run-cargo-test,test -p modv-renderers --lib test_gpu -- --test-threads=1)
+
+# One CI shard of the modv-renderers suite. The workflows partition the crate
+# by test-name filter across parallel runners (SHARD_ARGS carries the complete
+# cargo test arguments, including any `--skip` list and the serial
+# `--test-threads=1`): `point10::scene_tests::`, `test_gpu_isf::`,
+# `test_gpu_render::`, and everything else. The shards are disjoint and their
+# union is the whole crate, so together they run exactly what `test-renderers`
+# + `test-shader-gpu` run locally.
+test-renderers-shard: docker-cargo-volume
+	$(call run-cargo-test,test -p modv-renderers $(SHARD_ARGS))
 
 engine-lint: docker-cargo-volume
 	$(call run-cargo,clippy --all-targets -- -D warnings)
@@ -525,21 +555,40 @@ coverage-lcov: docker-cargo-volume
 	@find "$(CURDIR)/crates" -maxdepth 1 -name '*.profraw' -delete
 	$(call run-cargo,llvm-cov report --lcov --output-path /app/coverage/lcov.info) > /dev/null
 
-# `actions/download-artifact` places the four independent profiles under
-# coverage/profiles/{workspace,validate,renderers,e2e}/ on the runner. lcov sums
-# the per-line counts; genhtml renders the combined tracefile as one report.
-coverage-merge: docker-rust
+# `actions/download-artifact` places the independent profiles under
+# coverage/profiles/{workspace,validate,renderers/<shard>,e2e}/ on the runner.
+# lcov sums the per-line counts; genhtml renders the combined tracefile as one
+# report. When the host provides lcov/genhtml (CI installs them with apt) the
+# merge runs directly instead of building the Rust toolchain image just to
+# run two classification tools in a container.
+coverage-merge:
 	@mkdir -p "$(CURDIR)/coverage"
-	$(DOCKER) run --rm --user "$(HOST_UID):$(HOST_GID)" -e HOME=/tmp \
-		-v "$(CURDIR)":/app -w /app \
-		"$(RUST_IMAGE)" \
-		bash -c 'lcov -a coverage/profiles/workspace/lcov.info \
+	@if command -v lcov >/dev/null 2>&1 && command -v genhtml >/dev/null 2>&1; then \
+		lcov -a coverage/profiles/workspace/lcov.info \
 			-a coverage/profiles/validate/lcov.info \
-			-a coverage/profiles/renderers/lcov.info \
+			-a coverage/profiles/renderers/scene-tests/lcov.info \
+			-a coverage/profiles/renderers/gpu-isf/lcov.info \
+			-a coverage/profiles/renderers/gpu-render/lcov.info \
+			-a coverage/profiles/renderers/rest/lcov.info \
 			-a coverage/profiles/e2e/lcov.info \
 			-o coverage/lcov.info \
-			&& genhtml coverage/lcov.info --output-directory coverage/html \
-				--title "VmodV line coverage"'
+		&& genhtml coverage/lcov.info --output-directory coverage/html \
+			--title "VmodV line coverage"; \
+	else \
+		$(MAKE) docker-rust && $(DOCKER) run --rm --user "$(HOST_UID):$(HOST_GID)" -e HOME=/tmp \
+			-v "$(CURDIR)":/app -w /app \
+			"$(RUST_IMAGE)" \
+			bash -c 'lcov -a coverage/profiles/workspace/lcov.info \
+				-a coverage/profiles/validate/lcov.info \
+				-a coverage/profiles/renderers/scene-tests/lcov.info \
+				-a coverage/profiles/renderers/gpu-isf/lcov.info \
+				-a coverage/profiles/renderers/gpu-render/lcov.info \
+				-a coverage/profiles/renderers/rest/lcov.info \
+				-a coverage/profiles/e2e/lcov.info \
+				-o coverage/lcov.info \
+				&& genhtml coverage/lcov.info --output-directory coverage/html \
+					--title "VmodV line coverage"'; \
+	fi
 
 # Print a Markdown coverage table for $GITHUB_STEP_SUMMARY, alongside the
 # Docker build summary the build-push steps already write. Pure host python3

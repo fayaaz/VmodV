@@ -98,7 +98,7 @@ jobs:
         run: make engine-lint
 
   workspace:
-    name: Workspace tests (modv-app, modv-renderers excluded, serial)
+    name: Workspace tests (modv-app, modv-renderers excluded)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     # release.yml's `validate-workspace` job runs this sweep on main. Keep it
@@ -111,15 +111,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # One shared Linux test cache for every test job (see release.yml):
+      # per-job keys kept multiple copies of the ~3 GB target tree in the
+      # 10 GB cache quota, evicting each other.
       - name: Cache cargo registry and target
         uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
             crates/target
-          key: ${{ runner.os }}-ci-workspace-cargo-${{ hashFiles('crates/Cargo.lock') }}
+          key: ${{ runner.os }}-ci-cargo-${{ hashFiles('crates/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-ci-workspace-cargo-
             ${{ runner.os }}-ci-cargo-
 
       - name: Prepare Linux runner
@@ -141,10 +143,16 @@ jobs:
       - name: Clean stale coverage artifacts
         run: make coverage-clean
 
-      # GPU/kittest suites share one lavapipe device. Renderer/GPU and
-      # real-binary suites run in their own parallel jobs.
-      - name: Workspace tests (modv-app, modv-renderers excluded, serial)
-        run: make engine-test ARGS="--workspace --exclude modv-app --exclude modv-renderers -- --test-threads=1 --skip test_gpu"
+      # Renderer/GPU suites run in their own parallel jobs; `--skip test_gpu`
+      # keeps them out of this sweep. The GPU tests that remain share one
+      # engine per test binary, so the sweep runs parallel (4 threads).
+      # modv-ui is excluded here and runs serial below: its kittest suites
+      # create a wgpu Instance per test, which segfaults lavapipe in parallel.
+      - name: Workspace tests (modv-app, modv-renderers, modv-ui excluded)
+        run: make engine-test ARGS="--workspace --exclude modv-app --exclude modv-renderers --exclude modv-ui -- --test-threads=4 --skip test_gpu"
+
+      - name: modv-ui tests (serial)
+        run: make engine-test ARGS="-p modv-ui -- --test-threads=1 --skip test_gpu"
 
       - name: Generate coverage profile
         run: make coverage-lcov
@@ -201,10 +209,11 @@ jobs:
       - name: Clean stale coverage artifacts
         run: make coverage-clean
 
-      # Serial: the modv-app GPU/kittest suites share one lavapipe device.
+      # The modv-app GPU tests share one engine per test binary, so the unit
+      # suite runs parallel (4 threads); the static guards stay serial.
       # Workspace, renderer/GPU and real-binary suites run independently below.
-      - name: modv-app unit tests (serial)
-        run: make engine-test ARGS="-p modv-app --lib -- --test-threads=1"
+      - name: modv-app unit tests
+        run: make engine-test ARGS="-p modv-app --lib -- --test-threads=4"
 
       - name: modv-app static and packaging guard tests (serial)
         run: make test-static-guards
@@ -220,10 +229,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Point10 volume simulations, ISF corpus checks and GPU shader units share
+  # one lavapipe device, so each shard stays serial (`--test-threads=1`), but
+  # the suite is partitioned by test-name filter across parallel matrix
+  # runners (see release.yml's `validate-renderers`). The `scene-tests`
+  # shard owns saving the shared Linux test cache; the others restore it.
   renderers:
-    name: Renderer and GPU shader tests (serial)
+    name: Renderer tests (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: scene-tests
+            args: "--lib point10::scene_tests:: -- --test-threads=1"
+            save-cache: true
+          - shard: gpu-isf
+            args: "--lib test_gpu_isf:: -- --test-threads=1"
+          - shard: gpu-render
+            args: "--lib test_gpu_render:: -- --test-threads=1"
+          - shard: rest
+            args: "-- --test-threads=1 --skip point10::scene_tests:: --skip test_gpu_isf:: --skip test_gpu_render::"
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     if: ${{ github.ref != 'refs/heads/main' }}
     env:
       DOCKER_BUILD_ARGS: --cache-from type=gha,scope=rust-toolchain
@@ -233,14 +260,25 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Cache cargo registry and target
+        if: ${{ matrix.save-cache }}
         uses: actions/cache@v6
         with:
           path: |
             .cargo-cache
             crates/target
-          key: ${{ runner.os }}-ci-renderers-cargo-${{ hashFiles('crates/Cargo.lock') }}
+          key: ${{ runner.os }}-ci-cargo-${{ hashFiles('crates/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-ci-renderers-cargo-
+            ${{ runner.os }}-ci-cargo-
+
+      - name: Restore cargo registry and target
+        if: ${{ !matrix.save-cache }}
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            .cargo-cache
+            crates/target
+          key: ${{ runner.os }}-ci-cargo-${{ hashFiles('crates/Cargo.lock') }}
+          restore-keys: |
             ${{ runner.os }}-ci-cargo-
 
       - name: Prepare Linux runner
@@ -262,13 +300,8 @@ jobs:
       - name: Clean stale coverage artifacts
         run: make coverage-clean
 
-      # Point10 volume simulations, ISF corpus checks and GPU shader units
-      # share lavapipe, so these two suites stay serial on their own runner.
-      - name: modv-renderers tests (serial)
-        run: make test-renderers
-
-      - name: GPU shader unit tests (serial)
-        run: make test-shader-gpu
+      - name: modv-renderers shard tests (serial)
+        run: make test-renderers-shard SHARD_ARGS="${{ matrix.args }}"
 
       - name: Generate coverage profile
         run: make coverage-lcov
@@ -276,7 +309,7 @@ jobs:
       - name: Upload coverage profile
         uses: actions/upload-artifact@v7
         with:
-          name: vmodv-coverage-renderers
+          name: vmodv-coverage-renderers-${{ matrix.shard }}
           path: coverage/lcov.info
           if-no-files-found: error
           retention-days: 7
@@ -299,9 +332,8 @@ jobs:
           path: |
             .cargo-cache
             crates/target
-          key: ${{ runner.os }}-ci-e2e-cargo-${{ hashFiles('crates/Cargo.lock') }}
+          key: ${{ runner.os }}-ci-cargo-${{ hashFiles('crates/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-ci-e2e-cargo-
             ${{ runner.os }}-ci-cargo-
 
       - name: Prepare Linux runner
@@ -362,11 +394,29 @@ jobs:
           name: vmodv-coverage-test
           path: coverage/profiles/validate
 
-      - name: Download renderer profile
+      - name: Download renderer scene-tests profile
         uses: actions/download-artifact@v8
         with:
-          name: vmodv-coverage-renderers
-          path: coverage/profiles/renderers
+          name: vmodv-coverage-renderers-scene-tests
+          path: coverage/profiles/renderers/scene-tests
+
+      - name: Download renderer gpu-isf profile
+        uses: actions/download-artifact@v8
+        with:
+          name: vmodv-coverage-renderers-gpu-isf
+          path: coverage/profiles/renderers/gpu-isf
+
+      - name: Download renderer gpu-render profile
+        uses: actions/download-artifact@v8
+        with:
+          name: vmodv-coverage-renderers-gpu-render
+          path: coverage/profiles/renderers/gpu-render
+
+      - name: Download renderer rest profile
+        uses: actions/download-artifact@v8
+        with:
+          name: vmodv-coverage-renderers-rest
+          path: coverage/profiles/renderers/rest
 
       - name: Download e2e profile
         uses: actions/download-artifact@v8
@@ -374,21 +424,10 @@ jobs:
           name: vmodv-coverage-e2e
           path: coverage/profiles/e2e
 
-      - name: Prepare Linux runner
-        uses: ./.github/actions/prepare-linux-runner
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Build Rust toolchain image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: rust
-          tags: modv-rust:local
-          load: true
-          cache-from: type=gha,scope=rust-toolchain
-          cache-to: type=gha,mode=max,scope=rust-toolchain
+      # The merge only needs lcov/genhtml; installing them on the runner is
+      # far cheaper than building the Rust toolchain image for a container.
+      - name: Install lcov tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lcov
 
       - name: Merge coverage profiles
         run: make coverage-merge
@@ -430,15 +469,8 @@ jobs:
           # tools/version.sh derives the installer version from the tags
           fetch-depth: 0
 
-      - name: Cache cargo registry and target
-        uses: actions/cache@v6
-        with:
-          path: |
-            .cargo-cache
-            crates/target
-          key: ${{ runner.os }}-ci-${{ matrix.arch }}-cargo-${{ hashFiles('crates/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-ci-${{ matrix.arch }}-cargo-
+      # No actions/cache step: `make build` runs in BuildKit, whose cache
+      # mounts hold the cargo target; the host crates/target stays empty.
 
       - name: Prepare Linux runner
         uses: ./.github/actions/prepare-linux-runner

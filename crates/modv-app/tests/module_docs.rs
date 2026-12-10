@@ -16,6 +16,17 @@ fn corpus() -> &'static Path {
         .leak()
 }
 
+/// The catalogue document, built once and shared by every test in this
+/// binary. `build_document` walks the whole registry and translates every
+/// ISF preview, so rebuilding it per test dominated this suite's runtime;
+/// the document is a read-only value, so sharing changes no assertion.
+/// `document_is_deterministic` is the exception: it builds fresh documents
+/// precisely to prove two builds agree.
+fn document() -> &'static serde_json::Value {
+    static DOCUMENT: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    DOCUMENT.get_or_init(|| build_document(corpus()))
+}
+
 fn manifest() -> serde_json::Value {
     serde_json::from_str(include_str!("../../../tests/fixtures/module-parity.json"))
         .expect("the parity manifest must be valid JSON")
@@ -23,7 +34,7 @@ fn manifest() -> serde_json::Value {
 
 #[test]
 fn document_covers_every_registered_module_in_the_parity_manifest() {
-    let doc = build_document(corpus());
+    let doc = document();
     let manifest = manifest();
     let modules = doc["modules"].as_array().expect("modules array");
 
@@ -83,7 +94,7 @@ fn every_registered_module_has_a_descriptive_tag_beyond_its_baseline() {
 
 #[test]
 fn every_module_has_a_unique_id_and_a_real_name() {
-    let doc = build_document(corpus());
+    let doc = document();
     let modules = doc["modules"].as_array().unwrap();
 
     let mut ids = std::collections::HashSet::new();
@@ -105,7 +116,7 @@ fn every_module_has_a_unique_id_and_a_real_name() {
 
 #[test]
 fn shader_and_isf_modules_ship_compilable_wgsl_previews() {
-    let doc = build_document(corpus());
+    let doc = document();
     let modules = doc["modules"].as_array().unwrap();
 
     let mut shader_previews = 0;
@@ -163,7 +174,7 @@ fn shader_and_isf_modules_ship_compilable_wgsl_previews() {
 
 #[test]
 fn props_and_metadata_are_included_for_gallery_cards() {
-    let doc = build_document(corpus());
+    let doc = document();
     let modules = doc["modules"].as_array().unwrap();
 
     let plasma = modules
@@ -191,7 +202,7 @@ fn props_and_metadata_are_included_for_gallery_cards() {
 
 #[test]
 fn manga_screentone_is_registered_with_its_comic_controls() {
-    let doc = build_document(corpus());
+    let doc = document();
     let module = doc["modules"]
         .as_array()
         .expect("modules array")
@@ -237,7 +248,7 @@ fn manga_screentone_is_registered_with_its_comic_controls() {
 
 #[test]
 fn comic_sobel_outline_is_registered_with_its_controls() {
-    let doc = build_document(corpus());
+    let doc = document();
     let module = doc["modules"]
         .as_array()
         .expect("modules array")
@@ -281,7 +292,7 @@ fn comic_sobel_outline_is_registered_with_its_controls() {
 
 #[test]
 fn danner_starkly_is_registered_with_its_rotoscope_controls() {
-    let doc = build_document(corpus());
+    let doc = document();
     let module = doc["modules"]
         .as_array()
         .expect("modules array")
@@ -364,7 +375,7 @@ fn document_is_deterministic() {
 /// that can be browsed and previewed on their own.
 #[test]
 fn published_catalogue_excludes_transition_modules() {
-    let full = build_document(corpus());
+    let full = document();
     assert_eq!(
         full["modules"]
             .as_array()
@@ -376,7 +387,7 @@ fn published_catalogue_excludes_transition_modules() {
         "every transition remains in the registry document"
     );
 
-    let (metadata, previews) = split_documents(&full);
+    let (metadata, previews) = split_documents(full);
     let modules = metadata["modules"].as_array().unwrap();
     assert!(
         modules
