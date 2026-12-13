@@ -1438,8 +1438,8 @@ mod tests {
             manifest["counts"]["point10"]
         );
         check!(
-            manifest["counts"]["total"].as_u64() == Some(562),
-            "manifest: total is {:?}, expected 557",
+            manifest["counts"]["total"].as_u64() == Some(563),
+            "manifest: total is {:?}, expected 563",
             manifest["counts"]["total"]
         );
         let manifest_names: Vec<&str> = manifest["point10"]
@@ -1473,8 +1473,8 @@ mod tests {
             catalogue["counts"]["point10"]
         );
         check!(
-            catalogue["counts"]["total"].as_u64() == Some(467),
-            "catalogue: total is {:?}, expected 467",
+            catalogue["counts"]["total"].as_u64() == Some(468),
+            "catalogue: total is {:?}, expected 468",
             catalogue["counts"]["total"]
         );
         let catalogue_modules = catalogue["modules"].as_array().expect("catalogue modules");

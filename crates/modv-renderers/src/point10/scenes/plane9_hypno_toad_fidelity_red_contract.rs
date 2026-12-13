@@ -277,8 +277,8 @@ fn plane9_hypno_toad_fidelity_red_contract() {
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(562),
-        "A: manifest total is {:?}, expected 562",
+        manifest["counts"]["total"].as_u64() == Some(563),
+        "A: manifest total is {:?}, expected 563",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -329,13 +329,13 @@ fn plane9_hypno_toad_fidelity_red_contract() {
         catalogue["counts"]["point10"]
     );
     check!(
-        catalogue["counts"]["total"].as_u64() == Some(467),
-        "A: catalogue total is {:?}, expected 467",
+        catalogue["counts"]["total"].as_u64() == Some(468),
+        "A: catalogue total is {:?}, expected 468",
         catalogue["counts"]["total"]
     );
     check!(
-        catalogue["modules"].as_array().map(Vec::len) == Some(467),
-        "A: catalogue modules array must contain 467 entries"
+        catalogue["modules"].as_array().map(Vec::len) == Some(468),
+        "A: catalogue modules array must contain 468 entries"
     );
     let catalogue_matches: Vec<_> = catalogue["modules"]
         .as_array()

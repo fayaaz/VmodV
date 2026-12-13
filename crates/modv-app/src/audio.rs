@@ -252,6 +252,8 @@ pub fn snapshot_to_frame(snapshot: &AudioSnapshot) -> AudioFrame {
         mid: bands[1],
         treble: bands[2],
         beat: sanitize(snapshot.beat),
+        // Filled from the frame's tempo clock by the compositor.
+        beat_phase: 0.0,
         wave,
         byte_frequency_data: snapshot.byte_frequency_data,
         lanes: sanitize_array(&snapshot.lanes),

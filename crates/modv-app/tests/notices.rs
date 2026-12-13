@@ -1817,8 +1817,8 @@ fn plane9_batch_ten_registry_provenance_catalogue_and_gpu_contract() {
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(562),
-        "manifest: total is {:?}, expected 562",
+        manifest["counts"]["total"].as_u64() == Some(563),
+        "manifest: total is {:?}, expected 563",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -1865,8 +1865,8 @@ fn plane9_batch_ten_registry_provenance_catalogue_and_gpu_contract() {
         generated["counts"]["point10"]
     );
     check!(
-        generated["counts"]["total"].as_u64() == Some(562),
-        "catalogue: total is {:?}, expected 562",
+        generated["counts"]["total"].as_u64() == Some(563),
+        "catalogue: total is {:?}, expected 563",
         generated["counts"]["total"]
     );
     let modules = generated["modules"]
@@ -2118,8 +2118,8 @@ fn plane9_batch_two_seven_registry_provenance_catalogue_and_gpu_contract() {
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(562),
-        "manifest: total is {:?}, expected 562",
+        manifest["counts"]["total"].as_u64() == Some(563),
+        "manifest: total is {:?}, expected 563",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -2171,8 +2171,8 @@ fn plane9_batch_two_seven_registry_provenance_catalogue_and_gpu_contract() {
         generated["counts"]["point10"]
     );
     check!(
-        generated["counts"]["total"].as_u64() == Some(562),
-        "catalogue: total is {:?}, expected 562",
+        generated["counts"]["total"].as_u64() == Some(563),
+        "catalogue: total is {:?}, expected 563",
         generated["counts"]["total"]
     );
     let modules = generated["modules"]
@@ -2842,7 +2842,7 @@ fn plane9_effect_rename_preserves_registry_aliases_metadata_licences_and_catalog
     check!(
         generated["counts"]["shader"].as_u64() == Some(35)
             && generated["counts"]["isf"].as_u64() == Some(450)
-            && generated["counts"]["total"].as_u64() == Some(562),
+            && generated["counts"]["total"].as_u64() == Some(563),
         "G: generated catalogue shader/ISF/total counts changed"
     );
 

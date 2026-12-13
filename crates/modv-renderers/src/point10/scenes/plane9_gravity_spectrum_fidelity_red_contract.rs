@@ -345,8 +345,8 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(562),
-        "A: manifest total count is {:?}, expected 562",
+        manifest["counts"]["total"].as_u64() == Some(563),
+        "A: manifest total count is {:?}, expected 563",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -386,9 +386,9 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
     .expect("parse docs/modules/modules.json");
     check!(
         catalogue["counts"]["point10"].as_u64() == Some(61)
-            && catalogue["counts"]["total"].as_u64() == Some(467)
-            && catalogue["modules"].as_array().map(Vec::len) == Some(467),
-        "A: catalogue counts/modules must be 57/465/465, got {:?} and {:?}",
+            && catalogue["counts"]["total"].as_u64() == Some(468)
+            && catalogue["modules"].as_array().map(Vec::len) == Some(468),
+        "A: catalogue counts/modules must be 61/468/468, got {:?} and {:?}",
         catalogue["counts"],
         catalogue["modules"].as_array().map(Vec::len)
     );

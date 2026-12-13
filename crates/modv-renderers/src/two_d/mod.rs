@@ -130,6 +130,10 @@ pub struct AudioFrame {
     pub treble: f32,
     /// Beat envelope for the current frame, 0..1 (`features.p10.beat`).
     pub beat: f32,
+    /// Accumulated musical beats from the live tempo (`FrameInfo.beat_phase`
+    /// on the desktop path). 0 when no tempo clock is feeding the frame;
+    /// beat-timed 2D modules divide it by their period prop.
+    pub beat_phase: f32,
     /// 1024 time-domain samples, -1..1 (the `features.buffer` analogue).
     pub wave: [f32; 1024],
     /// 1024 FFT bins, 0..255.
@@ -157,6 +161,7 @@ impl Default for AudioFrame {
             mid: 0.0,
             treble: 0.0,
             beat: 0.0,
+            beat_phase: 0.0,
             wave: [0.0; 1024],
             byte_frequency_data: [0; 1024],
             lanes: [0.0; 12],
@@ -189,6 +194,7 @@ impl AudioFrame {
             mid: 0.4,
             treble: 0.3,
             beat: 1.0,
+            beat_phase: 0.0,
             wave,
             byte_frequency_data,
             lanes: [0.6, 0.4, 0.3, 0.6, 0.4, 0.3, 0.6, 0.4, 0.3, 0.6, 0.4, 0.3],

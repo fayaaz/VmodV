@@ -3083,7 +3083,36 @@ mod tests {
         assert_eq!(registry.kind("Ball"), Some(ModuleKind::TwoD));
         assert_eq!(registry.kind("Not A Module"), None);
         assert_eq!(registry.shader_modules().len(), 35);
-        assert_eq!(registry.two_d_definitions().len(), 16);
+        assert_eq!(registry.two_d_definitions().len(), 17);
+    }
+
+    #[test]
+    fn text_cube_is_registered_with_text_and_timing_props() {
+        let registry = ModuleRegistry::builtin();
+        assert_eq!(registry.kind("Text Cube"), Some(ModuleKind::TwoD));
+        let defaults = registry
+            .default_props("Text Cube")
+            .expect("Text Cube has prop defaults");
+        assert_eq!(
+            defaults.get("text").and_then(Value::as_str),
+            Some("TEXT CUBE"),
+            "Text Cube must ship a usable default text"
+        );
+        assert_eq!(
+            defaults.get("period").and_then(Value::as_f64),
+            Some(1.0),
+            "one beat/second per face by default"
+        );
+        assert_eq!(
+            defaults.get("timingMode").and_then(Value::as_str),
+            Some("beats")
+        );
+        // The timing props are ordinary numeric/enum props, so input links
+        // and tweens can drive them like any other module prop.
+        let schema = registry.prop_schema("Text Cube", "period");
+        assert_eq!(schema.map(|schema| schema.type_), Some("float".to_string()));
+        let schema = registry.prop_schema("Text Cube", "timingMode");
+        assert_eq!(schema.map(|schema| schema.type_), Some("enum".to_string()));
     }
 
     #[test]
@@ -3396,7 +3425,7 @@ mod tests {
         }
 
         // Built-in shader + 2D + Point10 definitions, all unique.
-        assert_eq!(map.len(), 35 + 16 + 61, "built-in shader + 2D + Point10");
+        assert_eq!(map.len(), 35 + 17 + 61, "built-in shader + 2D + Point10");
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["type"], json!("float"));
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["min"], json!(0.01));
     }
@@ -4839,7 +4868,7 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 16 + 61 + 450 + milkdrop_count,
+            35 + 17 + 61 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
     }
@@ -4915,12 +4944,12 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 16 + 61 + 450 + milkdrop_count,
+            35 + 17 + 61 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
         assert_eq!(
             manifest["counts"]["total"].as_u64(),
-            Some(562),
+            Some(563),
             "manifest total"
         );
     }

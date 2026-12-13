@@ -195,8 +195,8 @@ fn plane9_evil_box_fidelity_red_contract() {
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(562),
-        "G: manifest total is {:?}, expected 562",
+        manifest["counts"]["total"].as_u64() == Some(563),
+        "G: manifest total is {:?}, expected 563",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -230,8 +230,8 @@ fn plane9_evil_box_fidelity_red_contract() {
         catalogue["counts"]["point10"]
     );
     check!(
-        catalogue["counts"]["total"].as_u64() == Some(467),
-        "G: catalogue total is {:?}, expected 467",
+        catalogue["counts"]["total"].as_u64() == Some(468),
+        "G: catalogue total is {:?}, expected 468",
         catalogue["counts"]["total"]
     );
     let catalogue_matches: Vec<_> = catalogue["modules"]

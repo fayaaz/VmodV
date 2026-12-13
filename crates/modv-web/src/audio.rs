@@ -28,6 +28,8 @@ pub fn snapshot_to_frame(snapshot: &AudioSnapshot) -> AudioFrame {
         mid: sanitize(snapshot.bands[1]),
         treble: sanitize(snapshot.bands[2]),
         beat: sanitize(snapshot.beat),
+        // The browser shell has no tempo clock feeding frames yet.
+        beat_phase: 0.0,
         wave,
         byte_frequency_data: snapshot.byte_frequency_data,
         lanes: sanitize_array(&snapshot.lanes),

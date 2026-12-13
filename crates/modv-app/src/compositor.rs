@@ -2671,7 +2671,12 @@ impl Compositor {
         let queue = self.queue.clone();
         let texture_id = two_d_texture_id(module_id);
         let props = &module.props;
-        let audio = &frame.audio;
+        // Beat-timed 2D modules (Text Cube) read the accumulated tempo
+        // clock off the audio frame; stamp the frame's beat phase onto the
+        // clone the module contexts borrow.
+        let mut audio_owned = frame.audio.clone();
+        audio_owned.beat_phase = frame.beat_phase;
+        let audio = &audio_owned;
         // The JS `delta` argument is the `requestAnimationFrame` timestamp
         // (`renderers/2d/index.js:24`), i.e. a monotonic millisecond clock —
         // not a frame delta; `Bar.js:62` and `Concentrics.js:78` integrate it.
