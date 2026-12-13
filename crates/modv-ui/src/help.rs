@@ -28,6 +28,7 @@ pub enum HelpTopic {
     ExpressionLink,
     Gallery,
     Scenes,
+    AutoMode,
     LiveOutput,
     Inspector,
     Media,
@@ -58,6 +59,7 @@ impl HelpTopic {
         Self::ExpressionLink,
         Self::Gallery,
         Self::Scenes,
+        Self::AutoMode,
         Self::LiveOutput,
         Self::Inspector,
         Self::Media,
@@ -88,6 +90,7 @@ impl HelpTopic {
             Self::ExpressionLink => "Expression",
             Self::Gallery => "Module Gallery",
             Self::Scenes => "Scenes",
+            Self::AutoMode => "Auto mode",
             Self::LiveOutput => "Live Output",
             Self::Inspector => "Inspector",
             Self::Media => "Media",
@@ -108,13 +111,43 @@ impl HelpTopic {
     pub const fn body(self) -> &'static str {
         match self {
             Self::Welcome => {
-                "The Help panel shows a short description of the feature you last clicked. \
-                Click a Group, Gallery tile, tab or Scene to read about it here."
+                "New here? VmodV performs visuals live — you don't render a video, \
+                you play the output as the music plays.\n\
+                \n\
+                Layers are the horizontal lanes in the Scenes grid (and the outlines in the \
+                Groups panel). Each Layer holds one or more Groups, drawn in list order with \
+                Layer 1 underneath; each Group holds Modules (shaders, 2D effects, Point10 \
+                scenes, video…) in list order. Together they composite into Live Output.\n\
+                \n\
+                The usual flow:\n\
+                1. Play music, then pick the sound in the Audio tab — System audio \
+                (loopback) for whatever this machine is playing, or a microphone/interface. \
+                The seeded Scenes and their audio links react to its bands, tempo and phrases \
+                straight away.\n\
+                2. Drive it by hand first: click a column header in the Scenes grid to apply \
+                a whole Scene, or click a cell to swap just that Layer. Press Open output \
+                (in the bar above the grid) to put the result on a second screen or fullscreen.\n\
+                3. Go hands-free with Auto mode: choose a Playlist, Scene order and min/max \
+                timing in the bar above the grid, then press Start Auto mode. Each Layer \
+                advances on its own schedule and crossfades to its next Scene, so Background, \
+                Foreground and Effects change independently.\n\
+                4. Make it yours: drag a tile from the Module Gallery onto a Group (or \
+                double-click it to add it to the focused Group), select the Module to tweak \
+                it in the Inspector, and use + link to drive a control from audio, MIDI, \
+                a Tween or Draw.\n\
+                \n\
+                This Help frame explains whatever you clicked last — a Group, tab, Gallery \
+                tile or Scene cell. Press F1 for keyboard shortcuts."
             }
             Self::Groups => {
                 "Groups contain Modules. Modules within Groups can be rearranged to change \
-                the drawing order. Groups are stacked into Layers: each Layer can hold one or \
-                more Groups, and the panel's layer outline shows which Groups belong together. \
+                the drawing order.\n\
+                \n\
+                Groups are stacked into Layers: each Layer can hold one or more Groups, and \
+                the panel's layer outline shows which Groups belong together. Layers draw in \
+                order, Layer 1 underneath, so a Background Layer, a Foreground Layer and an \
+                Effects Layer build one image in Live Output.\n\
+                \n\
                 Select several Groups with Ctrl/Cmd- or Shift-click and drag them onto a Scene \
                 cell to copy the whole selection into that Layer. Right-click a Layer header \
                 to save the selected Groups into that Layer of the applied Scene."
@@ -168,19 +201,55 @@ impl HelpTopic {
                 into a Group. Double clicking a Module will add it to the currently focused Group."
             }
             Self::Scenes => {
-                "Scenes are full snapshots of the app: every Group, Module, Input Link, \
-                Expression, Tween and MIDI device is saved using the same JSON format as a preset. \
-                The grid shows Scenes as columns and Layers as lanes: click a column header to apply \
-                a whole Scene, or a cell to swap that Layer and every Group in it. Auto mode runs \
-                through the enabled Scenes, in order or randomly, switching on musical phrase changes \
-                detected from the bass audio band and crossfading the Layers between Scenes. Each \
-                Layer independently waits a random time between the default min and max cell times \
-                before it advances, so Layers change on their own schedule rather than all at once. \
-                Right-click a Scene header to make it standalone (its header and cells are highlighted): Auto mode \
-                then only ever shows it whole-screen — when the first Layer advances onto it, every \
-                Layer follows — and when its time runs out all Layers move on together. \
-                Ctrl-drag a grid cell onto another Scene to copy its Layer exactly. A Scene JSON can \
-                be opened like a preset, and all Scenes can be exported and imported as a playlist JSON."
+                "A Scene is a full snapshot of the app: every Group, Module, Input Link, \
+                Expression, Tween and MIDI device, saved as preset JSON.\n\
+                \n\
+                The grid — Scenes are columns, Layers are lanes:\n\
+                - Click a column header to apply a whole Scene.\n\
+                - Click a cell to swap only that Layer, and every Group in it.\n\
+                - The dot in a cell's corner turns that cell off for Auto mode (shown OFF); \
+                manual clicks still use it. A red column dot excludes the whole Scene.\n\
+                \n\
+                Auto mode, hands-free: pick a Playlist, Scene order (In order or Random) and \
+                Timing — Seconds or Bars, with min, max and fade — in the bar above the grid, \
+                then press Start Auto mode. Each Layer waits its own random dwell between min \
+                and max, may switch early on a musical phrase change (the longer it has \
+                played, the likelier), and crossfades to its next Scene. Press Stop Auto mode \
+                to take manual control again. See the Auto mode help for the full checklist.\n\
+                \n\
+                Standalone Scenes: right-click a Scene header to make it standalone (its \
+                header and cells are highlighted). Auto mode then only ever shows it \
+                whole-screen — when a Layer advances onto it, every Layer follows — and when \
+                its time runs out all Layers move on together.\n\
+                \n\
+                Editing: Ctrl-drag a grid cell onto another Scene to copy its Layer exactly. \
+                A Scene JSON can be opened like a preset, and all Scenes can be exported and \
+                imported as a playlist JSON."
+            }
+            Self::AutoMode => {
+                "Auto mode performs the Scenes grid for you, one Layer at a time.\n\
+                \n\
+                Set it up in the bar above the Scenes grid:\n\
+                1. Playlist — which set of Scenes plays. Use New Playlist in the dropdown to \
+                start a set of your own.\n\
+                2. Scene order — In order steps from column to column; Random picks any \
+                enabled Scene.\n\
+                3. Timing — Seconds, or Bars (4 beats, following the detected BPM). min is \
+                the shortest a Layer stays on a cell, max the longest, and fade how long \
+                the crossfade takes. Each Layer draws its own dwell between min and max, \
+                can switch on a musical phrase change once past min, and always crossfades \
+                with Fade while Auto mode runs.\n\
+                4. Cells — the dot in a cell's corner excludes that cell from Auto mode only \
+                (red, OFF); the red/green dot on a column header excludes the whole Scene. \
+                Manual header and cell clicks still use disabled cells and Scenes.\n\
+                \n\
+                Then press Start Auto mode. Layers advance independently, so a Background \
+                from one Scene can play under Foreground and Effects from others. Standalone \
+                Scenes (highlighted columns) are the exception: they take over whole-screen, \
+                and all Layers move on together when their time ends.\n\
+                \n\
+                Press Stop Auto mode (the same button, or Scene menu) to keep the current \
+                mix and drive the grid by hand again."
             }
             Self::LiveOutput => {
                 "The Live Output is the composited frame from all enabled Groups, \
@@ -288,6 +357,84 @@ mod tests {
                     topic.body()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn welcome_tells_a_first_time_user_the_usual_flow() {
+        let body = HelpTopic::Welcome.body().to_ascii_lowercase();
+        for expected in [
+            "audio tab",
+            "column header",
+            "click a cell",
+            "start auto mode",
+            "each layer advances on its own",
+            "gallery",
+            "inspector",
+            "1.",
+            "2.",
+            "3.",
+            "4.",
+        ] {
+            assert!(
+                body.contains(expected),
+                "Welcome should walk a first-time user through {expected:?}: {}",
+                HelpTopic::Welcome.body()
+            );
+        }
+    }
+
+    #[test]
+    fn scenes_help_separates_manual_control_from_auto_mode() {
+        let body = HelpTopic::Scenes.body().to_ascii_lowercase();
+        for expected in [
+            "start auto mode",
+            "playlist",
+            "column header",
+            "click a cell",
+        ] {
+            assert!(
+                body.contains(expected),
+                "Scenes help should mention {expected:?}: {}",
+                HelpTopic::Scenes.body()
+            );
+        }
+    }
+
+    #[test]
+    fn auto_mode_help_is_the_hands_free_checklist() {
+        let body = HelpTopic::AutoMode.body().to_ascii_lowercase();
+        for expected in [
+            "playlist",
+            "in order",
+            "random",
+            "seconds",
+            "bars",
+            "min",
+            "max",
+            "fade",
+            "each layer",
+            "stop auto mode",
+        ] {
+            assert!(
+                body.contains(expected),
+                "Auto mode help should cover {expected:?}: {}",
+                HelpTopic::AutoMode.body()
+            );
+        }
+        assert!(
+            HelpTopic::AutoMode.body().contains('\n'),
+            "Auto mode help should be broken into scannable lines"
+        );
+    }
+
+    #[test]
+    fn first_run_topics_are_broken_into_scannable_lines() {
+        for topic in [HelpTopic::Welcome, HelpTopic::Scenes, HelpTopic::AutoMode] {
+            assert!(
+                topic.body().contains('\n'),
+                "{topic:?} should use line breaks a first-time user can scan, not one wall of text"
+            );
         }
     }
 

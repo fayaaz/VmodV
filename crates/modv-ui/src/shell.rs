@@ -385,6 +385,7 @@ fn menu_bar(ui: &mut egui::Ui, snapshot: &EngineSnapshot, state: &mut UiState) {
                             "scenes/setPerformanceEnabled",
                             serde_json::json!({"enabled": !snapshot.performance.enabled}),
                         );
+                        state.focus_help_topic(HelpTopic::AutoMode);
                         ui.close();
                     }
                 });
@@ -1359,18 +1360,34 @@ fn help_frame(ui: &mut egui::Ui, state: &UiState) {
                 }
                 ui.separator();
             }
-            ui.label(egui::RichText::new(topic.body()).size(12.0));
-
-            // The frame owns all the space left below the Group list: reserve
-            // it instead of putting the documentation in a small scroll area.
+            // The frame owns all the space left below the Group list. The
+            // first-run topics (Welcome, Scenes, Auto mode) are longer than
+            // that space in the narrow panel, so the body scrolls within
+            // the remaining height instead of overflowing the panel.
+            // Topics written for first-time users break their body into
+            // headed paragraphs and numbered steps with \n; render each
+            // line as its own label so they stay scannable. Topics without
+            // breaks render exactly as before (a single line).
             let remaining = ui.available_height().max(0.0);
-            if remaining > 0.0 {
-                let (_, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), remaining), Sense::hover());
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Label, true, "Help frame")
+            let output = egui::ScrollArea::vertical()
+                .id_salt(topic.title())
+                .max_height(remaining)
+                .show(ui, |ui| {
+                    for line in topic.body().split('\n') {
+                        if line.is_empty() {
+                            ui.add_space(4.0);
+                        } else {
+                            ui.label(egui::RichText::new(line).size(12.0));
+                        }
+                    }
                 });
-            }
+            let response = ui.interact(
+                output.inner_rect,
+                ui.make_persistent_id("help-frame"),
+                Sense::hover(),
+            );
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "Help frame"));
         });
 }
 
@@ -5669,6 +5686,9 @@ fn command_palette(ctx: &egui::Context, snapshot: &EngineSnapshot, state: &mut U
             match action {
                 PaletteAction::Action(action, payload) => {
                     state.push_action(*action, payload.clone());
+                    if *action == "scenes/setPerformanceEnabled" {
+                        state.focus_help_topic(HelpTopic::AutoMode);
+                    }
                 }
                 PaletteAction::Command(command) => state.queue(command.clone()),
                 PaletteAction::AddModule(value) => {
@@ -5700,7 +5720,12 @@ fn command_palette(ctx: &egui::Context, snapshot: &EngineSnapshot, state: &mut U
         && let Some((_, action)) = filtered.get(index)
     {
         match action {
-            PaletteAction::Action(action, payload) => state.push_action(*action, payload.clone()),
+            PaletteAction::Action(action, payload) => {
+                state.push_action(*action, payload.clone());
+                if *action == "scenes/setPerformanceEnabled" {
+                    state.focus_help_topic(HelpTopic::AutoMode);
+                }
+            }
             PaletteAction::Command(command) => state.queue(command.clone()),
             PaletteAction::AddModule(value) => {
                 if let Some((module, group)) = value.split_once('|') {

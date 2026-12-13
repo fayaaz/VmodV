@@ -293,6 +293,22 @@ fn every_link_type_section_shows_its_docs() {
 }
 
 #[test]
+fn starting_auto_mode_shows_help_about_auto_mode() {
+    let mut harness = harness(Vec::new());
+    harness.run();
+
+    harness.get_by_label("Start Auto mode").click();
+    harness.run();
+
+    assert_eq!(
+        harness.state().help_topic,
+        HelpTopic::AutoMode,
+        "pressing Start Auto mode should explain the Auto mode flow in the Help frame"
+    );
+    harness.get_by_label("Auto mode");
+}
+
+#[test]
 fn clicking_a_scene_cell_shows_help_about_scenes() {
     let snapshot = EngineSnapshot {
         scenes: vec![SceneView {

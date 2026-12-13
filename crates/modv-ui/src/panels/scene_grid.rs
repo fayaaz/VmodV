@@ -14,6 +14,7 @@ use web_time::Instant;
 
 use crate::gallery_drag::GalleryDrag;
 use crate::group_drag::GroupDrag;
+use crate::help::HelpTopic;
 use crate::layout::{LayoutState, WINDOW_SCENE_TIMING};
 use crate::model::{
     COMPOSITE_OPERATIONS, EngineSnapshot, GroupView, InheritTarget, PERFORMANCE_ORDERS,
@@ -1391,6 +1392,15 @@ pub fn draw_performance_bar(
     performance_bar(ui, snapshot, actions);
 }
 
+/// What a click in the performance bar asked for, besides the queued action.
+struct PerformanceBarOutcome {
+    /// `New Playlist` was clicked, so the naming dialog should open.
+    new_playlist: bool,
+    /// Start/Stop Auto mode was toggled, so the Help frame should switch
+    /// to the Auto mode flow.
+    auto_mode_toggled: bool,
+}
+
 /// The performance bar plus the [`UiState`]-held Playlist naming dialog.
 ///
 /// The public [`draw_performance_bar`] keeps the pure `actions` API for callers
@@ -1400,9 +1410,12 @@ pub fn draw_performance_bar_with_state(
     snapshot: &EngineSnapshot,
     state: &mut UiState,
 ) {
-    let new_playlist = performance_bar(ui, snapshot, &mut state.actions);
-    if new_playlist {
+    let outcome = performance_bar(ui, snapshot, &mut state.actions);
+    if outcome.new_playlist {
         state.playlist_name_draft = Some(String::new());
+    }
+    if outcome.auto_mode_toggled {
+        state.focus_help_topic(HelpTopic::AutoMode);
     }
 }
 
@@ -1458,20 +1471,23 @@ pub fn playlist_name_dialog(ctx: &egui::Context, snapshot: &EngineSnapshot, stat
     }
 }
 
-/// The Auto mode run/order/unit controls. Returns whether `New Playlist` was
-/// clicked, so the state-aware wrapper can open the naming dialog.
+/// The Auto mode run/order/unit controls. Reports whether `New Playlist`
+/// was clicked (so the state-aware wrapper can open the naming dialog) and
+/// whether Auto mode was toggled (so it can switch the Help frame).
 fn performance_bar(
     ui: &mut egui::Ui,
     snapshot: &EngineSnapshot,
     actions: &mut Vec<UiAction>,
-) -> bool {
+) -> PerformanceBarOutcome {
     let mut new_playlist = false;
+    let mut auto_mode_toggled = false;
     let label = if snapshot.performance.enabled {
         "Stop Auto mode"
     } else {
         "Start Auto mode"
     };
     if ui.button(label).clicked() {
+        auto_mode_toggled = true;
         actions.push(UiAction::new(
             "scenes/setPerformanceEnabled",
             serde_json::json!({ "enabled": !snapshot.performance.enabled }),
@@ -1568,7 +1584,10 @@ fn performance_bar(
             serde_json::json!({ "unit": selected_unit.as_str() }),
         ));
     }
-    new_playlist
+    PerformanceBarOutcome {
+        new_playlist,
+        auto_mode_toggled,
+    }
 }
 
 /// The rest of the performance controls: the min/max/fade values and the
