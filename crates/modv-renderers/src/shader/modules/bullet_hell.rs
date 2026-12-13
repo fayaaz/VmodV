@@ -1,12 +1,20 @@
 //! Bullet Hell — a standalone vertical-shmup music visual.
 //!
-//! A neon danmaku cabinet: a player interceptor weaves along the bottom,
-//! moth drones and a boss eye hang in the upper third, and five bullet
-//! families pour out of them in spirals, ring bursts, aimed fans, falling
-//! curtains and sweeping lasers. Everything is drawn procedurally from signed
-//! distance fields and a tiny embedded pixel-art atlas (16×16, two bits per
-//! pixel) — the characters are real sprites, sampled with nearest-neighbour
-//! pixels and sheared to bank, not smooth vector blobs.
+//! A neon danmaku cabinet that plays as a continuous game: a player
+//! interceptor weaves along the bottom while drones warp in at the top,
+//! stream down the field weaving toward it, shoot back, take hits, explode
+//! and are replaced in a new lane and skin — the survivors fly clean past
+//! the interceptor and out of the bottom. A boss eye periodically enters,
+//! hovers and drains health under fire, dies in a double blast, and its
+//! skull escorts dive past the player before the next encounter warps in.
+//! Five bullet families pour out of the live drones in spirals, ring bursts,
+//! aimed fans, falling curtains and sweeping lasers. Everything is drawn
+//! procedurally from signed distance fields and a tiny embedded pixel-art
+//! atlas (16×16, two bits per pixel) — the characters are real sprites,
+//! sampled with nearest-neighbour pixels and sheared to bank, not smooth
+//! vector blobs. The whole lifecycle is a pure function of time (each
+//! flyer's descent, death and replacement are derived analytically from
+//! its cycle), so the game never needs CPU-side state.
 //!
 //! # Art
 //!
@@ -15,17 +23,21 @@
 //! shaded with the pixelfx contract: hard ramp steps, white rims and cores,
 //! saturated middles and light carried outside the silhouette. Nine bullet
 //! shapes (orb, diamond, needle, ring, petal, star, hex, crescent, eye) spin
-//! and mix across the emitters. The background is procedural and scrolling:
-//! fbm nebula, three parallax star layers, a turning mandala and a ringed
-//! planet, all streaming downward behind the playfield.
+//! and mix across the emitters. The background streams past like a real
+//! forward flight: a world-locked scrolling grid and runway rails move at
+//! exactly the flyers' descent speed, three parallax star layers outrun it
+//! or lag behind it by depth, and the fbm nebula, galaxy band, turning
+//! mandala and ringed planet all drift downward through the field.
 //!
 //! # Music reactivity
 //!
 //! The module requests `["bass", "mid", "treble"]`, so it reacts with no user
 //! setup:
 //!
-//! * **bass** grows the ring-burst radius and the boss aura, fills the boss
-//!   health bar, lengthens the thruster flame and adds a little screen shake;
+//! * **bass** grows the ring-burst radius and the boss aura, lengthens the
+//!   thruster flame and adds a little screen shake (the boss health bar
+//!   instead tracks the encounter: it drains as the boss takes hits, sits
+//!   empty while the wreckage clears, and refills on re-entry);
 //! * **mid** speeds the spiral's rotation and swings the drones' weave;
 //! * **treble** brightens the starfield and lasers and lights the power meter;
 //! * **kick** (`u.u_kick`) punches the explosion cycle, the muzzle flash, the
@@ -504,11 +516,11 @@ fn star_layer(p: vec2<f32>, t: f32, scale: f32, speed: f32, seed: f32, streak: f
 }
 
 fn nebula(p: vec2<f32>, t: f32) -> vec3<f32> {
-  // The noise field itself scrolls downward with the starfield, so the
-  // clouds travel instead of just breathing.
-  let q = vec2<f32>(p.x * 1.6, p.y * 2.4 - t * 0.06);
+  // The noise field itself scrolls downward with the starfield (≈0.12 world
+  // units/s), so the clouds travel instead of just breathing.
+  let q = vec2<f32>(p.x * 1.6, p.y * 2.4 - t * 0.29);
   let n = fbm(q);
-  let n2 = fbm(q * 1.9 + vec2<f32>(5.2, t * 0.02));
+  let n2 = fbm(q * 1.9 + vec2<f32>(5.2, 1.0));
   let mask = smoothstep(0.30, 0.75, n);
   let col = mix(vec3<f32>(0.20, 0.05, 0.32), vec3<f32>(0.03, 0.16, 0.30), n2);
   return col * mask;
@@ -516,7 +528,7 @@ fn nebula(p: vec2<f32>, t: f32) -> vec3<f32> {
 
 // A diagonal milky band of dust and distant stars, scrolling with the field.
 fn galaxy(p: vec2<f32>, t: f32) -> vec3<f32> {
-  let q = vec2<f32>(p.x * 1.2 + p.y * 0.5, p.y * 2.6 - t * 0.03);
+  let q = vec2<f32>(p.x * 1.2 + p.y * 0.5, p.y * 2.6 - t * 0.13);
   let band = exp(-pow((p.x * 0.9 + p.y * 0.9 - 0.15) * 3.2, 2.0));
   let dust = fbm(q * 1.3);
   let stars = smoothstep(0.55, 0.9, fbm(q * 3.1 + vec2<f32>(4.0, 1.0))) * 0.6;
@@ -537,9 +549,12 @@ fn planet(p: vec2<f32>, centre: vec2<f32>, radius: f32, t: f32) -> vec3<f32> {
 }
 
 // Three concentric dashed rings turning at different speeds: a procedural
-// mandala in the far distance.
+// mandala in the far distance. It drifts downward at far-parallax speed and
+// wraps above the frame; the fade hides the wrap.
 fn mandala(p: vec2<f32>, t: f32) -> vec3<f32> {
-  let local = p - vec2<f32>(0.0, 0.34);
+  let cy = -0.55 + fract(t * 0.028 / 1.9) * 1.9;
+  let fade = smoothstep(-0.55, -0.20, cy) * (1.0 - smoothstep(1.05, 1.35, cy));
+  let local = p - vec2<f32>(0.0, cy);
   let r = length(local);
   let a = atan2(local.y, local.x);
   var col = vec3<f32>(0.0);
@@ -553,7 +568,7 @@ fn mandala(p: vec2<f32>, t: f32) -> vec3<f32> {
     col += mix(vec3<f32>(0.45, 0.24, 0.08), vec3<f32>(0.24, 0.12, 0.50), fi * 0.33)
       * ring * (0.16 + glyph * 0.65);
   }
-  return col;
+  return col * fade;
 }
 
 // ===========================================================================
@@ -937,6 +952,157 @@ fn player_weapons(
 }
 
 // ===========================================================================
+// the continuous game world: scrolling terrain, flyer and boss lifecycles
+// ===========================================================================
+// Everything here is a pure function of time `t` (and the aspect), so the
+// game runs forever with no CPU state: each flyer slot owns a repeating
+// cycle — warp in at the top in a hashed lane/skin, stream downward while
+// weaving, take hits (flash ramps up as the burst approaches), die in an
+// explosion whose wreckage keeps scrolling with the world, then sit empty
+// until the replacement warps in. A minority of cycles are "passers" that
+// are never shot down and fly clean past the interceptor out of the bottom.
+
+const SCROLL_SPEED: f32 = 0.150;
+
+// A top-down terrain grid locked to the world: horizontal lines stream
+// downward at exactly SCROLL_SPEED (the flyers share this ground speed),
+// plus dashed runway rails marking the playfield edges.
+fn scroll_grid(p: vec2<f32>, scroll: f32, aspect: f32) -> vec3<f32> {
+  let gp = vec2<f32>(p.x * 3.0, (p.y - scroll) * 7.0);
+  let cell = abs(fract(gp) - 0.5);
+  let gd = max(cell.x, cell.y);
+  let line = smoothstep(0.44, 0.5, gd);
+  var col = vec3<f32>(0.10, 0.30, 0.45) * line * 0.16;
+  let rail_x = aspect * 0.44;
+  let rail_d = abs(abs(p.x) - rail_x);
+  let rail = exp(-rail_d * 140.0);
+  let dash = 0.45 + 0.55 * step(0.5, fract((p.y - scroll) * 9.0));
+  col += vec3<f32>(1.0, 0.62, 0.18) * rail * dash * 0.35;
+  col += vec3<f32>(0.25, 0.80, 1.0) * exp(-rail_d * 40.0) * 0.05;
+  return col;
+}
+
+struct Flyer {
+  pos: vec2<f32>,
+  atlas: u32,
+  scale: f32,
+  tint: vec3<f32>,
+  alive: f32,
+  flash: f32,
+  spawn_glow: f32,
+  death_pos: vec2<f32>,
+  death_age: f32,
+  bank: f32,
+  seed: f32,
+};
+
+// The flight path for one cycle `u` (0 at the top edge, 1 below the bottom):
+// a hashed lane, a weave that swells mid-descent and settles at the edges,
+// and a constant descent so entry and exit read at the same ground speed.
+fn flyer_path(slot: f32, cycle: f32, u: f32, aspect: f32, mid: f32) -> vec2<f32> {
+  let h1 = hash11(slot * 17.13 + cycle * 131.7);
+  let h2 = hash11(slot * 29.71 + cycle * 57.37 + 3.1);
+  let h3 = hash11(slot * 43.97 + cycle * 71.13 + 7.7);
+  let lane = (h1 - 0.5) * aspect * 0.82;
+  let amp = 0.04 + h2 * 0.13;
+  let freq = 1.25 + h3 * 2.25;
+  let env = sin(PI * clamp(u, 0.0, 1.0));
+  var x = lane + sin(u * freq * TAU + h1 * TAU) * amp * env;
+  x += sin(u * 19.0 + slot * 2.13) * mid * 0.035 * env;
+  let y = mix(-0.16, 1.18, u);
+  return vec2<f32>(x, y);
+}
+
+fn flyer_at(slot: f32, t: f32, aspect: f32, mid: f32) -> Flyer {
+  let spd = 0.102 + hash11(slot * 9.71) * 0.052;
+  let dur = 1.34 / spd;
+  let off = hash11(slot * 3.37) * dur;
+  let lt = (t + off) / dur;
+  let cycle = floor(lt);
+  let u = fract(lt);
+
+  let hd = hash11(slot * 13.73 + cycle * 97.31 + 1.7);
+  let passer = hash11(slot * 23.17 + cycle * 41.93 + 5.3) < 0.22;
+  let death_u = select(2.0, mix(0.36, 0.66, hd), !passer);
+  let alive = select(0.0, 1.0, u < death_u);
+  let pos = flyer_path(slot, cycle, u, aspect, mid);
+  let death_pos = flyer_path(slot, cycle, min(death_u, 1.0), aspect, mid);
+  let death_age = select(-1.0, (u - death_u) * dur, u >= death_u && !passer);
+
+  // Hit flash: sparse knocks early, a strobing burst as the kill approaches.
+  let ramp = select(0.0, smoothstep(death_u - 0.20, death_u, u), !passer);
+  let pulse = 0.5 + 0.5 * sin(t * 11.3 + slot * 7.7);
+  let flash = clamp(
+    ramp * (0.30 + 0.70 * pulse)
+      + (1.0 - ramp) * 0.14 * pulse * smoothstep(0.10, 0.30, u),
+    0.0, 1.0,
+  ) * alive;
+  let spawn_glow = (1.0 - smoothstep(0.0, 0.045, u)) * alive;
+
+  // Each replacement wears a new skin: wasp, manta, spider or jelly.
+  let htype = hash11(slot * 31.3 + cycle * 61.7 + 9.1);
+  var atlas = ATLAS_WASP;
+  var tint = vec3<f32>(0.95, 0.35, 0.55);
+  var scale = 0.0034;
+  if (htype >= 0.25 && htype < 0.50) {
+    atlas = ATLAS_MANTA;
+    tint = vec3<f32>(0.55, 0.45, 1.0);
+    scale = 0.0031;
+  } else if (htype >= 0.50 && htype < 0.75) {
+    atlas = ATLAS_SPIDER;
+    tint = vec3<f32>(0.35, 0.95, 0.85);
+    scale = 0.0026;
+  } else if (htype >= 0.75) {
+    atlas = ATLAS_JELLY;
+    tint = vec3<f32>(0.95, 0.70, 0.30);
+    scale = 0.0024;
+  }
+  let bank = sin(t * 2.0 + slot * 1.9) * 0.8;
+  return Flyer(
+    pos, atlas, scale, tint, alive, flash, spawn_glow, death_pos, death_age,
+    bank, cycle * 101.0 + slot * 17.0,
+  );
+}
+
+struct BossState {
+  pos: vec2<f32>,
+  alive: f32,
+  health: f32,
+  flash: f32,
+  death_pos: vec2<f32>,
+  death_age: f32,
+  seed: f32,
+}
+
+const BOSS_CYCLE: f32 = 36.0;
+const BOSS_DEATH_U: f32 = 0.80;
+
+fn boss_pos_at(t_abs: f32, u: f32) -> vec2<f32> {
+  let enter = smoothstep(0.0, 0.12, u);
+  let x = sin(t_abs * 0.33) * 0.16 * enter + sin(t_abs * 0.11) * 0.05 * enter;
+  let y = mix(-0.30, 0.15, enter) + sin(t_abs * 0.71) * 0.008 * enter;
+  return vec2<f32>(x, y);
+}
+
+// One boss encounter per cycle: warp in from above, hover and sweep while
+// health drains under the interceptor's fire, die at BOSS_DEATH_U, stay
+// gone for the rest of the cycle, then re-enter at full health.
+fn boss_at(t: f32) -> BossState {
+  let lt = t / BOSS_CYCLE;
+  let cycle = floor(lt);
+  let u = fract(lt);
+  let pos = boss_pos_at(t, u);
+  let alive = select(0.0, 1.0, u < BOSS_DEATH_U);
+  let drain = clamp(1.0 - (u - 0.10) / (BOSS_DEATH_U - 0.10), 0.0, 1.0);
+  let health = select(0.0, select(drain, 1.0, u < 0.10), u < BOSS_DEATH_U);
+  let pulse = 0.5 + 0.5 * sin(t * 9.1);
+  let flash = clamp(smoothstep(0.50, BOSS_DEATH_U, u) * (0.25 + 0.75 * pulse), 0.0, 1.0) * alive;
+  let death_pos = boss_pos_at((cycle + BOSS_DEATH_U) * BOSS_CYCLE, BOSS_DEATH_U);
+  let death_age = select(-1.0, (u - BOSS_DEATH_U) * BOSS_CYCLE, u >= BOSS_DEATH_U);
+  return BossState(pos, alive, health, flash, death_pos, death_age, cycle * 77.0 + 5.0);
+}
+
+// ===========================================================================
 // frame
 // ===========================================================================
 @fragment fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
@@ -965,17 +1131,17 @@ fn player_weapons(
   p += shake;
 
   // ---- actors --------------------------------------------------------------
-  let boss = vec2<f32>(sin(t * 0.33) * 0.16, 0.15 + sin(t * 0.71) * 0.008);
-  let enemy_a = vec2<f32>(
-    sin(t * 0.8) * 0.52 + sin(t * 2.7) * mid * 0.04,
-    0.33 + cos(t * 1.3) * 0.02,
-  );
-  let enemy_b = vec2<f32>(
-    sin(t * 0.65 + 2.4) * 0.58,
-    0.26 + sin(t * 1.1) * 0.018 + cos(t * 2.3) * mid * 0.02,
-  );
-  let enemy_c = vec2<f32>(sin(t * 0.5 + 4.2) * 0.66, 0.38 + sin(t * 1.6 + 1.0) * 0.018);
-  let enemy_d = vec2<f32>(sin(t * 0.72 + 1.3) * 0.44, 0.44 + cos(t * 1.2) * 0.02);
+  // Six flyer slots cycle independently; slots 0/1 host the ring/spiral
+  // emitters and the rest are pure traffic the player guns down (or not).
+  let scroll = t * SCROLL_SPEED;
+  var flyers: array<Flyer, 6>;
+  for (var i = 0u; i < 6u; i = i + 1u) {
+    flyers[i] = flyer_at(f32(i), t, aspect, mid);
+  }
+  let boss_state = boss_at(t);
+  let boss = boss_state.pos;
+  let enemy_a = flyers[0].pos;
+  let enemy_b = flyers[1].pos;
   let player = interceptor_at(t, bass);
   let bank = clamp(cos(t * 1.1) * 0.5 + cos(t * 2.7) * 0.22, -1.0, 1.0);
 
@@ -983,50 +1149,96 @@ fn player_weapons(
   var rgb = vec3<f32>(0.020, 0.014, 0.055) * (1.0 - uv.y * 0.35);
   rgb += galaxy(p, t) * 1.1;
   rgb += nebula(p, t) * 1.4;
+  rgb += scroll_grid(p, scroll, aspect);
   rgb += mandala(p, t) * 1.2;
-  rgb += vec3<f32>(0.55, 0.65, 1.0) * star_layer(p, t, 7.0, 0.055, 3.0, 1.0) * 0.90;
-  rgb += vec3<f32>(0.85, 0.55, 0.75) * star_layer(p, t, 13.0, 0.10, 19.0, 1.0) * 0.70;
-  rgb += vec3<f32>(1.0, 0.85, 0.65) * star_layer(p, t, 23.0, 0.17, 41.0, 0.45) * 0.70;
-  rgb += planet(p, vec2<f32>(0.74, 0.10 + sin(t * 0.015) * 0.02), 0.30, t);
+  // Parallax star layers: ~0.04 / 0.09 / 0.19 world units/s (the near layer
+  // outruns the terrain with streaks, the far layer lags behind it).
+  rgb += vec3<f32>(0.55, 0.65, 1.0) * star_layer(p, t, 7.0, 0.30, 3.0, 1.0) * 0.90;
+  rgb += vec3<f32>(0.85, 0.55, 0.75) * star_layer(p, t, 13.0, 1.20, 19.0, 1.0) * 0.70;
+  rgb += vec3<f32>(1.0, 0.85, 0.65) * star_layer(p, t, 23.0, 4.40, 41.0, 0.45) * 0.70;
+  // The planet drifts down at far-parallax speed and wraps off-screen.
+  let planet_y = -0.35 + fract(t * 0.055 / 1.70) * 1.70;
+  rgb += planet(p, vec2<f32>(0.74, planet_y), 0.30, t);
 
-  // ---- boss aura -----------------------------------------------------------
+  // ---- boss aura, tendrils and eye (only while the boss is in play) -------
   let bd = length(p - boss);
   let ba = atan2(p.y - boss.y, p.x - boss.x);
-  let aura_r = 0.16 + bass * 0.025 + sin(t * 1.7) * 0.004;
-  let aura = 1.0 - smoothstep(0.0, 0.010, abs(bd - aura_r));
-  let spokes = pow(0.5 + 0.5 * cos(ba * 12.0 + t * 0.9), 8.0);
-  rgb += mix(vec3<f32>(1.0, 0.1, 0.3), vec3<f32>(0.4, 0.1, 1.0), 0.5 + 0.5 * sin(t * 0.7))
-    * (aura * 0.8 + aura * spokes * 1.8);
-  let aura_r2 = 0.20 + mid * 0.018;
-  rgb += vec3<f32>(0.35, 0.55, 1.0) * (1.0 - smoothstep(0.0, 0.005, abs(bd - aura_r2))) * 0.5;
+  if (boss_state.alive > 0.5) {
+    let aura_r = 0.16 + bass * 0.025 + sin(t * 1.7) * 0.004;
+    let aura = 1.0 - smoothstep(0.0, 0.010, abs(bd - aura_r));
+    let spokes = pow(0.5 + 0.5 * cos(ba * 12.0 + t * 0.9), 8.0);
+    rgb += mix(vec3<f32>(1.0, 0.1, 0.3), vec3<f32>(0.4, 0.1, 1.0), 0.5 + 0.5 * sin(t * 0.7))
+      * (aura * 0.8 + aura * spokes * 1.8);
+    let aura_r2 = 0.20 + mid * 0.018;
+    rgb += vec3<f32>(0.35, 0.55, 1.0) * (1.0 - smoothstep(0.0, 0.005, abs(bd - aura_r2))) * 0.5;
+    let tendril_r = 0.245 + 0.020 * sin(ba * 7.0 + t * 2.0) + bass * 0.02;
+    rgb += vec3<f32>(0.45, 0.15, 0.75) * (1.0 - smoothstep(0.0, 0.0035, abs(bd - tendril_r))) * 0.7;
+  }
 
   // ---- characters ----------------------------------------------------------
-  var spr = draw_sprite(p, enemy_a, 0.0034, ATLAS_WASP, vec3<f32>(0.95, 0.35, 0.55), sin(t * 2.0) * 0.7, 0.0);
-  rgb = mix(rgb, spr.rgb, spr.a);
-  spr = draw_sprite(p, enemy_b, 0.0031, ATLAS_MANTA, vec3<f32>(0.55, 0.45, 1.0), sin(t * 2.4) * 0.9, 0.0);
-  rgb = mix(rgb, spr.rgb, spr.a);
-  spr = draw_sprite(p, enemy_c, 0.0026, ATLAS_SPIDER, vec3<f32>(0.35, 0.95, 0.85), sin(t * 4.0) * 0.6, 0.0);
-  rgb = mix(rgb, spr.rgb, spr.a);
-  spr = draw_sprite(p, enemy_d, 0.0024, ATLAS_JELLY, vec3<f32>(0.95, 0.70, 0.30), sin(t * 3.0) * 1.2, 0.0);
-  rgb = mix(rgb, spr.rgb, spr.a);
-  let skull_l = boss + vec2<f32>(-0.21 + sin(t * 1.3) * 0.02, 0.055 + cos(t * 1.9) * 0.01);
-  let skull_r = boss + vec2<f32>(0.21 + sin(t * 1.1 + 2.0) * 0.02, 0.065 + sin(t * 1.6) * 0.01);
-  spr = draw_sprite(p, skull_l, 0.0025, ATLAS_SKULL, vec3<f32>(0.95, 0.55, 0.35), sin(t * 2.2) * 0.5, 0.0);
-  rgb = mix(rgb, spr.rgb, spr.a);
-  spr = draw_sprite(p, skull_r, 0.0025, ATLAS_SKULL, vec3<f32>(0.65, 0.45, 1.0), sin(t * 2.0 + 1.0) * 0.5, 0.0);
-  rgb = mix(rgb, spr.rgb, spr.a);
+  // Flyers: drawn while alive, flashing white as the killing burst lands,
+  // warp-in glow on spawn; on death an explosion whose wreckage drifts
+  // down with the world until the slot's replacement warps in.
+  var spr = vec4<f32>(0.0);
+  for (var i = 0u; i < 6u; i = i + 1u) {
+    let f = flyers[i];
+    if (f.alive > 0.5) {
+      spr = draw_sprite(p, f.pos, f.scale, f.atlas, f.tint, f.bank, 0.0);
+      rgb = mix(rgb, spr.rgb, spr.a);
+      if (f.flash > 0.03) {
+        rgb += vec3<f32>(1.0, 0.95, 0.85) * f.flash * exp(-length(p - f.pos) * 38.0) * 0.9;
+        rgb += impact(p, f.pos + vec2<f32>(0.0, f.scale * 6.0), 1.57, fract(t * 2.9 + f.seed), vec3<f32>(1.0, 0.8, 0.4)) * f.flash * 0.8;
+      }
+      if (f.spawn_glow > 0.01) {
+        rgb += f.tint * f.spawn_glow * exp(-length(p - f.pos) * 30.0) * 1.4;
+      }
+    }
+    if (f.death_age >= 0.0 && f.death_age < 1.6) {
+      let drift = f.death_pos + vec2<f32>(0.0, SCROLL_SPEED * f.death_age);
+      let ph = clamp(f.death_age / 1.15, 0.0, 1.0);
+      rgb += explosion(p, drift, ph, f.seed) * (0.9 + kick * 0.8) * glow;
+    }
+  }
 
-  // Wavy tendrils behind the boss, then the eye itself with a dilating
-  // pupil and a single glint.
-  let tendril_r = 0.245 + 0.020 * sin(ba * 7.0 + t * 2.0) + bass * 0.02;
-  rgb += vec3<f32>(0.45, 0.15, 0.75) * (1.0 - smoothstep(0.0, 0.0035, abs(bd - tendril_r))) * 0.7;
-  spr = draw_sprite(p, boss, 0.0075 + bass * 0.0005, ATLAS_BOSS, vec3<f32>(0.95, 0.20, 0.35), sin(t * 1.3) * 0.35, 0.6);
-  rgb = mix(rgb, spr.rgb, spr.a);
-  let pupil_r = 0.016 + bass * 0.010 + sin(t * 2.3) * 0.002;
-  let pupil = 1.0 - smoothstep(0.0, 0.002, length(p - boss) - pupil_r);
-  rgb *= 1.0 - pupil * 0.85;
-  rgb += vec3<f32>(1.0, 0.9, 0.8)
-    * (1.0 - smoothstep(0.0, 0.0028, length(p - boss - vec2<f32>(-0.006, -0.006)) - pupil_r * 0.22)) * 0.9;
+  // Skull escorts flank the boss in play; when it dies they peel away and
+  // dive past the interceptor out of the bottom.
+  if (boss_state.alive > 0.5) {
+    let skull_l = boss + vec2<f32>(-0.21 + sin(t * 1.3) * 0.02, 0.055 + cos(t * 1.9) * 0.01);
+    let skull_r = boss + vec2<f32>(0.21 + sin(t * 1.1 + 2.0) * 0.02, 0.065 + sin(t * 1.6) * 0.01);
+    spr = draw_sprite(p, skull_l, 0.0025, ATLAS_SKULL, vec3<f32>(0.95, 0.55, 0.35), sin(t * 2.2) * 0.5, 0.0);
+    rgb = mix(rgb, spr.rgb, spr.a);
+    spr = draw_sprite(p, skull_r, 0.0025, ATLAS_SKULL, vec3<f32>(0.65, 0.45, 1.0), sin(t * 2.0 + 1.0) * 0.5, 0.0);
+    rgb = mix(rgb, spr.rgb, spr.a);
+  } else if (boss_state.death_age >= 0.0 && boss_state.death_age < 3.2) {
+    let dive = boss_state.death_age;
+    let skull_l = boss_state.death_pos + vec2<f32>(-0.21 - 0.03 * dive, 0.055 + 0.38 * dive);
+    let skull_r = boss_state.death_pos + vec2<f32>(0.21 + 0.03 * dive, 0.065 + 0.38 * dive);
+    spr = draw_sprite(p, skull_l, 0.0025, ATLAS_SKULL, vec3<f32>(0.95, 0.55, 0.35), 0.4, 0.0);
+    rgb = mix(rgb, spr.rgb, spr.a);
+    spr = draw_sprite(p, skull_r, 0.0025, ATLAS_SKULL, vec3<f32>(0.65, 0.45, 1.0), -0.4, 0.0);
+    rgb = mix(rgb, spr.rgb, spr.a);
+  }
+
+  // The boss eye itself, with dilating pupil, glint and hit flash — only
+  // while alive; death is the double blast below.
+  if (boss_state.alive > 0.5) {
+    spr = draw_sprite(p, boss, 0.0075 + bass * 0.0005, ATLAS_BOSS, vec3<f32>(0.95, 0.20, 0.35), sin(t * 1.3) * 0.35, 0.6);
+    rgb = mix(rgb, spr.rgb, spr.a);
+    let pupil_r = 0.016 + bass * 0.010 + sin(t * 2.3) * 0.002;
+    let pupil = 1.0 - smoothstep(0.0, 0.002, length(p - boss) - pupil_r);
+    rgb *= 1.0 - pupil * 0.85;
+    rgb += vec3<f32>(1.0, 0.9, 0.8)
+      * (1.0 - smoothstep(0.0, 0.0028, length(p - boss - vec2<f32>(-0.006, -0.006)) - pupil_r * 0.22)) * 0.9;
+    if (boss_state.flash > 0.03) {
+      rgb += vec3<f32>(1.0, 0.95, 0.85) * boss_state.flash * exp(-length(p - boss) * 22.0) * 0.8;
+    }
+  }
+  if (boss_state.death_age >= 0.0 && boss_state.death_age < 2.2) {
+    let drift = boss_state.death_pos + vec2<f32>(0.0, SCROLL_SPEED * boss_state.death_age * 0.6);
+    let ph = clamp(boss_state.death_age / 1.5, 0.0, 1.0);
+    rgb += explosion(p, drift, ph, boss_state.seed) * (1.4 + kick) * glow;
+    rgb += explosion(p, drift + vec2<f32>(0.09, 0.05), clamp(ph - 0.18, 0.0, 1.0), boss_state.seed + 3.0) * glow * 0.8;
+  }
 
   // Option pods orbit the interceptor.
   for (var i = 0u; i < 4u; i = i + 1u) {
@@ -1118,12 +1330,12 @@ fn player_weapons(
   // Dark ink under the bullet rims, applied to the scene before the glow.
   var ink = 0.0;
 
-  // Ring burst from the pink drone.
+  // Ring burst from slot 0 while it lives.
   let ring_phase = fract(t * 0.50);
   let ring_count = floor(44.0 * (0.35 + density * 0.65));
   for (var i = 0u; i < 44u; i = i + 1u) {
     let fi = f32(i);
-    let vis = clamp(ring_count - fi, 0.0, 1.0);
+    let vis = clamp(ring_count - fi, 0.0, 1.0) * flyers[0].alive;
     if (vis > 0.0) {
       let a = fi * TAU / 44.0 + t * 0.55;
       let dir = vec2<f32>(cos(a), sin(a));
@@ -1141,7 +1353,7 @@ fn player_weapons(
   let flower_count = floor(40.0 * (0.35 + density * 0.65));
   for (var i = 0u; i < 40u; i = i + 1u) {
     let fi = f32(i);
-    let vis = clamp(flower_count - fi, 0.0, 1.0);
+    let vis = clamp(flower_count - fi, 0.0, 1.0) * boss_state.alive;
     if (vis > 0.0) {
       let spin = select(-1.0, 1.0, i % 2u == 0u);
       let a = fi * TAU / 40.0 + spin * t * 0.5;
@@ -1156,12 +1368,12 @@ fn player_weapons(
     }
   }
 
-  // Cyan spiral from the violet drone. Slow on purpose: the stream reads as
-  // a drifting helix of bullets, and the mid band only nudges the rotation.
+  // Cyan spiral from slot 1 while it lives. Slow on purpose: the stream
+  // reads as a drifting helix, and the mid band only nudges the rotation.
   let spiral_count = floor(30.0 * (0.30 + density * 0.70));
   for (var i = 0u; i < 30u; i = i + 1u) {
     let fi = f32(i);
-    let vis = clamp(spiral_count - fi, 0.0, 1.0);
+    let vis = clamp(spiral_count - fi, 0.0, 1.0) * flyers[1].alive;
     if (vis > 0.0) {
       let age = fract(t * 0.22 + fi * 0.6180339);
       let a = fi * 2.399963 + t * (0.55 + mid * 0.18);
@@ -1190,7 +1402,7 @@ fn player_weapons(
   let fan_count = floor(12.0 * (0.40 + density * 0.60));
   for (var i = 0u; i < 12u; i = i + 1u) {
     let fi = f32(i);
-    let vis = clamp(fan_count - fi, 0.0, 1.0);
+    let vis = clamp(fan_count - fi, 0.0, 1.0) * boss_state.alive;
     if (vis > 0.0) {
       let a = aim_angle + (fi - 5.5) * 0.10 + sin(t * 0.9) * 0.15;
       let dir = vec2<f32>(cos(a), sin(a));
@@ -1207,7 +1419,7 @@ fn player_weapons(
     }
   }
 
-  // Violet curtain drifting down the whole field.
+  // Violet curtain drifting down the whole field at world-scroll speed.
   let curtain_count = floor(24.0 * (0.30 + density * 0.70));
   for (var i = 0u; i < 24u; i = i + 1u) {
     let fi = f32(i);
@@ -1262,10 +1474,10 @@ fn player_weapons(
     }
   }
 
-  // Kick shockwave from the boss.
+  // Kick shockwave from the boss, only while it is in play.
   let shock_phase = fract(t * 0.70);
   let shock = 1.0 - smoothstep(0.0, 0.014, abs(length(p - boss) - shock_phase * 0.65));
-  bullets += vec3<f32>(1.0, 0.5, 0.2) * shock * (0.18 + kick * 1.3) * (1.0 - shock_phase);
+  bullets += vec3<f32>(1.0, 0.5, 0.2) * shock * (0.18 + kick * 1.3) * (1.0 - shock_phase) * boss_state.alive;
 
   rgb *= 1.0 - ink * 0.45;
   rgb += bullets * glow;
@@ -1281,20 +1493,19 @@ fn player_weapons(
     rgb += CRIMSON * (core * 1.2 + halo * halo * 0.4) * (0.55 + treble * 0.65) * glow;
   }
 
-  // ---- muzzle flashes and the boss hit cycle -------------------------------
+  // ---- muzzle flashes (live emitters only) ---------------------------------
   let muzzle = 0.5 + 0.5 * kick;
-  rgb += HOT_PINK * exp(-length(p - enemy_a) * 46.0) * 0.5 * muzzle;
-  rgb += CYAN * exp(-length(p - enemy_b) * 46.0) * 0.5 * muzzle;
-  rgb += GOLD * exp(-length(p - boss) * 34.0) * 0.55 * (0.5 + 0.5 * sin(t * 2.0));
-
-  let boom = fract(t * 0.55);
-  rgb += explosion(p, boss + vec2<f32>(0.0, 0.035), boom, floor(t * 0.55)) * (0.45 + kick * 1.5) * glow;
+  rgb += HOT_PINK * exp(-length(p - enemy_a) * 46.0) * 0.5 * muzzle * flyers[0].alive;
+  rgb += CYAN * exp(-length(p - enemy_b) * 46.0) * 0.5 * muzzle * flyers[1].alive;
+  rgb += GOLD * exp(-length(p - boss) * 34.0) * 0.55 * (0.5 + 0.5 * sin(t * 2.0)) * boss_state.alive;
 
   // ---- HUD (unshaken, unzoomed) --------------------------------------------
   let hud = vec2<f32>((uv.x - 0.5) * aspect, uv.y);
   let bar_y = 0.055;
   let bar_half = 0.30;
-  let health = clamp(0.5 + bass * 0.35 + 0.10 * sin(t * 0.4), 0.05, 1.0);
+  // The bar is the encounter: drains under fire, empty while the boss is
+  // dead, refills when the next cycle warps in.
+  let health = clamp(boss_state.health, 0.0, 1.0);
   let frame_d = sd_box(vec2<f32>(hud.x, hud.y - bar_y), vec2<f32>(bar_half, 0.007));
   rgb += vec3<f32>(0.90, 0.85, 1.0) * (1.0 - smoothstep(0.0, 0.0018, abs(frame_d) - 0.0012)) * 0.55;
   let fill_centre = -bar_half + bar_half * health;

@@ -304,6 +304,89 @@ mod tests {
         validate_wgsl(wgsl).expect("the expanded showpieces must still validate");
     }
 
+    /// Bullet Hell must play as a continuous game, not a hovering tableau:
+    /// every drone descends from the top of the field on its own cycle,
+    /// takes hits, dies in an explosion (leaving a scrolling wreck), and is
+    /// replaced by a fresh spawn in a new lane — or, if it is a passer, flies
+    /// clean past the interceptor and out of the bottom. The boss runs the
+    /// same lifecycle on a longer cycle: enter, hover and take damage,
+    /// die, stay gone while its escorts dive away, then re-enter at full
+    /// health (which is exactly what the HUD bar shows).
+    #[test]
+    fn bullet_hell_enemies_descend_die_and_respawn() {
+        let modules = all_modules();
+        let module = modules
+            .iter()
+            .find(|module| module.name.as_ref() == "Bullet Hell")
+            .expect("Bullet Hell must be registered");
+        let wgsl = &module.fragment_wgsl;
+        for marker in [
+            "fn flyer_at(",
+            "fn boss_at(",
+            "death_u",
+            "death_age",
+            "spawn_glow",
+            "SCROLL_SPEED",
+        ] {
+            assert!(
+                wgsl.contains(marker),
+                "Bullet Hell must carry the {marker} game-lifecycle system"
+            );
+        }
+        // The old tableau pinned each drone to a fixed altitude band and
+        // oscillated it sideways forever; that must stay gone.
+        for stale in [
+            "0.33 + cos(t * 1.3)",
+            "0.26 + sin(t * 1.1)",
+            "0.38 + sin(t * 1.6",
+            "0.44 + cos(t * 1.2)",
+        ] {
+            assert!(
+                !wgsl.contains(stale),
+                "Bullet Hell must not pin drones to the fixed band {stale:?}"
+            );
+        }
+        // The HUD health bar tracks the boss encounter, not the music.
+        assert!(
+            wgsl.contains("boss_state.health"),
+            "the Bullet Hell health bar must read the boss lifecycle state"
+        );
+        validate_wgsl(wgsl).expect("Bullet Hell WGSL must parse and validate");
+    }
+
+    /// The world has to stream past the interceptor: parallax star layers at
+    /// genuinely different speeds, a nebula/galaxy/planet/mandala that
+    /// travel downward, and a world-locked scrolling grid whose horizontal
+    /// lines move at exactly the flyers' descent speed.
+    #[test]
+    fn bullet_hell_background_scrolls_with_the_world() {
+        let modules = all_modules();
+        let wgsl = &modules
+            .iter()
+            .find(|module| module.name.as_ref() == "Bullet Hell")
+            .expect("Bullet Hell must be registered")
+            .fragment_wgsl;
+        for marker in ["fn scroll_grid(", "scroll_grid(p, scroll"] {
+            assert!(
+                wgsl.contains(marker),
+                "Bullet Hell must draw the scrolling world grid ({marker})"
+            );
+        }
+        // The old star speeds moved every layer by ~0.008 world units a
+        // second — a breathing backdrop, not forward flight.
+        for stale in [
+            "star_layer(p, t, 7.0, 0.055",
+            "star_layer(p, t, 13.0, 0.10",
+            "star_layer(p, t, 23.0, 0.17",
+        ] {
+            assert!(
+                !wgsl.contains(stale),
+                "Bullet Hell must not use the near-static star speed {stale:?}"
+            );
+        }
+        validate_wgsl(wgsl).expect("Bullet Hell WGSL must parse and validate");
+    }
+
     #[test]
     fn modules_register_unique_names() {
         let modules = all_modules();
