@@ -183,6 +183,9 @@ impl WebState {
         state
             .groups
             .push(new_group(&group_id, "Group 1", GROUP_ENABLED));
+        // Stamp the starter Group into Layer 0 (the desktop `createGroup`
+        // rule) so Auto mode replaces it like any other Layer Group.
+        state.canonicalize_group_order();
         let registry = bundled_registry();
         let scenes = SceneLibrary::seed(&registry);
         let mut this = Self {
@@ -300,6 +303,9 @@ impl WebState {
             .or_else(|| state.groups.first().map(|group| group.id.clone()))
             .unwrap_or_default();
         let next_id = value.get("nextId").and_then(Value::as_u64).unwrap_or(0);
+        // Documents saved before starter Groups were stamped carry no
+        // `sceneRow`; stamp them into their effective Layer on load.
+        state.canonicalize_group_order();
 
         self.state = state;
         self.scenes = scenes;
@@ -824,6 +830,11 @@ impl WebState {
     /// Dispatch one UI action. Returns whether the shell understood it.
     /// Start performance mode: give every row its first Scene and dwell.
     fn start_performance(&mut self) {
+        // Stamp hand-built Groups (the fresh starter Group above all) into
+        // their effective Layer first: `apply_row` only replaces Groups
+        // stamped for the row, so an unstamped Group would otherwise survive
+        // every Auto advance, rendering on top of the top Layer forever.
+        self.state.canonicalize_group_order();
         let row_count = self.scenes.row_count();
         let row_names = self.scenes.row_names();
         let disabled = self.scenes.disabled_cells();
@@ -1653,6 +1664,7 @@ impl WebState {
                 self.state
                     .groups
                     .push(new_group(&id, name, enabled.clamp(0, 2)));
+                self.state.canonicalize_group_order();
                 self.install_group_inputs(&id);
                 true
             }
@@ -2207,12 +2219,18 @@ impl WebState {
 
     /// Build the read model the existing `modv-ui` shell draws.
     pub fn snapshot(&self, resolution: [u32; 2], fps: f32, frame_ms: f32) -> EngineSnapshot {
+        // Unstamped Groups display at their effective Layer (the same rule
+        // the compositor renders by), never a blanket Layer 0.
+        let layers: Vec<usize> = (0..self.state.groups.len())
+            .map(|index| self.state.effective_layer(index).unwrap_or(0))
+            .collect();
         let groups = self
             .state
             .groups
             .iter()
-            .filter(|group| group.transition_ghost != Some(true))
-            .map(group_view)
+            .enumerate()
+            .filter(|(_, group)| group.transition_ghost != Some(true))
+            .map(|(index, group)| group_view(group, layers[index]))
             .collect();
         let tween_by_id: HashMap<String, TweenView> = self
             .tweens
@@ -2427,11 +2445,11 @@ fn new_group(id: &str, name: &str, enabled: i64) -> Group {
     }
 }
 
-fn group_view(group: &Group) -> GroupView {
+fn group_view(group: &Group, layer: usize) -> GroupView {
     GroupView {
         id: group.id.clone(),
         name: group.name.clone(),
-        layer: group.scene_row.unwrap_or(0),
+        layer: group.scene_row.unwrap_or(layer),
         enabled: group.enabled,
         hidden: group.hidden,
         alpha: group.alpha as f32,
@@ -3770,5 +3788,143 @@ mod tests {
         )));
         let snapshot = state.snapshot([640, 360], 60.0, 16.0);
         assert_eq!(snapshot.groups[0].inherit_from, InheritTarget::Previous);
+    }
+
+    #[test]
+    fn first_time_auto_mode_takes_over_the_initial_hand_built_group() {
+        // Mirror the wasm shell's fresh (non-restored) setup in `app.rs`: a
+        // hand-built starter Group holding Bands + a Point10 scene, with no
+        // Scene stamp and no Layer stamp.
+        let mut state = WebState::new();
+        add_bands(&mut state);
+        state
+            .add_module("Point10 Chromatic Wave")
+            .expect("the starter Point10 scene");
+        let initial_group = state.group_id().to_string();
+
+        enable_performance(&mut state);
+
+        assert!(
+            state.state().find_group(&initial_group).is_none(),
+            "starting Auto mode must replace the unstamped starter Group, \
+             not leave it rendering on top of the top Layer forever"
+        );
+        let row_count = state.scenes.row_count();
+        let live: Vec<_> = state
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.transition_ghost != Some(true))
+            .collect();
+        assert_eq!(
+            live.len(),
+            row_count,
+            "Auto mode owns exactly one live Group per Layer: {:?}",
+            live.iter()
+                .map(|group| (
+                    group.id.as_str(),
+                    group.scene_row,
+                    group.scene_id.as_deref()
+                ))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            live.iter()
+                .all(|group| group.scene_row.is_some() && group.scene_id.is_some()),
+            "every live Group is a stamped Scene cell: {:?}",
+            live.iter()
+                .map(|group| group.id.as_str())
+                .collect::<Vec<_>>()
+        );
+        let snapshot = state.snapshot([640, 360], 60.0, 16.0);
+        assert_eq!(
+            snapshot
+                .groups
+                .iter()
+                .map(|group| group.layer)
+                .collect::<Vec<_>>(),
+            (0..row_count).collect::<Vec<_>>(),
+            "the Groups panel Layers match the Auto rows"
+        );
+
+        // Every Layer keeps advancing; none is left showing the starter stack.
+        let initial_active = state.performance_runtime.active.clone();
+        assert_eq!(initial_active.len(), row_count);
+        for _ in 0..100 {
+            state.tick_performance(0.1, false);
+            state.tick_transitions(0.1);
+        }
+        for row in 0..row_count {
+            assert_ne!(
+                state.performance_runtime.active.get(&row),
+                initial_active.get(&row),
+                "Layer {row} must advance from its opening Scene"
+            );
+        }
+        assert!(state.state().find_group(&initial_group).is_none());
+    }
+
+    #[test]
+    fn restored_first_time_group_is_taken_over_by_auto_mode() {
+        // A browser that opened the shell, saved its starter Group (with no
+        // Layer stamp, as existing localStorage documents have), and only
+        // then clicks Auto mode takes the same path as a fresh visit.
+        let mut state = WebState::new();
+        add_bands(&mut state);
+        let initial_group = state.group_id().to_string();
+        let mut saved = state.to_persisted_json();
+        let groups = saved["engine"]["groups"].as_array_mut().expect("groups");
+        for group in groups {
+            group
+                .as_object_mut()
+                .expect("group document")
+                .remove("sceneRow");
+        }
+
+        let mut restored = WebState::new();
+        assert!(restored.restore_persisted_json(&saved));
+        enable_performance(&mut restored);
+
+        assert!(
+            restored.state().find_group(&initial_group).is_none(),
+            "Auto mode replaces a restored unstamped starter Group too"
+        );
+        assert_eq!(
+            restored
+                .state()
+                .groups
+                .iter()
+                .filter(|group| group.transition_ghost != Some(true))
+                .count(),
+            restored.scenes.row_count()
+        );
+        assert!(
+            restored
+                .state()
+                .groups
+                .iter()
+                .all(|group| group.scene_row.is_some())
+        );
+    }
+
+    #[test]
+    fn a_created_group_displays_in_its_effective_layer() {
+        let mut state = WebState::new();
+        apply_named(&mut state, "Mycelium Bloom");
+        assert!(state.apply_action(&UiAction::new(
+            "groups/createGroup",
+            json!({ "name": "Extra", "enabled": 1 })
+        )));
+
+        let snapshot = state.snapshot([640, 360], 60.0, 16.0);
+        let extra = snapshot
+            .groups
+            .iter()
+            .find(|group| group.name == "Extra")
+            .expect("the created Group");
+        assert_eq!(
+            extra.layer, 2,
+            "an appended hand-built Group belongs to the deepest Layer, not Layer 0"
+        );
     }
 }
