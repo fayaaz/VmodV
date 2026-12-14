@@ -34322,9 +34322,33 @@
         },
         {
           "name": "hue",
-          "label": "Glow Hue Shift",
+          "label": "Hue",
           "type": "float",
           "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "cameraWobble",
+          "label": "Camera Wobble",
+          "type": "float",
+          "default": 0.3499999940395355,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "dust",
+          "label": "Dust Particles",
+          "type": "float",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "smoke",
+          "label": "Smoke",
+          "type": "float",
+          "default": 0.5,
           "min": 0.0,
           "max": 1.0
         },
