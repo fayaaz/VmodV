@@ -311,8 +311,8 @@ const FACE_NORMALS: [[f64; 3]; FACE_COUNT] = [
 
 /// Fixed showroom tilt so neighbouring faces stay visible while the active
 /// face is presented (degrees).
-const BIAS_YAW_DEG: f64 = 10.0;
-const BIAS_PITCH_DEG: f64 = -14.0;
+const BIAS_YAW_DEG: f64 = 26.0;
+const BIAS_PITCH_DEG: f64 = -18.0;
 /// Perspective focal length in cube units.
 const FOCAL: f64 = 3.0;
 
@@ -325,6 +325,121 @@ fn rotate(v: [f64; 3], yaw_deg: f64, pitch_deg: f64) -> [f64; 3] {
     let z1 = -v[0] * sy + v[2] * cy;
     let (sp, cp) = pitch.sin_cos();
     [x1, v[1] * cp - z1 * sp, v[1] * sp + z1 * cp]
+}
+
+/// A face after rotation + perspective projection, ready to paint.
+struct ProjectedFace {
+    face: usize,
+    corners: [[f64; 2]; 4],
+    depth: f64,
+    facing: f64,
+}
+
+/// Project every camera-visible face at `(yaw, pitch)`, painter-sorted far
+/// first.
+fn project_faces(yaw: f64, pitch: f64, centre: [f64; 2], half: f64) -> Vec<ProjectedFace> {
+    let mut faces = Vec::new();
+    for face in 0..FACE_COUNT {
+        let normal = rotate(FACE_NORMALS[face], yaw, pitch);
+        if normal[2] <= 0.02 {
+            continue;
+        }
+        let mut corners = [[0.0f64; 2]; 4];
+        let mut depth = 0.0;
+        for (corner, local) in FACE_CORNERS[face].iter().enumerate() {
+            let rotated = rotate(*local, yaw, pitch);
+            depth += rotated[2];
+            let persp = FOCAL / (FOCAL - rotated[2]);
+            corners[corner] = [
+                centre[0] + rotated[0] * half * persp,
+                centre[1] - rotated[1] * half * persp,
+            ];
+        }
+        faces.push(ProjectedFace {
+            face,
+            corners,
+            depth: depth / 4.0,
+            facing: normal[2],
+        });
+    }
+    faces.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+    faces
+}
+
+/// Bilinearly map face-local `(u, v)` in [-1, 1] to screen space over the
+/// projected corners (whose order follows [`FACE_CORNERS`]).
+fn bilinear(corners: &[[f64; 2]; 4], u: f64, v: f64) -> [f64; 2] {
+    let s = (u + 1.0) / 2.0;
+    let t = (v + 1.0) / 2.0;
+    let bottom = [
+        corners[0][0] + (corners[1][0] - corners[0][0]) * s,
+        corners[0][1] + (corners[1][1] - corners[0][1]) * s,
+    ];
+    let top = [
+        corners[3][0] + (corners[2][0] - corners[3][0]) * s,
+        corners[3][1] + (corners[2][1] - corners[3][1]) * s,
+    ];
+    [
+        bottom[0] + (top[0] - bottom[0]) * t,
+        bottom[1] + (top[1] - bottom[1]) * t,
+    ]
+}
+
+/// Deterministic glowing-fissure polylines in face-local UV space.
+///
+/// Three short random walks per face, seeded by `(face, page, walk)` so a
+/// page's cracks are stable, with a small time-varying jitter so the energy
+/// churns instead of sitting still. Every point stays inside [-0.92, 0.92]
+/// so segments never spill off the face.
+pub(crate) fn fissure_segments(face: usize, page: usize, t: f64) -> Vec<([f64; 2], [f64; 2])> {
+    let mut segments = Vec::new();
+    for walk in 0..5usize {
+        let mut state = ((face as u64 + 1).wrapping_mul(0x9E37_79B9))
+            ^ ((page as u64 + 1).wrapping_mul(0x85EB_CA6B))
+            ^ ((walk as u64 + 1).wrapping_mul(0xC2B2_AE35));
+        let mut next_rand = move || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            ((state >> 33) as f64) / ((1u64 << 31) as f64)
+        };
+        // Cracks start at a random edge point and walk inward, turning only
+        // slightly each step so they read as fractures, not scribbles.
+        let edge = (next_rand() * 4.0) as usize;
+        let along = next_rand() * 1.84 - 0.92;
+        let mut point = match edge {
+            0 => [along, -0.92],
+            1 => [0.92, along],
+            2 => [along, 0.92],
+            _ => [-0.92, along],
+        };
+        let mut angle = match edge {
+            0 => std::f64::consts::FRAC_PI_2,
+            1 => std::f64::consts::PI,
+            2 => -std::f64::consts::FRAC_PI_2,
+            _ => 0.0,
+        } + (next_rand() - 0.5) * 0.9;
+        for step_index in 0..7usize {
+            angle += (next_rand() - 0.5) * 0.65;
+            let reach = 0.1 + next_rand() * 0.13;
+            let next = [
+                (point[0] + angle.cos() * reach).clamp(-0.92, 0.92),
+                (point[1] + angle.sin() * reach).clamp(-0.92, 0.92),
+            ];
+            let jitter = |p: [f64; 2], phase: f64| {
+                [
+                    p[0] + (t * 1.7 + phase).sin() * 0.03,
+                    p[1] + (t * 1.3 + phase * 1.7).cos() * 0.03,
+                ]
+            };
+            segments.push((
+                jitter(point, (walk * 7 + step_index) as f64),
+                jitter(next, (walk * 7 + step_index) as f64 + 0.9),
+            ));
+            point = next;
+        }
+    }
+    segments
 }
 
 /// The `Text Cube` module.
@@ -352,12 +467,25 @@ impl TwoDModule for TextCube {
             TwoDProp::int("charsPerFace", 1)
                 .range(1.0, 8.0)
                 .label("Characters per face"),
-            TwoDProp::float("size", 0.55)
+            TwoDProp::float("size", 0.5)
                 .range(0.1, 0.95)
                 .step(0.01)
                 .label("Cube size"),
-            TwoDProp::color_unit("faceColor", [0.9, 0.9, 1.0, 1.0]).label("Face colour"),
-            TwoDProp::color_unit("textColor", [0.05, 0.05, 0.1, 1.0]).label("Text colour"),
+            TwoDProp::color_unit("faceColor", [0.07, 0.08, 0.12, 1.0]).label("Face colour"),
+            TwoDProp::color_unit("textColor", [1.0, 0.92, 0.75, 1.0]).label("Text colour"),
+            TwoDProp::color_unit("glowColor", [0.35, 0.85, 1.0, 1.0]).label("Glow / edge colour"),
+            TwoDProp::float("glow", 1.0)
+                .range(0.0, 2.0)
+                .step(0.01)
+                .label("Glow (letters and edges)"),
+            TwoDProp::float("trail", 0.45)
+                .range(0.0, 1.0)
+                .step(0.01)
+                .label("Rotation trail"),
+            TwoDProp::float("energy", 1.0)
+                .range(0.0, 2.0)
+                .step(0.01)
+                .label("Energy fissures"),
         ]
     }
 
@@ -368,9 +496,16 @@ impl TwoDModule for TextCube {
         let period = prop_f64(ctx.props, "period", 1.0);
         let mode = TimingMode::parse(prop_str(ctx.props, "timingMode", "beats"));
         let chars_per_face = prop_i64(ctx.props, "charsPerFace", 1).clamp(1, 8) as usize;
-        let size = prop_f64(ctx.props, "size", 0.55).clamp(0.05, 1.0);
-        let face_colour = prop_rgba_unit(ctx.props, "faceColor", [0.9, 0.9, 1.0, 1.0]);
-        let text_colour = prop_rgba_unit(ctx.props, "textColor", [0.05, 0.05, 0.1, 1.0]);
+        let size = prop_f64(ctx.props, "size", 0.5).clamp(0.05, 1.0);
+        let face_colour = prop_rgba_unit(ctx.props, "faceColor", [0.07, 0.08, 0.12, 1.0]);
+        let text_colour = prop_rgba_unit(ctx.props, "textColor", [1.0, 0.92, 0.75, 1.0]);
+        let glow_colour = prop_rgba_unit(ctx.props, "glowColor", [0.35, 0.85, 1.0, 1.0]);
+        let glow = prop_f64(ctx.props, "glow", 1.0).clamp(0.0, 2.0);
+        let trail = prop_f64(ctx.props, "trail", 0.45).clamp(0.0, 1.0);
+        let energy = prop_f64(ctx.props, "energy", 1.0).clamp(0.0, 2.0);
+        let ps = ctx.pixel_scale;
+        // Beat-reactive brightness: the kick envelope swells the glow.
+        let pulse = 1.0 + f64::from(ctx.audio.beat.clamp(0.0, 1.0)) * 0.55 * glow;
 
         let clock = match mode {
             TimingMode::Beats => f64::from(ctx.audio.beat_phase),
@@ -388,10 +523,6 @@ impl TwoDModule for TextCube {
             (settled_segment / FACE_COUNT) % layout.pages()
         };
 
-        let (yaw, pitch) = orientation_at(step);
-        let yaw = yaw + BIAS_YAW_DEG;
-        let pitch = pitch + BIAS_PITCH_DEG;
-
         let width = ctx.canvas.width() as f64;
         let height = ctx.canvas.height() as f64;
         if width <= 0.0 || height <= 0.0 {
@@ -400,69 +531,134 @@ impl TwoDModule for TextCube {
         let centre = [width / 2.0, height / 2.0];
         let half = size * width.min(height) / 2.0;
 
-        // Project every visible face, painter-sorted far first.
-        struct ProjectedFace {
-            face: usize,
-            corners: [[f64; 2]; 4],
-            depth: f64,
-            facing: f64,
-        }
-        let mut faces: Vec<ProjectedFace> = Vec::new();
-        for face in 0..FACE_COUNT {
-            let normal = rotate(FACE_NORMALS[face], yaw, pitch);
-            if normal[2] <= 0.02 {
-                continue;
-            }
-            let mut corners = [[0.0f64; 2]; 4];
-            let mut depth = 0.0;
-            for (corner, local) in FACE_CORNERS[face].iter().enumerate() {
-                let rotated = rotate(*local, yaw, pitch);
-                depth += rotated[2];
-                let persp = FOCAL / (FOCAL - rotated[2]);
-                corners[corner] = [
-                    centre[0] + rotated[0] * half * persp,
-                    centre[1] - rotated[1] * half * persp,
-                ];
-            }
-            faces.push(ProjectedFace {
-                face,
-                corners,
-                depth: depth / 4.0,
-                facing: normal[2],
-            });
-        }
-        faces.sort_by(|a, b| a.depth.total_cmp(&b.depth));
-
         let light = [0.4f64, 0.55, 0.75];
         let light_len = (light[0] * light[0] + light[1] * light[1] + light[2] * light[2]).sqrt();
-        for projected in &faces {
-            let normal = rotate(FACE_NORMALS[projected.face], yaw, pitch);
+        let shade_for = |face: usize, yaw: f64, pitch: f64| -> f64 {
+            let normal = rotate(FACE_NORMALS[face], yaw, pitch);
             let diffuse =
                 (normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2]) / light_len;
-            let shade = 0.38 + 0.62 * diffuse.max(0.0);
-            let mut fill = face_colour;
-            fill[0] *= shade as f32;
-            fill[1] *= shade as f32;
-            fill[2] *= shade as f32;
-            ctx.canvas.set_fill_style(fill);
-            ctx.canvas.begin_path();
-            ctx.canvas.move_to(
-                projected.corners[0][0] as f32,
-                projected.corners[0][1] as f32,
+            0.38 + 1.05 * diffuse.max(0.0)
+        };
+
+        // Near-black stage: the cube is the only light source.
+        ctx.canvas.set_fill_style([0.012, 0.015, 0.028, 1.0]);
+        ctx.canvas.fill_rect(0.0, 0.0, width as f32, height as f32);
+
+        let (yaw, pitch) = orientation_at(step);
+        let yaw = yaw + BIAS_YAW_DEG;
+        let pitch = pitch + BIAS_PITCH_DEG;
+
+        // Short clean trail: a translucent ghost of the cube a beat behind
+        // the current orientation, selling the turn without smearing text.
+        if trail > 0.02 && step > 0.25 {
+            let (ghost_yaw, ghost_pitch) = orientation_at(step - 0.22);
+            let ghosts = project_faces(
+                ghost_yaw + BIAS_YAW_DEG,
+                ghost_pitch + BIAS_PITCH_DEG,
+                centre,
+                half,
             );
-            for corner in &projected.corners[1..] {
-                ctx.canvas.line_to(corner[0] as f32, corner[1] as f32);
+            for ghost in &ghosts {
+                let shade = shade_for(
+                    ghost.face,
+                    ghost_yaw + BIAS_YAW_DEG,
+                    ghost_pitch + BIAS_PITCH_DEG,
+                );
+                let mut fill = face_colour;
+                fill[0] *= shade as f32;
+                fill[1] *= shade as f32;
+                fill[2] *= shade as f32;
+                fill[3] = (trail * 0.42) as f32;
+                ctx.canvas.set_fill_style(fill);
+                trace_path(ctx.canvas, &ghost.corners);
+                ctx.canvas.fill();
+                let mut edge = glow_colour;
+                edge[3] = (trail * 0.45) as f32;
+                ctx.canvas.set_stroke_style(edge);
+                ctx.canvas.set_line_width(1.2 * ps);
+                trace_path(ctx.canvas, &ghost.corners);
+                ctx.canvas.stroke();
             }
-            ctx.canvas.close_path();
-            ctx.canvas.fill();
-            ctx.canvas.set_stroke_style([0.05, 0.05, 0.08, 0.85]);
-            ctx.canvas.set_line_width(2.0 * ctx.pixel_scale);
-            ctx.canvas.stroke();
         }
 
-        // Stamp each visible face's chunk at its projected centre. Text is
-        // drawn upright (the canvas mask path has no per-face shear), sized
-        // by how squarely the face fronts the camera.
+        let faces = project_faces(yaw, pitch, centre, half);
+        for projected in &faces {
+            let shade = shade_for(projected.face, yaw, pitch);
+            // Fresnel-ish rim: grazing faces pick up a little glow colour.
+            let fresnel = (1.0 - projected.facing).powi(2);
+            let rim_mix = fresnel * 0.22 * (0.5 + 0.5 * energy);
+            let mut fill = face_colour;
+            for lane in 0..3 {
+                let base = f64::from(face_colour[lane]) * shade * (0.75 + 0.25 * pulse);
+                fill[lane] =
+                    (base + (f64::from(glow_colour[lane]) - base) * rim_mix).clamp(0.0, 1.0) as f32;
+            }
+            ctx.canvas.set_fill_style(fill);
+            trace_path(ctx.canvas, &projected.corners);
+            ctx.canvas.fill();
+
+            // Bevel hint: a faint inset outline catching the key light.
+            let face_centre = [
+                projected.corners.iter().map(|c| c[0]).sum::<f64>() / 4.0,
+                projected.corners.iter().map(|c| c[1]).sum::<f64>() / 4.0,
+            ];
+            let inset: [[f64; 2]; 4] = std::array::from_fn(|i| {
+                [
+                    face_centre[0] + (projected.corners[i][0] - face_centre[0]) * 0.86,
+                    face_centre[1] + (projected.corners[i][1] - face_centre[1]) * 0.86,
+                ]
+            });
+            ctx.canvas
+                .set_stroke_style([1.0, 1.0, 1.0, (0.12 * projected.facing) as f32]);
+            ctx.canvas.set_line_width(1.2 * ps);
+            trace_path(ctx.canvas, &inset);
+            ctx.canvas.stroke();
+
+            // Turbulent energy: glowing fissures crawling over the face.
+            if energy > 0.01 && projected.facing > 0.2 {
+                let segments = fissure_segments(projected.face, page, step);
+                let energy_alpha = (energy / 1.5).min(1.0);
+                for (width_factor, alpha_scale) in [(5.0f32, 0.26f32), (1.6, 0.85)] {
+                    let mut stroke = glow_colour;
+                    if width_factor < 2.0 {
+                        // Hot white core inside the coloured halo.
+                        for lane in stroke.iter_mut().take(3) {
+                            *lane += (1.0 - *lane) * 0.35;
+                        }
+                    }
+                    stroke[3] = (alpha_scale * energy_alpha as f32 * pulse as f32).min(1.0);
+                    ctx.canvas.set_stroke_style(stroke);
+                    ctx.canvas
+                        .set_line_width(width_factor * ps * (0.6 + 0.4 * glow as f32));
+                    ctx.canvas.begin_path();
+                    for (a, b) in &segments {
+                        let pa = bilinear(&projected.corners, a[0], a[1]);
+                        let pb = bilinear(&projected.corners, b[0], b[1]);
+                        ctx.canvas.move_to(pa[0] as f32, pa[1] as f32);
+                        ctx.canvas.line_to(pb[0] as f32, pb[1] as f32);
+                    }
+                    ctx.canvas.stroke();
+                }
+            }
+
+            // Crisp dark seam, then the leaking edge glow over it.
+            ctx.canvas.set_stroke_style([0.02, 0.02, 0.03, 0.9]);
+            ctx.canvas.set_line_width(2.5 * ps);
+            trace_path(ctx.canvas, &projected.corners);
+            ctx.canvas.stroke();
+            if glow > 0.01 {
+                let mut edge = glow_colour;
+                edge[3] = (0.5 * glow * pulse).min(1.0) as f32;
+                ctx.canvas.set_stroke_style(edge);
+                ctx.canvas.set_line_width((1.0 + 2.0 * glow as f32) * ps);
+                trace_path(ctx.canvas, &projected.corners);
+                ctx.canvas.stroke();
+            }
+        }
+
+        // Letters as emissive glyphs: a soft glow halo under a bright core.
+        // Text is drawn upright (the canvas mask path has no per-face
+        // shear), sized by how squarely the face fronts the camera.
         ctx.canvas.set_text_align(crate::two_d::TextAlign::Center);
         ctx.canvas
             .set_text_baseline(crate::two_d::TextBaseline::Middle);
@@ -470,19 +666,56 @@ impl TwoDModule for TextCube {
             let Some(chunk) = layout.chunk_at(page, projected.face) else {
                 continue;
             };
-            if chunk.trim().is_empty() {
+            if chunk.trim().is_empty() || projected.facing < 0.35 {
+                // Grazing faces are edge-on slivers: stamping their letter
+                // upright would float it off the cube, so letters only land
+                // once a face turns substantially towards camera.
                 continue;
             }
             let cx = projected.corners.iter().map(|c| c[0]).sum::<f64>() / 4.0;
             let cy = projected.corners.iter().map(|c| c[1]).sum::<f64>() / 4.0;
-            let font = (half * 0.85 * (0.45 + 0.55 * projected.facing)).max(8.0) as f32;
-            ctx.canvas.set_fill_style(text_colour);
-            ctx.canvas
-                .set_font("bold", font * ctx.pixel_scale, "sans-serif");
+            // Cap the glyph by the projected face height so narrow side
+            // faces never spill their letter off the cube.
+            let edge_len =
+                |a: [f64; 2], b: [f64; 2]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
+            let face_height = (edge_len(projected.corners[0], projected.corners[3])
+                + edge_len(projected.corners[1], projected.corners[2]))
+                / 2.0;
+            let face_width = (edge_len(projected.corners[0], projected.corners[1])
+                + edge_len(projected.corners[3], projected.corners[2]))
+                / 2.0;
+            let font = (half * 0.95 * (0.2 + 0.8 * projected.facing))
+                .min(face_height * 0.6)
+                .min(face_width * 0.55)
+                .max(8.0) as f32;
+            ctx.canvas.set_font("bold", font * ps, "sans-serif");
+            if glow > 0.01 {
+                let mut halo = glow_colour;
+                halo[3] = (0.4 * glow * pulse).min(1.0) as f32;
+                ctx.canvas.set_stroke_style(halo);
+                ctx.canvas.set_line_width(font * 0.16 * glow as f32 * ps);
+                ctx.canvas
+                    .stroke_text(&chunk, cx as f32, cy as f32, Some((half * 1.5) as f32));
+            }
+            let mut core = text_colour;
+            for lane in core.iter_mut().take(3) {
+                *lane = (f64::from(*lane) * pulse).min(1.0) as f32;
+            }
+            ctx.canvas.set_fill_style(core);
             ctx.canvas
                 .fill_text(&chunk, cx as f32, cy as f32, Some((half * 1.5) as f32));
         }
     }
+}
+
+/// Trace a closed quad path on the canvas.
+fn trace_path(canvas: &mut crate::two_d::Canvas, corners: &[[f64; 2]; 4]) {
+    canvas.begin_path();
+    canvas.move_to(corners[0][0] as f32, corners[0][1] as f32);
+    for corner in &corners[1..] {
+        canvas.line_to(corner[0] as f32, corner[1] as f32);
+    }
+    canvas.close_path();
 }
 
 #[cfg(test)]
@@ -603,6 +836,23 @@ mod tests {
         // After the bottom face the cube returns towards the front face.
         let (yaw, pitch) = orientation_at(5.0 + ROTATE_FRACTION);
         assert_eq!((yaw, pitch), (-360.0, 0.0));
+    }
+
+    #[test]
+    fn fissures_are_deterministic_bounded_and_face_specific() {
+        let segments = fissure_segments(0, 0, 1.25);
+        assert!(!segments.is_empty());
+        for (a, b) in &segments {
+            for point in [a, b] {
+                assert!(
+                    point[0].abs() <= 0.95 && point[1].abs() <= 0.95,
+                    "fissure point {point:?} must stay on the face"
+                );
+            }
+        }
+        assert_eq!(segments, fissure_segments(0, 0, 1.25));
+        assert_ne!(segments, fissure_segments(1, 0, 1.25));
+        assert_ne!(segments, fissure_segments(0, 1, 1.25));
     }
 
     #[test]

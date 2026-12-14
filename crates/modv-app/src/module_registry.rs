@@ -3107,6 +3107,13 @@ mod tests {
             defaults.get("timingMode").and_then(Value::as_str),
             Some("beats")
         );
+        for key in ["glow", "trail", "energy"] {
+            assert!(
+                defaults.get(key).and_then(Value::as_f64).is_some(),
+                "Text Cube must expose the {key} effect prop"
+            );
+        }
+        assert!(defaults.get("glowColor").is_some());
         // The timing props are ordinary numeric/enum props, so input links
         // and tweens can drive them like any other module prop.
         let schema = registry.prop_schema("Text Cube", "period");
