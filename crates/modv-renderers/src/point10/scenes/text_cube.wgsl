@@ -20,7 +20,7 @@ struct TextCubeUniforms {
   lens: f32,
   dust: f32,
   smoke: f32,
-  _pad2: f32,
+  spin_yaw: f32,
   inv_rot: array<vec4<f32>, 3>,
   ghost_inv_rot: array<vec4<f32>, 3>,
   face_cells: array<vec4<u32>, 6>,
@@ -218,24 +218,35 @@ fn glyph_at(p: vec3<f32>, n: vec3<f32>, half: f32) -> vec4<f32> {
   return vec4<f32>(core_r, core_g, core_b, halo);
 }
 
-/// Airborne dust motes drifting through the volume around the cube:
-/// hashed points on a coarse 3D grid, sampled along the view ray.
+/// Airborne dust motes, Tesseract-style: small hashed points on a fine 3D
+/// grid along the view ray. Near the cube they are carried around by its
+/// rotation (the sample position is counter-rotated by the cumulative yaw,
+/// fading out with axis distance), so the motes visibly swirl with the
+/// cube's motion while far dust hangs still.
 fn dust_at(ro: vec3<f32>, rd: vec3<f32>) -> f32 {
   var glow = 0.0;
-  for (var i = 0; i < 6; i++) {
-    let t = 1.3 + f32(i) * 0.85;
+  for (var i = 0; i < 7; i++) {
+    let t = 1.2 + f32(i) * 0.9;
     var p = ro + rd * t;
-    p.y += u.time * 0.035;
-    p.x += sin(u.time * 0.11 + f32(i) * 1.7) * 0.05;
-    let cell = floor(p * 2.6);
+    let axis_dist = length(p.xz);
+    let swirl = -u.spin_yaw * exp(-axis_dist * 0.45);
+    let s = sin(swirl);
+    let c = cos(swirl);
+    let rotated = mat2x2<f32>(vec2<f32>(c, -s), vec2<f32>(s, c)) * p.xz;
+    p.x = rotated.x;
+    p.z = rotated.y;
+    p.y += u.time * 0.02;
+    p.x += sin(u.time * 0.11 + f32(i) * 1.7) * 0.04;
+    let cell = floor(p * 5.0);
     let h = hash3(cell);
     let centre = (cell + vec3<f32>(
       0.5 + 0.38 * sin(u.time * 0.31 + h * 40.0),
       0.5 + 0.38 * sin(u.time * 0.27 + h * 31.0),
       0.5 + 0.38 * sin(u.time * 0.23 + h * 47.0),
-    )) / 2.6;
+    )) / 5.0;
     let d = length(p - centre);
-    glow += smoothstep(0.055, 0.0, d) * (0.35 + 0.65 * h) * (1.0 - t / 7.5);
+    let prox = exp(-axis_dist * 0.35);
+    glow += smoothstep(0.035, 0.0, d) * (0.3 + 0.7 * h) * (1.0 - t / 8.0) * (0.55 + 0.45 * prox);
   }
   return glow;
 }
@@ -352,11 +363,9 @@ fn surface_colour(
   let pulse = clamp(u.kick, 0.0, 1.5) * clamp(u.glow, 0.0, 2.0);
   let half = mix(0.8, 1.7, clamp(u.size, 0.0, 1.0));
 
-  // Background: near-black with a whisper of leaked glow behind the cube
-  // and dust motes drifting in the air. (Smoke is the real volumetric sim
-  // composited by the VolumeStage after this pass.)
-  let behind = pow(max(dot(rd, vec3<f32>(0.0, 0.0, -1.0)), 0.0), 3.0);
-  var col = vec3<f32>(0.006, 0.008, 0.014) + glow_col * behind * 0.02 * (0.6 + u.energy * 0.4);
+  // Background: pure black — the cube, smoke and dust carry the frame.
+  // (Smoke is the real volumetric sim composited by the VolumeStage.)
+  var col = vec3<f32>(0.0);
   if (u.dust > 0.01) {
     col += vec3<f32>(0.55, 0.70, 0.85) * dust_at(ro, rd) * u.dust * (0.16 + 0.22 * u.bass);
   }

@@ -538,23 +538,33 @@ pub(crate) fn face_cells(
     (cells, counts)
 }
 
-/// Smoke emitter sample points (unit space): a disc over the cube's top
-/// face plus a ring just below the rim, all in cube-local space. The
-/// emitter model rotates them with the cube, so emission points are
-/// carried around by the cube's motion and the smoke trails behind them
-/// instead of streaming from a fixed source.
+/// Smoke emitter sample points (unit space): an even 5×5 grid on every
+/// cube face, in cube-local space. The emitter model rotates them with
+/// the cube, so emission is distributed evenly all over the surface and
+/// carried around by the cube's motion; the smoke trails behind the
+/// turning faces instead of streaming from a fixed source.
 pub(crate) fn emitter_points() -> Vec<[f32; 3]> {
-    let mut points = Vec::with_capacity(60);
-    for x in [-1.0f32, -0.6, -0.2, 0.2, 0.6, 1.0] {
-        for z in [-1.0f32, -0.6, -0.2, 0.2, 0.6, 1.0] {
-            points.push([x, 1.0, z]);
+    let mut points = Vec::with_capacity(150);
+    let divisions = [-1.0f32, -0.5, 0.0, 0.5, 1.0];
+    for axis in 0..3 {
+        for sign in [-1.0f32, 1.0] {
+            for a in divisions {
+                for b in divisions {
+                    let mut p = [0.0f32; 3];
+                    p[axis] = sign;
+                    p[(axis + 1) % 3] = a;
+                    p[(axis + 2) % 3] = b;
+                    points.push(p);
+                }
+            }
         }
     }
-    for index in 0..24 {
-        let angle = index as f32 / 24.0 * std::f32::consts::TAU;
-        points.push([angle.cos(), 0.55, angle.sin()]);
-    }
     points
+}
+
+/// Shortest signed yaw delta in degrees, in (−180, 180].
+fn yaw_delta_deg(from: f64, to: f64) -> f64 {
+    (to - from + 180.0).rem_euclid(360.0) - 180.0
 }
 
 /// Forward emitter model: `Rx(pitch+bias) * Ry(yaw+bias) * S(half)` — the
@@ -654,7 +664,7 @@ struct TextCubeUniforms {
     lens: f32,
     dust: f32,
     smoke: f32,
-    _pad: [f32; 1],
+    spin_yaw: f32,
     inv_rot: [[f32; 4]; 3],
     ghost_inv_rot: [[f32; 4]; 3],
     face_cells: [[u32; 4]; FACE_COUNT],
@@ -711,6 +721,10 @@ pub struct TextCube {
     burst: f32,
     /// Scene seconds of the last snare trigger.
     last_snare: f64,
+    /// Previous frame's yaw (degrees) for the dust-swirl accumulator.
+    prev_yaw: f64,
+    /// Cumulative yaw (radians): dust near the cube rotates with this.
+    cum_yaw: f64,
 }
 
 impl Default for TextCube {
@@ -741,6 +755,8 @@ impl TextCube {
             top_vel: [0.0; 3],
             burst: 0.0,
             last_snare: -1.0,
+            prev_yaw: 0.0,
+            cum_yaw: 0.0,
         }
     }
 
@@ -926,7 +942,7 @@ impl TextCube {
             lens: self.params.lens,
             dust: self.params.dust,
             smoke: self.params.smoke,
-            _pad: [0.0; 1],
+            spin_yaw: self.cum_yaw as f32,
             inv_rot: pad3(inverse_rotation_rows(yaw, pitch)),
             ghost_inv_rot: pad3(inverse_rotation_rows(ghost_yaw, ghost_pitch)),
             face_cells: cells,
@@ -1194,6 +1210,12 @@ impl Point10Scene for TextCube {
                 ];
             }
             self.prev_top = top;
+            // Dust swirl accumulator: shortest-path yaw travel so the motes
+            // near the cube rotate with it across the -360° wrap.
+            if self.frame > 0 {
+                self.cum_yaw += yaw_delta_deg(self.prev_yaw, yaw).to_radians();
+            }
+            self.prev_yaw = yaw;
         }
         let cell_of = self.refresh_atlas();
         let layout = self.layout();
@@ -1602,18 +1624,30 @@ mod tests {
     }
 
     #[test]
-    fn emitter_points_sit_over_the_top_of_the_unit_cube() {
+    fn emitter_points_cover_every_face_evenly() {
         let points = emitter_points();
-        assert_eq!(points.len(), 60);
-        // Every emitter is in the upper half so smoke emanates from the top
-        // of the cube and rises, instead of fogging the whole volume.
-        assert!(points.iter().all(|p| p[1] >= 0.55), "points: {points:?}");
-        assert!(
-            points
-                .iter()
-                .all(|p| p[0].abs() <= 1.0 && p[2].abs() <= 1.0)
-        );
-        assert!(points.iter().any(|p| p[1] == 1.0), "top disc present");
+        assert_eq!(points.len(), 150);
+        // Every face centre is present (edge points are shared between
+        // faces, so per-axis counts exceed 25 — centres are the check).
+        for centre in [
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+        ] {
+            assert!(points.contains(&centre), "face centre {centre:?} present");
+        }
+        assert!(points.iter().all(|p| p.iter().all(|v| v.abs() <= 1.0)));
+    }
+
+    #[test]
+    fn yaw_delta_takes_the_shortest_path_across_the_wrap() {
+        assert_eq!(yaw_delta_deg(0.0, -90.0), -90.0);
+        assert_eq!(yaw_delta_deg(-350.0, -10.0), -20.0);
+        assert_eq!(yaw_delta_deg(-10.0, -350.0), 20.0);
+        assert_eq!(yaw_delta_deg(45.0, 45.0), 0.0);
     }
 
     #[test]
