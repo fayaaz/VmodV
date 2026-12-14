@@ -32,7 +32,7 @@ struct TextCubeUniforms {
 @group(0) @binding(1) var glyph_atlas: texture_2d<f32>;
 @group(0) @binding(2) var glyph_sampler: sampler;
 
-const CAM_DIST: f32 = 3.4;
+const CAM_DIST: f32 = 6.5;
 const TAN_HALF_FOV: f32 = 0.42;
 
 // ---------------------------------------------------------------------------
@@ -240,6 +240,29 @@ fn dust_at(ro: vec3<f32>, rd: vec3<f32>) -> f32 {
   return glow;
 }
 
+/// Fluorescent tube area light (segment): diffuse from the closest point
+/// on the tube plus a specular streak — the cheap cousin of Tesseract's
+/// LTC tube integrals, enough for long highlights sweeping the faces.
+fn tube_light(
+  p: vec3<f32>,
+  n: vec3<f32>,
+  view: vec3<f32>,
+  a: vec3<f32>,
+  b: vec3<f32>,
+  col: vec3<f32>,
+) -> vec3<f32> {
+  let ab = b - a;
+  let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-5), 0.0, 1.0);
+  let lv = (a + ab * t) - p;
+  let d2 = dot(lv, lv);
+  let ldir = lv / max(sqrt(d2), 1e-4);
+  let diff = max(dot(n, ldir), 0.0);
+  let h = normalize(ldir + view);
+  let spec = pow(max(dot(n, h), 0.0), 56.0);
+  let atten = 1.0 / (1.0 + d2 * 0.30);
+  return col * atten * (diff * 0.9 + spec * 0.8);
+}
+
 fn surface_colour(
   ro: vec3<f32>,
   rd: vec3<f32>,
@@ -285,11 +308,19 @@ fn surface_colour(
   base *= 0.75 + 0.55 * mottle;
   base += glow_col * fres * 0.10 * (0.5 + u.energy);
 
-  let energy_gain = (0.14 + u.bass * 0.28 + pulse * 0.55) * u.energy;
+  let energy_gain = (0.09 + u.bass * 0.18 + pulse * 0.38) * u.energy;
   var col = base;
   col += glow_col * (fissure * 0.7 + fissure2 * 0.5) * energy_gain * (0.65 + 0.35 * mottle);
   col += glow_col * seam * (0.35 + u.energy * 0.4) * (0.7 + pulse * 0.9);
   col += vec3<f32>(0.9, 0.95, 1.0) * spec * 0.35 * (0.6 + 0.4 * u.treble);
+  // Fluorescent tubes in the room: an overhead pair strip and a vertical
+  // side tube, Tesseract-style. Their light rakes across the faces as the
+  // cube turns through it.
+  let wp = ro + rd * t_hit;
+  col += tube_light(wp, n, view, vec3<f32>(-2.4, 2.8, 0.9), vec3<f32>(2.4, 2.8, 0.9),
+    vec3<f32>(0.85, 0.95, 1.0) * (0.30 + 0.25 * u.treble + pulse * 0.20));
+  col += tube_light(wp, n, view, vec3<f32>(-2.8, -1.6, 1.4), vec3<f32>(-2.8, 1.6, 1.4),
+    glow_col * 0.30);
 
   if (glyphs_on) {
     let g = glyph_at(p, n_l, half);
@@ -300,8 +331,8 @@ fn surface_colour(
     let flick = 1.0 - 0.42 * step(0.985, hash3(vec3<f32>(floor(u.time * 18.0), f32(face) * 3.71, 7.3)));
     let core = smoothstep(0.30, 0.66, g.y);
     let tube = mix(glow_col, vec3<f32>(1.0), smoothstep(0.45, 0.92, g.y));
-    let letter = (tube * core * (0.95 + pulse * 0.75) + text_col * vec3<f32>(g.x, g.y, g.z) * 0.16) * flick;
-    let halo = glow_col * g.w * u.glow * (0.35 + pulse * 0.9) * 0.5 * smoothstep(0.02, 0.35, g.w);
+    let letter = (tube * core * (0.55 + pulse * 0.45) + text_col * vec3<f32>(g.x, g.y, g.z) * 0.10) * flick;
+    let halo = glow_col * g.w * u.glow * (0.35 + pulse * 0.9) * 0.35 * smoothstep(0.02, 0.35, g.w);
     col = col * (1.0 - core * 0.92) + letter + halo;
   }
   return col;
@@ -319,21 +350,13 @@ fn surface_colour(
   let glow_col = hue_shift(vec3<f32>(0.30, 0.80, 1.00), u.hue);
   let text_col = hue_shift(vec3<f32>(1.00, 0.88, 0.68), u.hue);
   let pulse = clamp(u.kick, 0.0, 1.5) * clamp(u.glow, 0.0, 2.0);
-  let half = mix(0.45, 1.05, clamp(u.size, 0.0, 1.0));
+  let half = mix(0.8, 1.7, clamp(u.size, 0.0, 1.0));
 
-  // Background: near-black with a whisper of leaked glow behind the cube,
-  // smoke billowing up around it and dust motes drifting in the air.
+  // Background: near-black with a whisper of leaked glow behind the cube
+  // and dust motes drifting in the air. (Smoke is the real volumetric sim
+  // composited by the VolumeStage after this pass.)
   let behind = pow(max(dot(rd, vec3<f32>(0.0, 0.0, -1.0)), 0.0), 3.0);
   var col = vec3<f32>(0.006, 0.008, 0.014) + glow_col * behind * 0.02 * (0.6 + u.energy * 0.4);
-  if (u.smoke > 0.01) {
-    let ang = length(rd.xy);
-    let cube_ang = atan2(half * 1.45, CAM_DIST);
-    let ring = smoothstep(cube_ang * 0.72, cube_ang * 1.18, ang)
-      * (1.0 - smoothstep(cube_ang * 1.7, cube_ang * 2.9, ang));
-    let sn = fbm(vec3<f32>(uv * vec2<f32>(aspect, 1.0) * 2.4 + vec2<f32>(0.0, -u.time * 0.05), u.time * 0.03));
-    let smoke_d = smoothstep(0.52, 0.85, sn) * ring;
-    col += vec3<f32>(0.05, 0.07, 0.10) * smoke_d * u.smoke * (0.55 + u.energy * 0.45 + u.treble * 0.5);
-  }
   if (u.dust > 0.01) {
     col += vec3<f32>(0.55, 0.70, 0.85) * dust_at(ro, rd) * u.dust * (0.16 + 0.22 * u.bass);
   }

@@ -17,11 +17,26 @@
 use std::collections::HashMap;
 
 use crate::point10::audio_bridge::AudioBridge;
-use crate::point10::postfx::{Composer, ToneMapping};
+use crate::point10::scenes::cube_mesh::{Mat4, scale as mat_scale};
+use crate::point10::shared::phrase_color::srgb_hex_to_linear;
+use crate::point10::volume::room::SimulationClock;
+use crate::point10::volume::stage::{VolumeStage, volumetric_size};
+use crate::point10::volume::{VolumeGrid, VolumeSim, VolumeUniforms};
 use crate::point10::{
     FULLSCREEN_TRIANGLE_WGSL, Point10Scene, SceneContext, SceneMeta, SceneProp, frame_dt,
     read_scene_props, scene_props_with_levers,
 };
+
+/// World footprint of the smoke volume (cube at the centre, camera just
+/// inside the front wall — the same inside-the-room framing DvdRoom uses,
+/// at a smaller scale than the 12×12×24 JS room).
+const WORLD_SIZE: [f32; 3] = [5.2, 5.2, 8.0];
+/// Simulation grid (a scaled-down cousin of the JS 150×150×300 for cost).
+const GRID: VolumeGrid = VolumeGrid::new(64, 64, 96);
+/// Camera distance, mirrored by `CAM_DIST` in the WGSL. The camera sits
+/// outside the smoke volume's front wall (z = +4) so the plume reads
+/// against the dark background instead of fogging the lens from inside.
+const CAMERA_DIST: f32 = 6.5;
 use crate::two_d::text::{TextAlign, TextBaseline, TextEngine, TextStyle};
 
 /// Registry name.
@@ -510,6 +525,49 @@ pub(crate) fn face_cells(
     (cells, counts)
 }
 
+/// Smoke emitter sample points (unit space): a disc over the cube's top
+/// plus a ring just below the rim. The emitter model is scale-only (the
+/// cube spins under a fixed source), so smoke always emanates from the
+/// top of the cube and rises instead of fogging the whole volume.
+pub(crate) fn emitter_points() -> Vec<[f32; 3]> {
+    let mut points = Vec::with_capacity(73);
+    for x in [-1.0f32, -0.66, -0.33, 0.0, 0.33, 0.66, 1.0] {
+        for z in [-1.0f32, -0.66, -0.33, 0.0, 0.33, 0.66, 1.0] {
+            points.push([x, 1.0, z]);
+        }
+    }
+    for index in 0..24 {
+        let angle = index as f32 / 24.0 * std::f32::consts::TAU;
+        points.push([angle.cos(), 0.55, angle.sin()]);
+    }
+    points
+}
+
+/// Emitter model: uniform scale to the cube's half extent, no rotation —
+/// the source stays over the cube's top while the cube turns beneath it.
+pub(crate) fn emitter_model(half: f32) -> Mat4 {
+    mat_scale(half, half, half)
+}
+
+/// Rotate an RGB colour's hue by `turns` (YIQ chroma rotation, mirroring
+/// the WGSL `hue_shift`).
+pub(crate) fn hue_rotate_rgb(rgb: [f32; 3], turns: f32) -> [f32; 3] {
+    if turns == 0.0 {
+        return rgb;
+    }
+    let (s, c) = (turns * std::f32::consts::TAU).sin_cos();
+    let y = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+    let i = 0.596 * rgb[0] - 0.274 * rgb[1] - 0.322 * rgb[2];
+    let q = 0.211 * rgb[0] - 0.523 * rgb[1] + 0.312 * rgb[2];
+    let i2 = c * i - s * q;
+    let q2 = s * i + c * q;
+    [
+        y + 0.956 * i2 + 0.621 * q2,
+        y - 0.272 * i2 - 0.647 * q2,
+        y - 1.106 * i2 + 1.703 * q2,
+    ]
+}
+
 /// The resolved scene controls.
 #[derive(Clone, Debug)]
 pub struct TextCubeParams {
@@ -593,7 +651,10 @@ struct TextCubeGpu {
     atlas_sampler: wgpu::Sampler,
     atlas_texture: wgpu::Texture,
     atlas_view: wgpu::TextureView,
-    composer: Composer,
+    /// The shared fluid-smoke simulation (DVD Room's engine).
+    sim: VolumeSim,
+    /// Raymarch → blur → combine → bloom → ACES presentation chain.
+    stage: VolumeStage,
 }
 
 /// The Text Cube scene.
@@ -615,6 +676,12 @@ pub struct TextCube {
     params: TextCubeParams,
     size: (u32, u32),
     gpu: Option<TextCubeGpu>,
+    /// Last frame delta (sim stepping happens in `render`, like DvdRoom).
+    dt: f32,
+    /// Fixed-timestep smoke simulation accumulator.
+    sim_clock: SimulationClock,
+    /// Frame counter (raymarch jitter seed).
+    frame: u32,
 }
 
 impl Default for TextCube {
@@ -638,6 +705,9 @@ impl TextCube {
             params: TextCubeParams::default(),
             size: (1, 1),
             gpu: None,
+            dt: 0.0,
+            sim_clock: SimulationClock::default(),
+            frame: 0,
         }
     }
 
@@ -703,11 +773,8 @@ impl TextCube {
         seen
     }
 
-    fn uniforms(
-        &self,
-        cells: [[u32; 4]; FACE_COUNT],
-        counts: [u32; FACE_COUNT],
-    ) -> TextCubeUniforms {
+    /// (yaw, pitch, ghost yaw, ghost pitch) incl. the music camera wobble.
+    fn orientations(&self) -> (f64, f64, f64, f64) {
         let step = self.step();
         let (yaw, pitch) = orientation_at(step);
         let (ghost_yaw, ghost_pitch) = orientation_at((step - 0.22).max(0.0));
@@ -718,10 +785,83 @@ impl TextCube {
             self.treble,
             self.params.camera_wobble,
         );
-        let yaw = yaw + wobble_yaw;
-        let pitch = pitch + wobble_pitch;
-        let ghost_yaw = ghost_yaw + wobble_yaw;
-        let ghost_pitch = ghost_pitch + wobble_pitch;
+        (
+            yaw + wobble_yaw,
+            pitch + wobble_pitch,
+            ghost_yaw + wobble_yaw,
+            ghost_pitch + wobble_pitch,
+        )
+    }
+
+    /// Per-step smoke-simulation uniforms: the cube's current world
+    /// transform as the emitter matrix, cool smoke ramp, density from the
+    /// `smoke` prop swelled by the bass, camera matching the cube pass.
+    fn volume_uniforms(
+        &self,
+        tick: &crate::point10::volume::room::SimTick,
+        time: f32,
+    ) -> VolumeUniforms {
+        let mut uniforms = VolumeUniforms::for_grid(GRID);
+        uniforms.grid[3] = tick.step;
+        uniforms.world = [WORLD_SIZE[0], WORLD_SIZE[1], WORLD_SIZE[2], time];
+        uniforms.origin = [0.0, -WORLD_SIZE[1] * 0.5, 0.0, 1.0];
+        uniforms.sphere_pos = [0.0, 0.0, 0.0, 0.8];
+        uniforms.sphere_vel = [0.0, 0.0, 0.0, 0.25];
+        uniforms.set_camera([0.0, 0.0, CAMERA_DIST], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        uniforms.camera[3] = self.frame as f32;
+        let cool_stop = |hex: u32, scalar: f32| -> [f32; 4] {
+            let c = srgb_hex_to_linear(hex);
+            [c[0], c[1], c[2], scalar]
+        };
+        uniforms.fire_start = cool_stop(0xbfd9ff, 22.0);
+        // fire_mid.w is the ramp exponent control (6 - w): 5.0 ≈ linear in
+        // temperature like DvdRoom; anything near 0 blows up to Inf/NaN.
+        uniforms.fire_mid = cool_stop(0x6fb7ff, 5.0);
+        uniforms.fire_end = cool_stop(0x2a4a7a, 0.0);
+        uniforms.turb = [3.0, 0.15, tick.turbulence, 0.1];
+        uniforms.turb2 = [
+            crate::point10::scenes::smoke_room::TURB_FREQUENCY,
+            0.25,
+            tick.cooling,
+            tick.dissipation,
+        ];
+        let density = self.params.smoke * 90.0 * (0.8 + 0.5 * self.bass);
+        uniforms.emit = [density, 22.0, 1.0, 6.0];
+        uniforms.emit2 = [6.5, 1.0, 3.5, 0.0];
+        uniforms.light = [2.0, 0.5, 1.0, 0.59];
+        let glow = hue_rotate_rgb([0.30, 0.80, 1.00], self.params.hue);
+        let point_gain = 0.35 + 0.4 * self.params.energy + self.kick * 0.5;
+        uniforms.point_light = [
+            glow[0] * point_gain,
+            glow[1] * point_gain,
+            glow[2] * point_gain,
+            0.0,
+        ];
+        uniforms.set_key_light([0.0, 6.0, 2.0], 25.0);
+        let (volume_width, volume_height) = volumetric_size(self.size.0, self.size.1);
+        let aspect = self.size.0 as f32 / self.size.1.max(1) as f32;
+        uniforms.view = [
+            0.42 / self.params.lens.max(0.05),
+            aspect,
+            volume_width as f32,
+            volume_height as f32,
+        ];
+        uniforms.set_emitter_model(emitter_model(self.cube_half()));
+        uniforms.set_raymarch_steps(24);
+        uniforms
+    }
+
+    /// Cube half extent in world units (mirrors the WGSL `half`).
+    fn cube_half(&self) -> f32 {
+        0.8 + 0.9 * self.params.size.clamp(0.0, 1.0)
+    }
+
+    fn uniforms(
+        &self,
+        cells: [[u32; 4]; FACE_COUNT],
+        counts: [u32; FACE_COUNT],
+    ) -> TextCubeUniforms {
+        let (yaw, pitch, ghost_yaw, ghost_pitch) = self.orientations();
         let pad3 = |rows: [[f32; 3]; 3]| -> [[f32; 4]; 3] {
             [
                 [rows[0][0], rows[0][1], rows[0][2], 0.0],
@@ -932,18 +1072,26 @@ impl Point10Scene for TextCube {
             "point10-text-cube-pipeline",
             &shader,
             &pipeline_layout,
-            Composer::scene_format(),
+            crate::point10::HDR_FORMAT,
             None,
         );
 
-        let mut composer =
-            Composer::new(device, queue, self.size.0, self.size.1, ctx.target_format);
-        composer.enable_bloom(0.3, 0.5, 0.9);
-        composer
-            .output_mut()
-            .set_tone_mapping(ToneMapping::AcesFilmic);
-        composer.output_mut().set_exposure(1.0);
-        composer.output_mut().set_grade(1.08, 1.02, 0.38);
+        // DvdRoom's fluid engine, configured for this cube: the emitter is
+        // the cube's own surface, re-posed every step by the emitter model.
+        let sim = VolumeSim::new(
+            device,
+            queue,
+            GRID,
+            &emitter_points(),
+            &VolumeUniforms::curl_precompute(
+                GRID,
+                WORLD_SIZE,
+                crate::point10::scenes::smoke_room::TURB_FREQUENCY,
+            ),
+        );
+        let mut stage =
+            VolumeStage::new(device, queue, self.size.0, self.size.1, ctx.target_format);
+        stage.set_overlay(queue, false);
 
         self.gpu = Some(TextCubeGpu {
             device: device.clone(),
@@ -954,7 +1102,8 @@ impl Point10Scene for TextCube {
             atlas_sampler,
             atlas_texture,
             atlas_view,
-            composer,
+            sim,
+            stage,
         });
         self.atlas_key.clear();
         let cell_of = self.refresh_atlas();
@@ -966,12 +1115,15 @@ impl Point10Scene for TextCube {
     fn resize(&mut self, width: u32, height: u32) {
         self.size = (width.max(1), height.max(1));
         if let Some(gpu) = self.gpu.as_mut() {
-            gpu.composer.resize(self.size.0, self.size.1);
+            let device = gpu.device.clone();
+            let queue = gpu.queue.clone();
+            gpu.stage.resize(&device, &queue, self.size.0, self.size.1);
         }
     }
 
     fn update(&mut self, dt: f32, audio: &AudioBridge) {
-        self.seconds += f64::from(frame_dt(dt));
+        self.dt = frame_dt(dt);
+        self.seconds += f64::from(self.dt);
         self.bass = Self::sanitize(audio.bands[0]).clamp(0.0, 2.0);
         self.mid = Self::sanitize(audio.bands[1]).clamp(0.0, 2.0);
         self.treble = Self::sanitize(audio.bands[2]).clamp(0.0, 2.0);
@@ -984,15 +1136,44 @@ impl Point10Scene for TextCube {
     }
 
     fn render(&mut self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+        // Step the smoke simulation (DvdRoom's fixed-step accumulator), each
+        // step on its own encoder like the room scenes do.
+        let tick = self.sim_clock.pending(self.dt, 1.2, 14.0, 6.0);
+        let mut steps: Vec<VolumeUniforms> = Vec::with_capacity(tick.steps as usize);
+        for index in 0..tick.steps {
+            steps.push(self.volume_uniforms(&tick, tick.time_of(index)));
+        }
+        let idle_uniforms = if steps.is_empty() {
+            Some(self.volume_uniforms(&tick, self.sim_clock.time()))
+        } else {
+            None
+        };
+        let bloom_strength = (0.30 + self.kick * 0.45 * self.params.glow).min(1.4);
+        self.frame = self.frame.wrapping_add(1);
+
         let Some(gpu) = self.gpu.as_mut() else {
             return;
         };
+        let device = gpu.device.clone();
+        let queue = gpu.queue.clone();
+        if let Some(uniforms) = idle_uniforms {
+            gpu.sim.write(&queue, &uniforms);
+        }
+        for uniforms in &steps {
+            let mut sim_encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("point10-text-cube-sim"),
+            });
+            gpu.sim.write(&queue, uniforms);
+            gpu.sim.step(&mut sim_encoder);
+            queue.submit(Some(sim_encoder.finish()));
+        }
+
         let bind_group = gpu.bind_group();
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("point10-text-cube-scene"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: gpu.composer.scene_view(),
+                    view: gpu.stage.scene_view(),
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1009,7 +1190,8 @@ impl Point10Scene for TextCube {
             pass.set_bind_group(0, &bind_group, &[]);
             pass.draw(0..3, 0..1);
         }
-        gpu.composer.render(encoder, target);
+        gpu.stage
+            .encode_post(encoder, &gpu.sim, bloom_strength, target);
     }
 
     fn dispose(&mut self) {
@@ -1350,6 +1532,254 @@ mod tests {
         assert!(
             yaw.abs() + pitch.abs() <= 1.6,
             "default wobble {yaw},{pitch}"
+        );
+    }
+
+    #[test]
+    fn emitter_points_sit_over_the_top_of_the_unit_cube() {
+        let points = emitter_points();
+        assert_eq!(points.len(), 73);
+        // Every emitter is in the upper half so smoke emanates from the top
+        // of the cube and rises, instead of fogging the whole volume.
+        assert!(points.iter().all(|p| p[1] >= 0.55), "points: {points:?}");
+        assert!(
+            points
+                .iter()
+                .all(|p| p[0].abs() <= 1.0 && p[2].abs() <= 1.0)
+        );
+        assert!(points.iter().any(|p| p[1] == 1.0), "top disc present");
+    }
+
+    #[test]
+    fn hue_rotation_is_identity_at_zero_and_rotates_at_half_turn() {
+        assert_eq!(hue_rotate_rgb([0.3, 0.8, 1.0], 0.0), [0.3, 0.8, 1.0]);
+        let turned = hue_rotate_rgb([0.30, 0.80, 1.00], 0.5);
+        // Half a turn flips cyan to red-orange: red dominates, blue drops.
+        assert!(turned[0] > turned[2], "half-turn {turned:?}");
+        assert!(turned[0] > 0.5, "half-turn {turned:?}");
+    }
+
+    #[test]
+    fn volume_uniforms_scale_smoke_density_with_the_prop_and_bass() {
+        let tick = crate::point10::volume::room::SimTick {
+            steps: 1,
+            step: 1.0 / 120.0,
+            start_time: 0.0,
+            turbulence: 3.2,
+            dissipation: 0.25,
+            cooling: 0.17,
+        };
+        let mut scene = TextCube::new();
+        scene.bass = 0.0;
+        let quiet = scene.volume_uniforms(&tick, 0.0);
+        assert!(quiet.emit[0] > 0.0, "default smoke must emit");
+        scene.params.smoke = 0.0;
+        assert_eq!(scene.volume_uniforms(&tick, 0.0).emit[0], 0.0);
+        scene.params.smoke = 1.0;
+        scene.bass = 1.0;
+        let loud = scene.volume_uniforms(&tick, 0.0);
+        assert!(loud.emit[0] > quiet.emit[0] * 1.3, "bass swells emission");
+        assert_eq!(loud.world[3], 0.0);
+        assert_eq!(loud.grid[0], GRID.x as f32);
+    }
+
+    /// Diagnostic: the volumetric smoke must actually reach the frame.
+    /// Renders smoke-off vs smoke-on for two simulated seconds with the
+    /// cube's own glow disabled, so the volume's contribution is isolated.
+    #[test]
+    fn smoke_volume_adds_light_around_the_cube() {
+        use crate::point10::audio_bridge::{AUDIO_SAMPLES, BandPayload};
+        use crate::point10::test_support::{TestTarget, gpu};
+
+        let Some((device, queue)) = gpu() else {
+            return;
+        };
+        let render = |smoke: f32| -> Vec<u8> {
+            let mut scene = TextCube::new();
+            scene.params.smoke = smoke;
+            scene.params.glow = 0.0;
+            scene.params.energy = 0.0;
+            scene.params.trail = 0.0;
+            scene.params.dust = 0.0;
+            scene.params.camera_wobble = 0.0;
+            let mut ctx = SceneContext::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+            ctx.resize(128, 128);
+            scene.init(&mut ctx);
+            scene.resize(128, 128);
+            let mut bridge = AudioBridge::new();
+            let mut payload = BandPayload::silent(44_100.0);
+            payload.lanes = [0.8; 12];
+            payload.beat = 1.0;
+            payload.wave = [0.25; AUDIO_SAMPLES];
+            let target = TestTarget::new(&device, 128, 128);
+            for _ in 0..150 {
+                bridge.update(1.0 / 60.0, Some(&payload), &Default::default());
+                scene.update(1.0 / 60.0, &bridge);
+                let mut encoder =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                scene.render(&mut encoder, &target.view);
+                queue.submit(Some(encoder.finish()));
+            }
+            target.read(&device, &queue)
+        };
+        let mean_top = |pixels: &[u8]| -> f64 {
+            // Rows 4..28 of 128 (above the cube), all channels.
+            let mut sum = 0u64;
+            let mut n = 0u64;
+            for y in 4..28u32 {
+                for x in 0..128u32 {
+                    let i = ((y * 128 + x) * 4) as usize;
+                    sum += pixels[i] as u64 + pixels[i + 1] as u64 + pixels[i + 2] as u64;
+                    n += 3;
+                }
+            }
+            sum as f64 / n as f64
+        };
+        let off = mean_top(&render(0.0));
+        let on = mean_top(&render(1.0));
+        eprintln!("smoke top-strip mean: off={off:.1} on={on:.1}");
+        assert!(
+            on > off * 1.15 + 2.0,
+            "smoke volume must add light above the cube (off={off:.1}, on={on:.1})"
+        );
+    }
+
+    /// Diagnostic: step the sim directly and read the dye field back —
+    /// bisects sim emission/advection from raymarch/stage compositing.
+    #[test]
+    fn smoke_sim_accumulates_dye() {
+        use crate::point10::test_support::gpu;
+
+        let Some((device, queue)) = gpu() else {
+            return;
+        };
+        let mut scene = TextCube::new();
+        scene.params.smoke = 1.0;
+        scene.bass = 0.8;
+        let mut ctx = SceneContext::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+        ctx.resize(128, 128);
+        scene.init(&mut ctx);
+        scene.resize(128, 128);
+        let tick = crate::point10::volume::room::SimTick {
+            steps: 1,
+            step: 0.01,
+            start_time: 0.0,
+            turbulence: 2.9,
+            dissipation: 0.14,
+            cooling: 0.17,
+        };
+        let all_uniforms: Vec<VolumeUniforms> = (0..300u32)
+            .map(|i| scene.volume_uniforms(&tick, i as f32 * 0.01))
+            .collect();
+        let gpu = scene.gpu.as_mut().expect("gpu built in init");
+        for uniforms in &all_uniforms {
+            gpu.sim.write(&queue, uniforms);
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            gpu.sim.step(&mut encoder);
+            queue.submit(Some(encoder.finish()));
+        }
+        let dye = gpu.sim.read_dye(&device, &queue);
+        let max_density = dye.iter().map(|v| v[0]).fold(0.0f32, f32::max);
+        let max_temp = dye.iter().map(|v| v[1]).fold(0.0f32, f32::max);
+        let lit = dye.iter().filter(|v| v[0] > 0.5).count();
+        eprintln!(
+            "dye: voxels={} max_density={max_density:.2} max_temp={max_temp:.2} lit={lit}",
+            dye.len()
+        );
+        assert!(max_density > 1.0, "dye must accumulate (max {max_density})");
+
+        // Raymarch the sim alone into an HDR target and read it back.
+        gpu.sim
+            .write(&queue, all_uniforms.last().expect("300 steps"));
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("text-cube-sim-diag"),
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        gpu.sim.render(&mut encoder, &view);
+        queue.submit(Some(encoder.finish()));
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("text-cube-sim-diag-readback"),
+            size: 64 * 64 * 8,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &target,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(64 * 8),
+                    rows_per_image: Some(64),
+                },
+            },
+            wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(Some(encoder.finish()));
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        rx.recv().expect("map").expect("map ok");
+        let data = slice.get_mapped_range().expect("mapped range");
+        let halign: Vec<u16> = data
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        drop(data);
+        staging.unmap();
+        let decode = |h: u16| -> f32 {
+            let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
+            let exp = ((h >> 10) & 0x1f) as i32;
+            let frac = (h & 0x3ff) as f32;
+            if exp == 0 {
+                sign * frac / 1024.0 * 2f32.powi(-14)
+            } else if exp == 31 {
+                sign * f32::INFINITY
+            } else {
+                sign * (1.0 + frac / 1024.0) * 2f32.powi(exp - 15)
+            }
+        };
+        let max_out = halign
+            .chunks(4)
+            .flat_map(|px| px[..3].iter())
+            .map(|h| decode(*h))
+            .fold(0.0f32, f32::max);
+        let lit_out = halign
+            .chunks(4)
+            .filter(|px| px[..3].iter().any(|h| decode(*h) > 0.05))
+            .count();
+        eprintln!("raymarch alone: max={max_out} lit_px={lit_out}/4096");
+        assert!(
+            max_out > 0.05,
+            "raymarched smoke must be non-black (max {max_out})"
         );
     }
 
