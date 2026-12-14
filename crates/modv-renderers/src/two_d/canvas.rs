@@ -662,6 +662,14 @@ impl Canvas {
         self.state.transform = self.state.transform.multiply(&Affine::rotate(radians));
     }
 
+    /// Canvas `transform(a, b, c, d, e, f)`: multiply the current transform
+    /// by a general affine. Text stamped afterwards is warped by it (the
+    /// glyph mask quad corners pass through the CTM), which is how the
+    /// Text Cube module lays letters onto a projected cube face.
+    pub fn concat(&mut self, affine: Affine) {
+        self.state.transform = self.state.transform.multiply(&affine);
+    }
+
     /// Canvas `moveTo`: begins a new subpath.
     pub fn move_to(&mut self, x: f32, y: f32) {
         let point = self.state.transform.transform_point([x, y]);

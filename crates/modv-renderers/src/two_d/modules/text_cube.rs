@@ -366,6 +366,43 @@ fn project_faces(yaw: f64, pitch: f64, centre: [f64; 2], half: f64) -> Vec<Proje
     faces
 }
 
+/// Raster glyph size (px) the face-plane affine scales down from.
+const GLYPH_RASTER_PX: f64 = 224.0;
+
+/// Affine `[a, b, c, d, e, f]` laying text centred at local `(0, 0)` onto
+/// the projected face quad: columns are the screen-space images of the
+/// face-local axes (so glyphs foreshorten/shear with the plane), scaled so
+/// the cap height (≈0.72 × [`GLYPH_RASTER_PX`]) spans 65% of the face
+/// height, shrinking further when a multi-grapheme chunk would overflow
+/// the face width.
+pub(crate) fn face_text_affine(corners: &[[f64; 2]; 4], graphemes: usize) -> [f64; 6] {
+    let centre = bilinear(corners, 0.0, 0.0);
+    let left_mid = bilinear(corners, -1.0, 0.0);
+    let right_mid = bilinear(corners, 1.0, 0.0);
+    let top_mid = bilinear(corners, 0.0, 1.0);
+    let bottom_mid = bilinear(corners, 0.0, -1.0);
+    let ex = [
+        (right_mid[0] - left_mid[0]) / 2.0,
+        (right_mid[1] - left_mid[1]) / 2.0,
+    ];
+    let ey = [
+        (bottom_mid[0] - top_mid[0]) / 2.0,
+        (bottom_mid[1] - top_mid[1]) / 2.0,
+    ];
+    let graphemes = graphemes.max(1) as f64;
+    let s_height = 1.3 / (0.72 * GLYPH_RASTER_PX);
+    let s_width = 1.7 / (graphemes * 0.66 * GLYPH_RASTER_PX);
+    let s = s_height.min(s_width);
+    [
+        ex[0] * s,
+        ex[1] * s,
+        ey[0] * s,
+        ey[1] * s,
+        centre[0],
+        centre[1],
+    ]
+}
+
 /// Bilinearly map face-local `(u, v)` in [-1, 1] to screen space over the
 /// projected corners (whose order follows [`FACE_CORNERS`]).
 fn bilinear(corners: &[[f64; 2]; 4], u: f64, v: f64) -> [f64; 2] {
@@ -656,9 +693,11 @@ impl TwoDModule for TextCube {
             }
         }
 
-        // Letters as emissive glyphs: a soft glow halo under a bright core.
-        // Text is drawn upright (the canvas mask path has no per-face
-        // shear), sized by how squarely the face fronts the camera.
+        // Letters as emissive glyphs lying ON the face plane: the glyph
+        // mask is rasterised large, then an affine built from the face's
+        // projected axes warps it onto the quad (foreshortening, tilt and
+        // shear included), so the character moves with the cube instead of
+        // floating upright over it.
         ctx.canvas.set_text_align(crate::two_d::TextAlign::Center);
         ctx.canvas
             .set_text_baseline(crate::two_d::TextBaseline::Middle);
@@ -666,44 +705,36 @@ impl TwoDModule for TextCube {
             let Some(chunk) = layout.chunk_at(page, projected.face) else {
                 continue;
             };
-            if chunk.trim().is_empty() || projected.facing < 0.35 {
-                // Grazing faces are edge-on slivers: stamping their letter
-                // upright would float it off the cube, so letters only land
-                // once a face turns substantially towards camera.
+            if chunk.trim().is_empty() || projected.facing < 0.12 {
                 continue;
             }
-            let cx = projected.corners.iter().map(|c| c[0]).sum::<f64>() / 4.0;
-            let cy = projected.corners.iter().map(|c| c[1]).sum::<f64>() / 4.0;
-            // Cap the glyph by the projected face height so narrow side
-            // faces never spill their letter off the cube.
-            let edge_len =
-                |a: [f64; 2], b: [f64; 2]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
-            let face_height = (edge_len(projected.corners[0], projected.corners[3])
-                + edge_len(projected.corners[1], projected.corners[2]))
-                / 2.0;
-            let face_width = (edge_len(projected.corners[0], projected.corners[1])
-                + edge_len(projected.corners[3], projected.corners[2]))
-                / 2.0;
-            let font = (half * 0.95 * (0.2 + 0.8 * projected.facing))
-                .min(face_height * 0.6)
-                .min(face_width * 0.55)
-                .max(8.0) as f32;
-            ctx.canvas.set_font("bold", font * ps, "sans-serif");
+            let [a, b, c, d, e, f] = face_text_affine(&projected.corners, chunk.chars().count());
+            ctx.canvas.save();
+            ctx.canvas.concat(crate::two_d::path::Affine {
+                a: a as f32,
+                b: b as f32,
+                c: c as f32,
+                d: d as f32,
+                e: e as f32,
+                f: f as f32,
+            });
+            ctx.canvas
+                .set_font("bold", GLYPH_RASTER_PX as f32, "sans-serif");
             if glow > 0.01 {
                 let mut halo = glow_colour;
-                halo[3] = (0.4 * glow * pulse).min(1.0) as f32;
+                halo[3] = (0.32 * glow * pulse).min(1.0) as f32;
                 ctx.canvas.set_stroke_style(halo);
-                ctx.canvas.set_line_width(font * 0.16 * glow as f32 * ps);
                 ctx.canvas
-                    .stroke_text(&chunk, cx as f32, cy as f32, Some((half * 1.5) as f32));
+                    .set_line_width((GLYPH_RASTER_PX * 0.09 * glow) as f32);
+                ctx.canvas.stroke_text(&chunk, 0.0, 0.0, None);
             }
             let mut core = text_colour;
             for lane in core.iter_mut().take(3) {
                 *lane = (f64::from(*lane) * pulse).min(1.0) as f32;
             }
             ctx.canvas.set_fill_style(core);
-            ctx.canvas
-                .fill_text(&chunk, cx as f32, cy as f32, Some((half * 1.5) as f32));
+            ctx.canvas.fill_text(&chunk, 0.0, 0.0, None);
+            ctx.canvas.restore();
         }
     }
 }
@@ -853,6 +884,40 @@ mod tests {
         assert_eq!(segments, fissure_segments(0, 0, 1.25));
         assert_ne!(segments, fissure_segments(1, 0, 1.25));
         assert_ne!(segments, fissure_segments(0, 1, 1.25));
+    }
+
+    #[test]
+    fn face_text_affine_lays_glyphs_on_the_face_plane() {
+        // Axis-aligned 200x200 face centred at (300, 300).
+        let corners = [
+            [200.0, 400.0],
+            [400.0, 400.0],
+            [400.0, 200.0],
+            [200.0, 200.0],
+        ];
+        let [a, b, c, d, e, f] = face_text_affine(&corners, 1);
+        // Centre maps to the face centre.
+        assert!((e - 300.0).abs() < 1e-9 && (f - 300.0).abs() < 1e-9);
+        // +x raster direction maps to screen +x (100px per local unit),
+        // +y (down) maps to screen +y: glyphs sit upright on this face.
+        assert!(a > 0.0 && b.abs() < 1e-9 && c.abs() < 1e-9 && d > 0.0);
+        // Cap height (0.72 * raster) spans 65% of the 200px face height.
+        let cap_px = d * 0.72 * GLYPH_RASTER_PX;
+        assert!((cap_px - 130.0).abs() < 0.5, "cap {cap_px}px");
+        // A sheared (side) face tilts the glyph axes with the plane.
+        let side = [
+            [300.0, 400.0],
+            [380.0, 340.0],
+            [380.0, 240.0],
+            [300.0, 300.0],
+        ];
+        let [a2, b2, ..] = face_text_affine(&side, 1);
+        assert!(b2.abs() > 0.05, "side face must shear the glyphs, b={b2}");
+        assert!(a2 > 0.0);
+        // Wide chunks shrink to fit the face width.
+        let wide = face_text_affine(&corners, 4);
+        let narrow = face_text_affine(&corners, 1);
+        assert!(wide[0] < narrow[0] * 0.6, "multi-grapheme chunks shrink");
     }
 
     #[test]
