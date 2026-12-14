@@ -18,8 +18,8 @@ struct TextCubeUniforms {
   treble: f32,
   kick: f32,
   lens: f32,
-  _pad0: f32,
-  _pad1: f32,
+  dust: f32,
+  smoke: f32,
   _pad2: f32,
   inv_rot: array<vec4<f32>, 3>,
   ghost_inv_rot: array<vec4<f32>, 3>,
@@ -189,13 +189,15 @@ fn face_uv(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
   return vec3<f32>(5.0, p.x, p.z);
 }
 
-/// Glyph coverage (core, halo-mip) for a face-local point.
-fn glyph_at(p: vec3<f32>, n: vec3<f32>, half: f32) -> vec2<f32> {
+/// Glyph coverage for a face-local point as (coreR, coreG, coreB, halo):
+/// the R/B lanes are sampled a hair either side along the face-u axis so
+/// glyph edges carry a fluorescent chromatic fringe.
+fn glyph_at(p: vec3<f32>, n: vec3<f32>, half: f32) -> vec4<f32> {
   let fuv = face_uv(p, n);
   let face = u32(fuv.x + 0.5);
   let count = face_count(face);
   if (count == 0u) {
-    return vec2<f32>(0.0);
+    return vec4<f32>(0.0);
   }
   var gu = clamp(fuv.y / (2.0 * half) + 0.5, 0.0, 0.9999);
   let gv = clamp(fuv.z / (2.0 * half) + 0.5, 0.0, 1.0);
@@ -208,9 +210,34 @@ fn glyph_at(p: vec3<f32>, n: vec3<f32>, half: f32) -> vec2<f32> {
   let cell = face_cell(face, slot);
   let grid = vec2<f32>(f32(cell % 8u), f32(cell / 8u));
   let atlas_uv = (grid + vec2<f32>(cell_uv.x, 1.0 - cell_uv.y)) / 8.0;
-  let core = textureSampleLevel(glyph_atlas, glyph_sampler, atlas_uv, 0.0).r;
+  let fringe = vec2<f32>(0.0025, 0.0);
+  let core_r = textureSampleLevel(glyph_atlas, glyph_sampler, atlas_uv + fringe, 0.0).r;
+  let core_g = textureSampleLevel(glyph_atlas, glyph_sampler, atlas_uv, 0.0).r;
+  let core_b = textureSampleLevel(glyph_atlas, glyph_sampler, atlas_uv - fringe, 0.0).r;
   let halo = textureSampleLevel(glyph_atlas, glyph_sampler, atlas_uv, 2.2).r;
-  return vec2<f32>(core, halo);
+  return vec4<f32>(core_r, core_g, core_b, halo);
+}
+
+/// Airborne dust motes drifting through the volume around the cube:
+/// hashed points on a coarse 3D grid, sampled along the view ray.
+fn dust_at(ro: vec3<f32>, rd: vec3<f32>) -> f32 {
+  var glow = 0.0;
+  for (var i = 0; i < 6; i++) {
+    let t = 1.3 + f32(i) * 0.85;
+    var p = ro + rd * t;
+    p.y += u.time * 0.035;
+    p.x += sin(u.time * 0.11 + f32(i) * 1.7) * 0.05;
+    let cell = floor(p * 2.6);
+    let h = hash3(cell);
+    let centre = (cell + vec3<f32>(
+      0.5 + 0.38 * sin(u.time * 0.31 + h * 40.0),
+      0.5 + 0.38 * sin(u.time * 0.27 + h * 31.0),
+      0.5 + 0.38 * sin(u.time * 0.23 + h * 47.0),
+    )) / 2.6;
+    let d = length(p - centre);
+    glow += smoothstep(0.055, 0.0, d) * (0.35 + 0.65 * h) * (1.0 - t / 7.5);
+  }
+  return glow;
 }
 
 fn surface_colour(
@@ -266,9 +293,15 @@ fn surface_colour(
 
   if (glyphs_on) {
     let g = glyph_at(p, n_l, half);
-    let core = smoothstep(0.28, 0.62, g.x);
-    let letter = text_col * core * (0.8 + pulse * 0.65);
-    let halo = glow_col * g.y * u.glow * (0.35 + pulse * 0.9) * 0.5 * smoothstep(0.02, 0.35, g.y);
+    // Fluorescent tube: white-hot centre bleeding to the glow colour at
+    // the edges, chromatic fringe from the offset R/B taps, and a rare
+    // per-face mains flicker dip.
+    let face = u32(face_uv(p, n_l).x + 0.5);
+    let flick = 1.0 - 0.42 * step(0.985, hash3(vec3<f32>(floor(u.time * 18.0), f32(face) * 3.71, 7.3)));
+    let core = smoothstep(0.30, 0.66, g.y);
+    let tube = mix(glow_col, vec3<f32>(1.0), smoothstep(0.45, 0.92, g.y));
+    let letter = (tube * core * (0.95 + pulse * 0.75) + text_col * vec3<f32>(g.x, g.y, g.z) * 0.16) * flick;
+    let halo = glow_col * g.w * u.glow * (0.35 + pulse * 0.9) * 0.5 * smoothstep(0.02, 0.35, g.w);
     col = col * (1.0 - core * 0.92) + letter + halo;
   }
   return col;
@@ -284,13 +317,26 @@ fn surface_colour(
   let ro = vec3<f32>(0.0, 0.0, CAM_DIST);
 
   let glow_col = hue_shift(vec3<f32>(0.30, 0.80, 1.00), u.hue);
-  let text_col = hue_shift(vec3<f32>(1.00, 0.88, 0.68), u.hue * 0.3);
+  let text_col = hue_shift(vec3<f32>(1.00, 0.88, 0.68), u.hue);
   let pulse = clamp(u.kick, 0.0, 1.5) * clamp(u.glow, 0.0, 2.0);
   let half = mix(0.45, 1.05, clamp(u.size, 0.0, 1.0));
 
-  // Background: near-black with a whisper of leaked glow behind the cube.
+  // Background: near-black with a whisper of leaked glow behind the cube,
+  // smoke billowing up around it and dust motes drifting in the air.
   let behind = pow(max(dot(rd, vec3<f32>(0.0, 0.0, -1.0)), 0.0), 3.0);
   var col = vec3<f32>(0.006, 0.008, 0.014) + glow_col * behind * 0.02 * (0.6 + u.energy * 0.4);
+  if (u.smoke > 0.01) {
+    let ang = length(rd.xy);
+    let cube_ang = atan2(half * 1.45, CAM_DIST);
+    let ring = smoothstep(cube_ang * 0.72, cube_ang * 1.18, ang)
+      * (1.0 - smoothstep(cube_ang * 1.7, cube_ang * 2.9, ang));
+    let sn = fbm(vec3<f32>(uv * vec2<f32>(aspect, 1.0) * 2.4 + vec2<f32>(0.0, -u.time * 0.05), u.time * 0.03));
+    let smoke_d = smoothstep(0.52, 0.85, sn) * ring;
+    col += vec3<f32>(0.05, 0.07, 0.10) * smoke_d * u.smoke * (0.55 + u.energy * 0.45 + u.treble * 0.5);
+  }
+  if (u.dust > 0.01) {
+    col += vec3<f32>(0.55, 0.70, 0.85) * dust_at(ro, rd) * u.dust * (0.16 + 0.22 * u.bass);
+  }
 
   // Trail ghost first (previous orientation), main cube over it.
   let t_ghost = march_box(ro, rd, u.ghost_inv_rot, half);

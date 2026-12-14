@@ -51,7 +51,10 @@ pub const TEXT_CUBE_PROPS: &[SceneProp] = &[
     SceneProp::float("glow", "Glow", 1.0, 0.0, 2.0, 0.01),
     SceneProp::float("trail", "Rotation Trail", 0.45, 0.0, 1.0, 0.01),
     SceneProp::float("energy", "Energy Fissures", 1.0, 0.0, 2.0, 0.01),
-    SceneProp::float("hue", "Glow Hue Shift", 0.0, 0.0, 1.0, 0.01),
+    SceneProp::float("hue", "Hue", 0.0, 0.0, 1.0, 0.01),
+    SceneProp::float("cameraWobble", "Camera Wobble", 0.35, 0.0, 1.0, 0.01),
+    SceneProp::float("dust", "Dust Particles", 0.5, 0.0, 1.0, 0.01),
+    SceneProp::float("smoke", "Smoke", 0.5, 0.0, 1.0, 0.01),
     SceneProp::float("lens", "Lens", 1.0, 0.25, 4.0, 0.01),
 ];
 
@@ -313,6 +316,34 @@ pub(crate) fn orientation_at(step: f64) -> (f64, f64) {
     )
 }
 
+/// Subtle music-driven camera wobble (degrees): slow drift plus a
+/// band-reactive shiver, scaled by `amount` (0 = locked-off). At the
+/// default amount the combined offset stays under a degree.
+pub(crate) fn camera_wobble(
+    seconds: f64,
+    bass: f32,
+    mid: f32,
+    _treble: f32,
+    amount: f32,
+) -> (f64, f64) {
+    if !seconds.is_finite() || !amount.is_finite() || amount <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let t = seconds.max(0.0);
+    let bass = f64::from(bass.clamp(0.0, 1.5));
+    let mid = f64::from(mid.clamp(0.0, 1.5));
+    let amount = f64::from(amount);
+    let yaw = ((t * 0.83).sin() * 0.62 + (t * 2.17 + bass * 3.0).sin() * 0.38)
+        * amount
+        * (0.35 + 0.65 * bass)
+        * 1.35;
+    let pitch = ((t * 1.07 + 1.7).sin() * 0.55 + (t * 1.83 + mid * 2.0).sin() * 0.35)
+        * amount
+        * (0.35 + 0.65 * mid)
+        * 1.35;
+    (yaw, pitch)
+}
+
 /// Fixed showroom tilt so neighbouring faces stay visible while the active
 /// face is presented (degrees).
 const BIAS_YAW_DEG: f64 = 26.0;
@@ -500,6 +531,12 @@ pub struct TextCubeParams {
     pub hue: f32,
     /// Camera zoom.
     pub lens: f32,
+    /// Music-driven camera wobble amount (0.35 = subtle default).
+    pub camera_wobble: f32,
+    /// Airborne dust particle amount.
+    pub dust: f32,
+    /// Smoke emanating from the cube amount.
+    pub smoke: f32,
 }
 
 impl Default for TextCubeParams {
@@ -514,6 +551,9 @@ impl Default for TextCubeParams {
             energy: 1.0,
             hue: 0.0,
             lens: 1.0,
+            camera_wobble: 0.35,
+            dust: 0.5,
+            smoke: 0.5,
         }
     }
 }
@@ -534,7 +574,9 @@ struct TextCubeUniforms {
     treble: f32,
     kick: f32,
     lens: f32,
-    _pad: [f32; 3],
+    dust: f32,
+    smoke: f32,
+    _pad: [f32; 1],
     inv_rot: [[f32; 4]; 3],
     ghost_inv_rot: [[f32; 4]; 3],
     face_cells: [[u32; 4]; FACE_COUNT],
@@ -616,6 +658,9 @@ impl TextCube {
                 "energy" => self.params.energy = value,
                 "hue" => self.params.hue = value,
                 "lens" => self.params.lens = value,
+                "cameraWobble" => self.params.camera_wobble = value,
+                "dust" => self.params.dust = value,
+                "smoke" => self.params.smoke = value,
                 _ => {}
             }
         }
@@ -666,6 +711,17 @@ impl TextCube {
         let step = self.step();
         let (yaw, pitch) = orientation_at(step);
         let (ghost_yaw, ghost_pitch) = orientation_at((step - 0.22).max(0.0));
+        let (wobble_yaw, wobble_pitch) = camera_wobble(
+            self.seconds,
+            self.bass,
+            self.mid,
+            self.treble,
+            self.params.camera_wobble,
+        );
+        let yaw = yaw + wobble_yaw;
+        let pitch = pitch + wobble_pitch;
+        let ghost_yaw = ghost_yaw + wobble_yaw;
+        let ghost_pitch = ghost_pitch + wobble_pitch;
         let pad3 = |rows: [[f32; 3]; 3]| -> [[f32; 4]; 3] {
             [
                 [rows[0][0], rows[0][1], rows[0][2], 0.0],
@@ -686,7 +742,9 @@ impl TextCube {
             treble: self.treble,
             kick: self.kick,
             lens: self.params.lens,
-            _pad: [0.0; 3],
+            dust: self.params.dust,
+            smoke: self.params.smoke,
+            _pad: [0.0; 1],
             inv_rot: pad3(inverse_rotation_rows(yaw, pitch)),
             ghost_inv_rot: pad3(inverse_rotation_rows(ghost_yaw, ghost_pitch)),
             face_cells: cells,
@@ -1227,6 +1285,9 @@ mod tests {
             "energy",
             "hue",
             "lens",
+            "cameraWobble",
+            "dust",
+            "smoke",
         ] {
             assert!(names.contains(&name), "missing prop {name}");
         }
@@ -1266,6 +1327,30 @@ mod tests {
         // Seconds mode: step follows the accumulated scene clock.
         scene.seconds = 5.0;
         assert!((scene.step() - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn camera_wobble_is_zero_when_off_and_bounded_when_on() {
+        assert_eq!(camera_wobble(3.7, 0.8, 0.5, 0.2, 0.0), (0.0, 0.0));
+        for t in [0.0, 0.4, 1.3, 7.9, 42.0] {
+            let (yaw, pitch) = camera_wobble(t, 1.0, 1.0, 1.0, 1.0);
+            assert!(yaw.abs() <= 2.2, "yaw {yaw} at t={t}");
+            assert!(pitch.abs() <= 2.2, "pitch {pitch} at t={t}");
+        }
+        // Louder music wobbles more; silence barely moves.
+        let loud = camera_wobble(1.3, 1.2, 1.0, 0.8, 0.35);
+        let quiet = camera_wobble(1.3, 0.0, 0.0, 0.0, 0.35);
+        assert!(
+            loud.0.abs() + loud.1.abs() >= quiet.0.abs() + quiet.1.abs(),
+            "loud {loud:?} vs quiet {quiet:?}"
+        );
+        // Default amount is subtle: never more than ~1 degree combined.
+        let (yaw, pitch) =
+            camera_wobble(2.9, 1.2, 1.0, 0.8, TextCubeParams::default().camera_wobble);
+        assert!(
+            yaw.abs() + pitch.abs() <= 1.6,
+            "default wobble {yaw},{pitch}"
+        );
     }
 
     #[test]
