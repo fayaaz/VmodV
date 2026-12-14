@@ -484,6 +484,8 @@ pub struct SceneProp {
     pub max: f32,
     /// Control step for numeric props.
     pub step: f32,
+    /// Default string for `text` props (empty for every other kind).
+    pub text_default: &'static str,
 }
 
 /// The prop types the batch-1 scenes declare.
@@ -501,6 +503,11 @@ pub enum ScenePropKind {
     /// scene never reads it as a number; the engine resolves it to a GPU
     /// texture before calling `render_with_input`.
     Texture,
+    /// `type: "text"` — a free-form string the Inspector edits as a text
+    /// field. The scene reads it through its own string getter (the numeric
+    /// `read` path only ever sees the `0.0` placeholder default), e.g. the
+    /// Text Cube scene's lettering.
+    Text,
 }
 
 impl SceneProp {
@@ -521,6 +528,7 @@ impl SceneProp {
             min,
             max,
             step,
+            text_default: "",
         }
     }
 
@@ -537,6 +545,7 @@ impl SceneProp {
             min: 0.0,
             max: 0.0,
             step: 0.0,
+            text_default: "",
         }
     }
 
@@ -550,6 +559,21 @@ impl SceneProp {
             min: 0.0,
             max: 1.0,
             step: 1.0,
+            text_default: "",
+        }
+    }
+
+    /// A `text` prop (free-form string edited in the Inspector).
+    pub const fn text(name: &'static str, label: &'static str, default: &'static str) -> Self {
+        Self {
+            name,
+            label,
+            kind: ScenePropKind::Text,
+            default: 0.0,
+            min: 0.0,
+            max: 0.0,
+            step: 0.0,
+            text_default: default,
         }
     }
 
@@ -574,7 +598,7 @@ impl SceneProp {
                 };
                 value.clamp(self.min, self.max)
             }
-            ScenePropKind::Texture => self.default,
+            ScenePropKind::Texture | ScenePropKind::Text => self.default,
         }
     }
 }
@@ -1020,6 +1044,9 @@ pub fn all_scenes() -> Vec<Box<dyn Point10Scene>> {
         // VmodV-only multi-pass port of Jaume Sanchez's Codevember 2026 / 02
         // "Shatter" (thespite).
         Box::new(scenes::shatter::Shatter::new()),
+        // VmodV-only original: sequential glyphs on a raymarched cube,
+        // Evil-Box mood (dark cube, fissure energy, beat-reactive glow).
+        Box::new(scenes::text_cube::TextCube::new()),
     ]
 }
 
@@ -1358,8 +1385,8 @@ mod tests {
         let names: Vec<&str> = scenes.iter().map(|scene| scene.name()).collect();
         let unique_names: BTreeSet<&str> = names.iter().copied().collect();
         check!(
-            scenes.len() == 61,
-            "roster: expected 61 scenes, got {}",
+            scenes.len() == 62,
+            "roster: expected 62 scenes, got {}",
             scenes.len()
         );
         check!(
@@ -1433,8 +1460,8 @@ mod tests {
         )
         .expect("parse module-parity.json");
         check!(
-            manifest["counts"]["point10"].as_u64() == Some(61),
-            "manifest: point10 count is {:?}, expected 61",
+            manifest["counts"]["point10"].as_u64() == Some(62),
+            "manifest: point10 count is {:?}, expected 62",
             manifest["counts"]["point10"]
         );
         check!(
@@ -1449,8 +1476,8 @@ mod tests {
             .map(|name| name.as_str().expect("manifest module name"))
             .collect();
         check!(
-            manifest_names.len() == 61,
-            "manifest: expected 61 Point10 names, got {}",
+            manifest_names.len() == 62,
+            "manifest: expected 62 Point10 names, got {}",
             manifest_names.len()
         );
         check!(
@@ -1468,8 +1495,8 @@ mod tests {
         )
         .expect("parse docs/modules/modules.json");
         check!(
-            catalogue["counts"]["point10"].as_u64() == Some(61),
-            "catalogue: point10 count is {:?}, expected 61",
+            catalogue["counts"]["point10"].as_u64() == Some(62),
+            "catalogue: point10 count is {:?}, expected 62",
             catalogue["counts"]["point10"]
         );
         check!(
@@ -1528,7 +1555,7 @@ mod tests {
             "UI licence map: Spiky is missing from the exact CC BY-NC-SA 4.0 arm"
         );
         check!(
-            compact(&ui_model).contains("checked.len(), 61,"),
+            compact(&ui_model).contains("checked.len(), 62,"),
             "UI licence provenance test: expected count must move from 53 to 54"
         );
 

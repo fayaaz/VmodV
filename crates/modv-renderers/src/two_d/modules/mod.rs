@@ -1,8 +1,6 @@
-//! The 17 built-in 2D modules: 15 ported from
+//! The 16 built-in 2D modules: 15 ported from
 //! `src/renderer/src/application/renderers/2d/modules/*.js`, plus the
-//! VmodV-only `Video` module (Texture 2D + `start`/`finish` trim props) and
-//! the VmodV-only `Text Cube` module (user text graphemes shown sequentially
-//! on the faces of a rotating cube, timed in beats or seconds).
+//! VmodV-only `Video` module (Texture 2D + `start`/`finish` trim props).
 //!
 //! Each JS default export becomes a struct implementing [`TwoDModule`]:
 //!
@@ -24,7 +22,6 @@
 //! | `Webcam.js` | `webcam.rs` | needs `DrawContext::input_texture` |
 //! | `Smear.js` | `smear.rs` | self-sampling drawImage |
 //! | `Counter.js` | `counter.rs` | white fill + `fillText` |
-//! | (VmodV only) | `text_cube.rs` | `Text Cube`: sequential graphemes on cube faces |
 //!
 //! # Props
 //!
@@ -62,7 +59,6 @@ mod pixelate;
 mod polygon;
 mod smear;
 mod text;
-mod text_cube;
 mod texture_2d;
 mod video;
 mod waveform;
@@ -80,7 +76,6 @@ pub use pixelate::Pixelate;
 pub use polygon::Polygon;
 pub use smear::Smear;
 pub use text::Text;
-pub use text_cube::TextCube;
 pub use texture_2d::Texture2d;
 pub use video::Video;
 pub use waveform::Waveform;
@@ -412,7 +407,6 @@ pub fn all_modules() -> Vec<Box<dyn TwoDModule>> {
         Box::new(Webcam),
         Box::new(Smear),
         Box::new(Counter::default()),
-        Box::new(TextCube),
     ]
 }
 

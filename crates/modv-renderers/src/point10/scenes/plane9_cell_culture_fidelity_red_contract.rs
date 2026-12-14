@@ -203,7 +203,7 @@ fn plane9_cell_culture_fidelity_red_contract() {
     // A — XML 2-6 and the registry contract: the eighth XML batch appends one
     // canonical Plane9/Dahl scene after Hypno Toad.
     check!(
-        scenes.len() == 61,
+        scenes.len() == 62,
         "A: expected 59 Point10 scenes, got {}",
         scenes.len()
     );
@@ -321,8 +321,8 @@ fn plane9_cell_culture_fidelity_red_contract() {
     )
     .expect("parse module-parity.json");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(61),
-        "A: manifest point10 count is {:?}, expected 61",
+        manifest["counts"]["point10"].as_u64() == Some(62),
+        "A: manifest point10 count is {:?}, expected 62",
         manifest["counts"]["point10"]
     );
     check!(
@@ -342,8 +342,8 @@ fn plane9_cell_culture_fidelity_red_contract() {
         .filter(|name| name.starts_with("Plane9 "))
         .collect();
     check!(
-        manifest_names.len() == 61,
-        "A: manifest point10 array has {} names, expected 61",
+        manifest_names.len() == 62,
+        "A: manifest point10 array has {} names, expected 62",
         manifest_names.len()
     );
     check!(
@@ -371,8 +371,8 @@ fn plane9_cell_culture_fidelity_red_contract() {
     )
     .expect("parse docs/modules/modules.json");
     check!(
-        catalogue["counts"]["point10"].as_u64() == Some(61),
-        "A: catalogue point10 count is {:?}, expected 61",
+        catalogue["counts"]["point10"].as_u64() == Some(62),
+        "A: catalogue point10 count is {:?}, expected 62",
         catalogue["counts"]["point10"]
     );
     check!(
@@ -473,7 +473,7 @@ fn plane9_cell_culture_fidelity_red_contract() {
         "A: UI provenance test is missing Point10 Cell Culture"
     );
     check!(
-        compact_contains(&ui_model, "checked.len(),61,"),
+        compact_contains(&ui_model, "checked.len(),62,"),
         "A: UI licence provenance count must move from 53 to 54"
     );
 

@@ -2724,6 +2724,7 @@ pub fn module_license(meta: &ModuleMetaView) -> &'static str {
             "Latent Backrooms" | "Particle Field" | "Spiral Particles" | "Waveform" => {
                 "MIT (first-party Point10 visual; see THIRD_PARTY_NOTICES.md)"
             }
+            "Text Cube" => "MIT (original VmodV scene; see THIRD_PARTY_NOTICES.md)",
             _ => "See THIRD_PARTY_NOTICES.md for third-party licence terms",
         };
     }
@@ -2758,6 +2759,7 @@ pub fn module_license(meta: &ModuleMetaView) -> &'static str {
         "Bumpy Metaballs" => {
             "MIT (Jaume Sanchez / thespite Bumpy Metaballs 2026; see THIRD_PARTY_NOTICES.md)"
         }
+        "Text Cube" => "MIT (original VmodV scene; see THIRD_PARTY_NOTICES.md)",
         "Skrrt"
         | "REC"
         | "neptune.exe"
@@ -4571,6 +4573,7 @@ mod tests {
         check("Cyber Spore", "MIT", &[ncsa]);
         check("Shatter", "MIT", &[ncsa]);
         check("Tesseract", "MIT", &[ncsa]);
+        check("Text Cube", "MIT", &[ncsa]);
 
         // Original visuals made for Point10 (VmodV's MIT licence).
         for name in [
@@ -4584,7 +4587,7 @@ mod tests {
 
         assert_eq!(
             checked.len(),
-            61,
+            62,
             "every registered Point10 scene must have a provenance label"
         );
     }

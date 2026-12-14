@@ -3,8 +3,8 @@
   "source": "ModuleRegistry + modv_renderers::isf (see tools/gen-module-docs.sh)",
   "counts": {
     "total": 468,
-    "2d": 17,
-    "point10": 61,
+    "2d": 16,
+    "point10": 62,
     "shader": 35,
     "isf": 355
   },
@@ -34197,78 +34197,144 @@
     {
       "id": "text-cube",
       "name": "Text Cube",
-      "kind": "2d",
-      "category": "2d",
-      "author": "",
-      "version": "",
+      "kind": "point10",
+      "category": "3d-scenes",
+      "author": "modV",
+      "version": "1.0.0",
       "description": null,
-      "audioFeatures": [],
+      "audioFeatures": [
+        "bass",
+        "mid",
+        "treble"
+      ],
       "props": [
         {
+          "name": "gain",
+          "label": "Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "smoothing",
+          "label": "Smoothing",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "bassGain",
+          "label": "Bass Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "midGain",
+          "label": "Mid Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "trebleGain",
+          "label": "Treble Gain",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0
+        },
+        {
+          "name": "useAgc",
+          "label": "Auto Gain (AGC)",
+          "type": "bool",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
           "name": "text",
-          "label": "text",
+          "label": "Text",
           "type": "text",
-          "default": "TEXT CUBE",
-          "min": null,
-          "max": null
+          "default": 0.0,
+          "min": 0.0,
+          "max": 0.0
         },
         {
           "name": "period",
           "label": "Period per face (beats or seconds)",
           "type": "float",
           "default": 1.0,
-          "min": 0.05,
+          "min": 0.05000000074505806,
           "max": 16.0
         },
         {
           "name": "timingMode",
-          "label": "Timing mode",
-          "type": "enum",
-          "default": "beats",
-          "min": null,
-          "max": null
+          "label": "Timing Mode (0=Beats, 1=Seconds)",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
         },
         {
           "name": "charsPerFace",
-          "label": "Characters per face",
-          "type": "int",
-          "default": 1,
+          "label": "Characters per Face",
+          "type": "float",
+          "default": 1.0,
           "min": 1.0,
-          "max": 8.0
+          "max": 4.0
         },
         {
           "name": "size",
-          "label": "Cube size",
+          "label": "Cube Size",
           "type": "float",
-          "default": 0.55,
-          "min": 0.1,
-          "max": 0.95
+          "default": 0.550000011920929,
+          "min": 0.20000000298023224,
+          "max": 0.949999988079071
         },
         {
-          "name": "faceColor",
-          "label": "Face colour",
-          "type": "color",
-          "default": {
-            "r": 0.9,
-            "g": 0.9,
-            "b": 1.0,
-            "a": 1.0
-          },
-          "min": null,
-          "max": null
+          "name": "glow",
+          "label": "Glow",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0
         },
         {
-          "name": "textColor",
-          "label": "Text colour",
-          "type": "color",
-          "default": {
-            "r": 0.05,
-            "g": 0.05,
-            "b": 0.1,
-            "a": 1.0
-          },
-          "min": null,
-          "max": null
+          "name": "trail",
+          "label": "Rotation Trail",
+          "type": "float",
+          "default": 0.44999998807907104,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "energy",
+          "label": "Energy Fissures",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0
+        },
+        {
+          "name": "hue",
+          "label": "Glow Hue Shift",
+          "type": "float",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        {
+          "name": "lens",
+          "label": "Lens",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.25,
+          "max": 4.0
         }
       ],
       "source": null,

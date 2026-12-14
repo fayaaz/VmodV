@@ -460,6 +460,31 @@ fn shatter_renders() {
 }
 
 #[test]
+fn text_cube_renders() {
+    let mut scene = crate::point10::scenes::text_cube::TextCube::new();
+    let Some(pixels) = render_owned_chain_two_frames(&mut scene, 128) else {
+        return;
+    };
+    assert!(
+        any_lit(&pixels),
+        "TextCube produced an empty frame at 128x128"
+    );
+}
+
+#[test]
+fn text_cube_empty_text_still_renders_a_cube() {
+    let mut scene = crate::point10::scenes::text_cube::TextCube::new();
+    scene.text = String::new();
+    let Some(pixels) = render_owned_chain_two_frames(&mut scene, 128) else {
+        return;
+    };
+    assert!(
+        any_lit(&pixels),
+        "TextCube with empty text must still draw the cube"
+    );
+}
+
+#[test]
 fn caustic_observatory_renders() {
     let mut scene = crate::point10::scenes::caustic_observatory::CausticObservatory::new();
     let Some(pixels) = render_owned_chain_two_frames(&mut scene, 128) else {

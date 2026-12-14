@@ -1230,7 +1230,13 @@ impl ModulePreviews {
 
                 // `adapter.js:797-804`: scene props, then the bridge levers.
                 let mut get = |key: &str| preview_scene_prop(props, key);
-                scene.apply_props(&mut get);
+                let mut get_text = |key: &str| {
+                    props
+                        .get(key)
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string)
+                };
+                scene.apply_props(&mut get, &mut get_text);
                 let levers = ResponsivenessLevers::from_getter(|key| get(key));
                 let payload = interim_band_payload(audio, frame.beat_phase);
 

@@ -2442,6 +2442,7 @@ mod tests {
         expected_names.push("Tesseract");
         expected_names.push("Cyber Spore");
         expected_names.push("Shatter");
+        expected_names.push("Text Cube");
         expected_names.extend_from_slice(&NEW_NAMES);
         expected_names.sort_unstable();
         let mut actual_names = names.clone();
@@ -2459,8 +2460,8 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         check!(
-            scenes.len() == 61,
-            "A: expected 61 Point10 scenes, got {}",
+            scenes.len() == 62,
+            "A: expected 62 Point10 scenes, got {}",
             scenes.len()
         );
         let mut unique_names = names.clone();
@@ -2510,7 +2511,7 @@ mod tests {
         ))
         .expect("module-parity.json must parse");
         check!(
-            manifest["counts"]["point10"].as_u64() == Some(61),
+            manifest["counts"]["point10"].as_u64() == Some(62),
             "G: module-parity point10 count must be 56, got {:?}",
             manifest["counts"]["point10"]
         );
@@ -2526,7 +2527,7 @@ mod tests {
             .map(|name| name.as_str().expect("point10 name"))
             .collect();
         check!(
-            manifest_names.len() == 61,
+            manifest_names.len() == 62,
             "G: module-parity point10 array must contain 56 names, got {}",
             manifest_names.len()
         );
@@ -2545,7 +2546,7 @@ mod tests {
             serde_json::from_str(include_str!("../../../../../docs/modules/modules.json"))
                 .expect("generated module catalogue must parse");
         check!(
-            docs["counts"]["point10"].as_u64() == Some(61),
+            docs["counts"]["point10"].as_u64() == Some(62),
             "G: generated catalogue point10 count must be 57, got {:?}",
             docs["counts"]["point10"]
         );

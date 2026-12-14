@@ -809,7 +809,7 @@ fn all_prop_descriptors() -> Vec<(&'static str, Vec<TwoDProp>)> {
 #[test]
 fn registry_has_the_sixteen_plan_modules() {
     let modules = all_modules();
-    assert_eq!(modules.len(), 17);
+    assert_eq!(modules.len(), 16);
     let names: Vec<&'static str> = modules.iter().map(|module| module.meta().name).collect();
     assert_eq!(
         names,
@@ -830,7 +830,6 @@ fn registry_has_the_sixteen_plan_modules() {
             "Webcam",
             "Smear",
             "Counter",
-            "Text Cube",
         ]
     );
     let mut unique = names.clone();
@@ -1118,16 +1117,6 @@ fn smoke_ball() {
 #[test]
 fn smoke_text() {
     smoke("Text", &[("text", json!("MODV"))], false, None);
-}
-
-#[test]
-fn smoke_text_cube() {
-    smoke("Text Cube", &[("text", json!("CUBE"))], false, None);
-}
-
-#[test]
-fn smoke_text_cube_empty_text_still_draws_a_blank_cube() {
-    smoke("Text Cube", &[("text", json!(""))], false, None);
 }
 
 #[test]

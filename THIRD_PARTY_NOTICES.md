@@ -375,11 +375,12 @@ field and the AgX display chain. The upstream is MIT-licensed:
 
 ## Point10 scenes
 
-The 60 scenes registered in the Point10 bucket do **not** share one
+The 62 scenes registered in the Point10 bucket do **not** share one
 provenance: most are Point10/Plane9/three.js derivatives or first-party Point10
 visuals, Glyph Rain is a PlayCanvas port, Caustic Observatory, Spore Grove and
-Tesseract are MIT mrdoob ports, and Bumpy Metaballs and Cyber Spore are MIT
-ports of Jaume Sanchez's three.js sketches. Spore Grove and Cyber Spore both
+Tesseract are MIT mrdoob ports, Bumpy Metaballs and Cyber Spore are MIT
+ports of Jaume Sanchez's three.js sketches, and Text Cube is an original
+VmodV scene. Spore Grove and Cyber Spore both
 port Codevember 2026 / 16, by different authors, and share no code.
 Only the thirty-five Plane9 (Joakim Dahl) presets are share-alike; they register as
 `Plane9 <Name>` (the historical `Point10 <Name>` names remain load aliases for
@@ -405,6 +406,7 @@ its upstream CodePen states no licence.
 | Caustic Observatory 3D | `crates/modv-renderers/src/point10/scenes/caustic_observatory.rs` + `caustic_observatory.wgsl` | Codevember 2026 / 10 "Caustic" (MIT, mrdoob); keeps the algae and particles, omits the fish, exposes the eight camera views as a prop, and drives the light/water from audio | MIT (see the MIT-licensed visual ports table above) |
 | Tesseract | `crates/modv-renderers/src/point10/scenes/tesseract/` | Codevember 2026 / 08 "Tesseract" (MIT, mrdoob); keeps the 4D hypercube choreography, the tube area lights with LTC shading, the industrial room and ceiling services, the concrete textures, the airflow/dust simulation and the bloom/ACES/grade/FXAA chain, with audio driving the emitters | MIT (see the MIT-licensed visual ports table above) |
 | Bumpy Metaballs | `crates/modv-renderers/src/point10/scenes/bumpy/` | Bumpy Metaballs 2026 (MIT, Jaume Sánchez / thespite, https://github.com/spite/bumpy-metaballs-2026); the bundled HDR environments, normal maps and Suzanne model come from that repository | MIT |
+| Text Cube | `crates/modv-renderers/src/point10/scenes/text_cube.rs` + `text_cube.wgsl` | Original VmodV scene; sequential glyphs on a raymarched rounded cube in the Evil Box mood, timed in beats or seconds | MIT |
 
 ### Plane9 ports (Joakim Dahl — CC BY-NC-SA)
 

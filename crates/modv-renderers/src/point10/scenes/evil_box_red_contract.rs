@@ -114,8 +114,8 @@ fn plane9_evil_box_fidelity_red_contract() {
     // A — XML lines 2-6: one new canonical Plane9/Dahl scene, with the
     // historical alias accepted even though this preset never shipped under it.
     check!(
-        scenes.len() == 61,
-        "A: expected 61 Point10 scenes, got {}",
+        scenes.len() == 62,
+        "A: expected 62 Point10 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -190,8 +190,8 @@ fn plane9_evil_box_fidelity_red_contract() {
     )
     .expect("parse module-parity.json");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(61),
-        "G: manifest point10 count is {:?}, expected 61",
+        manifest["counts"]["point10"].as_u64() == Some(62),
+        "G: manifest point10 count is {:?}, expected 62",
         manifest["counts"]["point10"]
     );
     check!(
@@ -206,8 +206,8 @@ fn plane9_evil_box_fidelity_red_contract() {
         .map(|name| name.as_str().expect("manifest module name"))
         .collect();
     check!(
-        manifest_names.len() == 61,
-        "G: manifest point10 array has {} names, expected 61",
+        manifest_names.len() == 62,
+        "G: manifest point10 array has {} names, expected 62",
         manifest_names.len()
     );
     check!(
@@ -225,8 +225,8 @@ fn plane9_evil_box_fidelity_red_contract() {
     )
     .expect("parse docs/modules/modules.json");
     check!(
-        catalogue["counts"]["point10"].as_u64() == Some(61),
-        "G: catalogue point10 count is {:?}, expected 61",
+        catalogue["counts"]["point10"].as_u64() == Some(62),
+        "G: catalogue point10 count is {:?}, expected 62",
         catalogue["counts"]["point10"]
     );
     check!(
@@ -286,7 +286,7 @@ fn plane9_evil_box_fidelity_red_contract() {
         "G: module_license exact-4.0 arm is missing Evil Box"
     );
     check!(
-        compact_contains(&ui_model, "checked.len(),61,"),
+        compact_contains(&ui_model, "checked.len(),62,"),
         "G: UI licence provenance count must move from 53 to 54"
     );
 

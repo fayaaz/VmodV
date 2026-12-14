@@ -117,6 +117,7 @@ pub mod square_tunnel;
 pub mod stargate_event_horizon;
 pub mod sun;
 pub mod tesseract;
+pub mod text_cube;
 pub mod the_cave;
 pub mod though_the_noise;
 pub mod truchet_tentacles;

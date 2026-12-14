@@ -389,6 +389,7 @@ fn scene_prop_kind(kind: modv_renderers::point10::ScenePropKind) -> &'static str
         ScenePropKind::Float => "float",
         ScenePropKind::Bool => "bool",
         ScenePropKind::Texture => "texture",
+        ScenePropKind::Text => "text",
     }
 }
 

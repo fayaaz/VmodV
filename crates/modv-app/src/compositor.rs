@@ -3019,7 +3019,13 @@ impl Compositor {
             // `update`. Both read the live prop bag; the schema supplies the
             // defaults and the clamps.
             let mut get = |key: &str| props.get(key).and_then(scene_prop_number);
-            instance.scene.apply_props(&mut get);
+            let mut get_text = |key: &str| {
+                props
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            };
+            instance.scene.apply_props(&mut get, &mut get_text);
             let levers = ResponsivenessLevers::from_getter(|key| get(key));
             instance.bridge.update(dt, Some(&payload), &levers);
             instance.scene.update(dt, &instance.bridge);

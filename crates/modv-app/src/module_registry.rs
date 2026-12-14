@@ -179,6 +179,7 @@ use modv_renderers::point10::scenes::square_tunnel::SquareTunnel;
 use modv_renderers::point10::scenes::stargate_event_horizon::StargateEventHorizon;
 use modv_renderers::point10::scenes::sun::Sun;
 use modv_renderers::point10::scenes::tesseract::Tesseract;
+use modv_renderers::point10::scenes::text_cube::TextCube as TextCubeScene;
 use modv_renderers::point10::scenes::the_cave::TheCave;
 use modv_renderers::point10::scenes::though_the_noise::ThoughTheNoise;
 use modv_renderers::point10::scenes::truchet_tentacles::TruchetTentacles;
@@ -451,6 +452,8 @@ pub enum Point10SceneKind {
     GlyphRain(GlyphRain),
     /// `Caustic Observatory 3D` (`scenes/caustic_observatory.rs`).
     CausticObservatory(CausticObservatory),
+    /// `Text Cube` (`scenes/text_cube.rs`).
+    TextCube(TextCubeScene),
     /// `Bumpy Metaballs` (`scenes/bumpy/mod.rs`).
     BumpyMetaballs(BumpyMetaballs),
     /// `Spore Grove` (`scenes/spore_grove.rs`) — VmodV-only multi-pass port of
@@ -556,6 +559,7 @@ impl Point10SceneKind {
             "Plane9 Gravity Spectrum" => Self::GravitySpectrum(GravitySpectrum::new()),
             "Point10 Glyph Rain" => Self::GlyphRain(GlyphRain::new()),
             "Caustic Observatory 3D" => Self::CausticObservatory(CausticObservatory::new()),
+            "Text Cube" => Self::TextCube(TextCubeScene::new()),
             "Bumpy Metaballs" => Self::BumpyMetaballs(BumpyMetaballs::new()),
             "Spore Grove" => Self::SporeGrove(SporeGrove::new()),
             "Tesseract" => Self::Tesseract(Tesseract::new()),
@@ -571,7 +575,11 @@ impl Point10SceneKind {
     /// schema entry falls back to its default and clamps to its range, exactly
     /// like `sceneProps.js: readSceneProps` does once per frame
     /// (`adapter.js:797-800`).
-    pub fn apply_props(&mut self, get: &mut dyn FnMut(&str) -> Option<f32>) {
+    pub fn apply_props(
+        &mut self,
+        get: &mut dyn FnMut(&str) -> Option<f32>,
+        get_text: &mut dyn FnMut(&str) -> Option<String>,
+    ) {
         match self {
             Self::ChromaticLine(scene) => scene.apply_props(|key| get(key)),
             Self::BallOfFire(scene) => scene.apply_props(|key| get(key)),
@@ -629,6 +637,7 @@ impl Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.apply_props(|key| get(key)),
             Self::GlyphRain(scene) => scene.apply_props(|key| get(key)),
             Self::CausticObservatory(scene) => scene.apply_props(|key| get(key)),
+            Self::TextCube(scene) => scene.apply_props(|key| get(key), |key| get_text(key)),
             Self::BumpyMetaballs(scene) => scene.apply_props(|key| get(key)),
             Self::SporeGrove(scene) => scene.apply_props(|key| get(key)),
             Self::Tesseract(scene) => scene.apply_props(|key| get(key)),
@@ -671,6 +680,7 @@ impl Point10SceneKind {
         match self {
             Self::GlyphRain(scene) => scene.render_with_input(encoder, target, input),
             Self::CausticObservatory(scene) => scene.render_with_input(encoder, target, input),
+            Self::TextCube(scene) => scene.render_with_input(encoder, target, input),
             _ => self.render(encoder, target),
         }
     }
@@ -736,6 +746,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.name(),
             Self::GlyphRain(scene) => scene.name(),
             Self::CausticObservatory(scene) => scene.name(),
+            Self::TextCube(scene) => scene.name(),
             Self::BumpyMetaballs(scene) => scene.name(),
             Self::SporeGrove(scene) => scene.name(),
             Self::Tesseract(scene) => scene.name(),
@@ -802,6 +813,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.init(ctx),
             Self::GlyphRain(scene) => scene.init(ctx),
             Self::CausticObservatory(scene) => scene.init(ctx),
+            Self::TextCube(scene) => scene.init(ctx),
             Self::BumpyMetaballs(scene) => scene.init(ctx),
             Self::SporeGrove(scene) => scene.init(ctx),
             Self::Tesseract(scene) => scene.init(ctx),
@@ -868,6 +880,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.resize(width, height),
             Self::GlyphRain(scene) => scene.resize(width, height),
             Self::CausticObservatory(scene) => scene.resize(width, height),
+            Self::TextCube(scene) => scene.resize(width, height),
             Self::BumpyMetaballs(scene) => scene.resize(width, height),
             Self::SporeGrove(scene) => scene.resize(width, height),
             Self::Tesseract(scene) => scene.resize(width, height),
@@ -934,6 +947,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.update(dt, audio),
             Self::GlyphRain(scene) => scene.update(dt, audio),
             Self::CausticObservatory(scene) => scene.update(dt, audio),
+            Self::TextCube(scene) => scene.update(dt, audio),
             Self::BumpyMetaballs(scene) => scene.update(dt, audio),
             Self::SporeGrove(scene) => scene.update(dt, audio),
             Self::Tesseract(scene) => scene.update(dt, audio),
@@ -1004,6 +1018,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.render(encoder, target),
             Self::GlyphRain(scene) => scene.render(encoder, target),
             Self::CausticObservatory(scene) => scene.render(encoder, target),
+            Self::TextCube(scene) => scene.render(encoder, target),
             Self::BumpyMetaballs(scene) => scene.render(encoder, target),
             Self::SporeGrove(scene) => scene.render(encoder, target),
             Self::Tesseract(scene) => scene.render(encoder, target),
@@ -1070,6 +1085,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.dispose(),
             Self::GlyphRain(scene) => scene.dispose(),
             Self::CausticObservatory(scene) => scene.dispose(),
+            Self::TextCube(scene) => scene.dispose(),
             Self::BumpyMetaballs(scene) => scene.dispose(),
             Self::SporeGrove(scene) => scene.dispose(),
             Self::Tesseract(scene) => scene.dispose(),
@@ -1136,6 +1152,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.props(),
             Self::GlyphRain(scene) => scene.props(),
             Self::CausticObservatory(scene) => scene.props(),
+            Self::TextCube(scene) => scene.props(),
             Self::BumpyMetaballs(scene) => scene.props(),
             Self::SporeGrove(scene) => scene.props(),
             Self::Tesseract(scene) => scene.props(),
@@ -1202,6 +1219,7 @@ impl Point10Scene for Point10SceneKind {
             Self::GravitySpectrum(scene) => scene.meta(),
             Self::GlyphRain(scene) => scene.meta(),
             Self::CausticObservatory(scene) => scene.meta(),
+            Self::TextCube(scene) => scene.meta(),
             Self::BumpyMetaballs(scene) => scene.meta(),
             Self::SporeGrove(scene) => scene.meta(),
             Self::Tesseract(scene) => scene.meta(),
@@ -2415,10 +2433,11 @@ fn two_d_prop_flags(module_name: &str, prop: &str) -> (bool, bool) {
 /// `!= false` read, exactly like `props.useAgc`.
 fn schema_for_point10(prop: &SceneProp) -> PropSchema {
     let is_texture = prop.kind == ScenePropKind::Texture;
+    let is_text = prop.kind == ScenePropKind::Text;
     PropSchema {
         type_: scene_prop_kind_name(prop.kind).to_string(),
-        min: (!is_texture).then_some(f64::from(prop.min)),
-        max: (!is_texture).then_some(f64::from(prop.max)),
+        min: (!is_texture && !is_text).then_some(f64::from(prop.min)),
+        max: (!is_texture && !is_text).then_some(f64::from(prop.max)),
         strict: prop.kind == ScenePropKind::Float,
         abs: false,
         default: Some(default_scene_prop_value(prop)),
@@ -2432,6 +2451,7 @@ fn scene_prop_kind_name(kind: ScenePropKind) -> &'static str {
         ScenePropKind::Float => "float",
         ScenePropKind::Bool => "bool",
         ScenePropKind::Texture => "texture",
+        ScenePropKind::Text => "text",
     }
 }
 
@@ -2446,6 +2466,7 @@ fn default_scene_prop_value(prop: &SceneProp) -> Value {
     match prop.kind {
         ScenePropKind::Bool => json!(prop.default != 0.0),
         ScenePropKind::Texture => json!({ "type": "inherit", "options": {} }),
+        ScenePropKind::Text => json!(prop.text_default),
         ScenePropKind::Float => {
             let text = prop.default.to_string();
             let text = if text.contains(['.', 'e', 'E']) {
@@ -3083,13 +3104,13 @@ mod tests {
         assert_eq!(registry.kind("Ball"), Some(ModuleKind::TwoD));
         assert_eq!(registry.kind("Not A Module"), None);
         assert_eq!(registry.shader_modules().len(), 35);
-        assert_eq!(registry.two_d_definitions().len(), 17);
+        assert_eq!(registry.two_d_definitions().len(), 16);
     }
 
     #[test]
     fn text_cube_is_registered_with_text_and_timing_props() {
         let registry = ModuleRegistry::builtin();
-        assert_eq!(registry.kind("Text Cube"), Some(ModuleKind::TwoD));
+        assert_eq!(registry.kind("Text Cube"), Some(ModuleKind::Point10));
         let defaults = registry
             .default_props("Text Cube")
             .expect("Text Cube has prop defaults");
@@ -3104,22 +3125,22 @@ mod tests {
             "one beat/second per face by default"
         );
         assert_eq!(
-            defaults.get("timingMode").and_then(Value::as_str),
-            Some("beats")
+            defaults.get("timingMode").and_then(Value::as_f64),
+            Some(0.0),
+            "beats mode by default"
         );
-        for key in ["glow", "trail", "energy"] {
+        for key in ["glow", "trail", "energy", "hue"] {
             assert!(
                 defaults.get(key).and_then(Value::as_f64).is_some(),
                 "Text Cube must expose the {key} effect prop"
             );
         }
-        assert!(defaults.get("glowColor").is_some());
-        // The timing props are ordinary numeric/enum props, so input links
-        // and tweens can drive them like any other module prop.
+        // The timing props are ordinary numeric props, so input links and
+        // tweens can drive them like any other module prop.
         let schema = registry.prop_schema("Text Cube", "period");
         assert_eq!(schema.map(|schema| schema.type_), Some("float".to_string()));
-        let schema = registry.prop_schema("Text Cube", "timingMode");
-        assert_eq!(schema.map(|schema| schema.type_), Some("enum".to_string()));
+        let schema = registry.prop_schema("Text Cube", "text");
+        assert_eq!(schema.map(|schema| schema.type_), Some("text".to_string()));
     }
 
     #[test]
@@ -3432,7 +3453,7 @@ mod tests {
         }
 
         // Built-in shader + 2D + Point10 definitions, all unique.
-        assert_eq!(map.len(), 35 + 17 + 61, "built-in shader + 2D + Point10");
+        assert_eq!(map.len(), 35 + 16 + 62, "built-in shader + 2D + Point10");
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["type"], json!("float"));
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["min"], json!(0.01));
     }
@@ -3454,7 +3475,7 @@ mod tests {
         assert_eq!(registry.kind("Point10 Not A Scene"), None);
         assert_eq!(
             registry.point10_definitions().len(),
-            61,
+            62,
             "Point10 scene definitions"
         );
     }
@@ -3531,6 +3552,7 @@ mod tests {
                 "Tesseract",
                 "Cyber Spore",
                 "Shatter",
+                "Text Cube",
             ]
         );
 
@@ -3539,6 +3561,7 @@ mod tests {
                 name if name.starts_with("Plane9 ") => "Plane9 (Joakim Dahl)",
                 "Caustic Observatory 3D" | "Spore Grove" | "Tesseract" => "mrdoob",
                 "Bumpy Metaballs" | "Cyber Spore" | "Shatter" => "thespite",
+                "Text Cube" => "modV",
                 _ => "Point10",
             };
             assert_eq!(
@@ -4875,7 +4898,7 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 17 + 61 + 450 + milkdrop_count,
+            35 + 16 + 62 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
     }
@@ -4951,7 +4974,7 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 17 + 61 + 450 + milkdrop_count,
+            35 + 16 + 62 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
         assert_eq!(
