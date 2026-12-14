@@ -1750,8 +1750,10 @@ mod tests {
         rx.recv().expect("map").expect("map ok");
         let data = slice.get_mapped_range().expect("mapped range");
         let halign: Vec<u16> = data
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect();
         drop(data);
         staging.unmap();
