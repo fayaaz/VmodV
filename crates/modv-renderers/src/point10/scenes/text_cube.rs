@@ -166,6 +166,7 @@ impl TextCubeLayout {
     }
 
     /// Number of cube cycles needed to show every chunk (0 when empty).
+    #[allow(dead_code)] // pure-logic API, unit-tested below
     pub(crate) fn pages(&self) -> usize {
         self.chunk_count().div_ceil(FACE_COUNT)
     }
@@ -182,6 +183,7 @@ impl TextCubeLayout {
     /// The chunk shown on `face` (0..6) during `page`. Pages wrap modulo the
     /// page count, so the cube keeps cycling the text forever; faces past
     /// the end of the final page are blank.
+    #[allow(dead_code)] // pure-logic API, unit-tested below
     pub(crate) fn chunk_at(&self, page: usize, face: usize) -> Option<String> {
         let pages = self.pages();
         if pages == 0 || face >= FACE_COUNT {
@@ -191,35 +193,55 @@ impl TextCubeLayout {
     }
 
     /// (page, face) for a global chunk index, in reading order.
+    #[allow(dead_code)] // pure-logic API, unit-tested below
     pub(crate) fn locate(chunk_index: usize) -> (usize, usize) {
         (chunk_index / FACE_COUNT, chunk_index % FACE_COUNT)
     }
 
-    /// The chunk active at a continuous step position (wrapped by page, so
-    /// this always agrees with [`orientation_at`]'s presented face).
+    /// The chunk active at a continuous step position: the settled
+    /// segment's chunk, wrapping around the chunk stream so long text
+    /// cycles forever instead of blanking at page tails.
     ///
     /// Within step `k` the cube rotates from face `k` to face `k + 1` during
     /// the first [`ROTATE_FRACTION`], then rests on face `k + 1`; the active
-    /// (settled) face is therefore `floor(step + 1 - ROTATE_FRACTION)`.
-    #[allow(dead_code)] // pure-logic API; the scene pages faces via `chunk_at`
+    /// (settled) segment is therefore `floor(step + 1 - ROTATE_FRACTION)`.
+    #[allow(dead_code)] // pure-logic API; the scene paints via `chunk_for_face_at_step`
     pub(crate) fn chunk_at_step(&self, step: f64) -> Option<String> {
         if self.is_empty() || !step.is_finite() {
             return None;
         }
         let segment = (step.max(0.0) + (1.0 - ROTATE_FRACTION)).floor() as usize;
-        let (page, face) = Self::locate(segment);
-        self.chunk_at(page, face)
+        self.chunk_by_index(segment % self.chunk_count())
     }
 
-    /// The settled-segment page at a continuous step position.
-    pub(crate) fn page_at_step(&self, step: f64) -> usize {
-        let pages = self.pages();
-        if pages == 0 || !step.is_finite() {
-            return 0;
+    /// The chunk painted on `face` at a continuous step position.
+    ///
+    /// Each face keeps one chunk index congruent to itself modulo the face
+    /// count and swaps to the next cycle's chunk at step ≈ presentation − 3
+    /// — the middle of the half-cycle where that face points away from the
+    /// camera — so long text streams through the cube with no visible pop
+    /// and no blank faces. Indices wrap around the chunk stream.
+    pub(crate) fn chunk_for_face_at_step(&self, face: usize, step: f64) -> Option<String> {
+        if self.is_empty() || face >= FACE_COUNT || !step.is_finite() {
+            return None;
         }
-        let segment = (step.max(0.0) + (1.0 - ROTATE_FRACTION)).floor() as usize;
-        (segment / FACE_COUNT) % pages
+        let idx = face_chunk_index(face, step);
+        let wrapped = idx.rem_euclid(self.chunk_count() as i64) as usize;
+        self.chunk_by_index(wrapped)
     }
+}
+
+/// The global chunk index painted on `face` at a continuous step position:
+/// the most recent chunk index ≡ `face` (mod [`FACE_COUNT`]) whose swap
+/// moment (`index − 3`, mid-hidden) has passed. Negative before the first
+/// cycle completes (the stream wraps it to the tail).
+pub(crate) fn face_chunk_index(face: usize, step: f64) -> i64 {
+    let face = face as i64;
+    if !step.is_finite() {
+        return face;
+    }
+    let cycles = ((step.max(0.0) - face as f64 + 3.0) / FACE_COUNT as f64).floor() as i64;
+    face + FACE_COUNT as i64 * cycles
 }
 
 /// Continuous step position (in faces) from a clock and a period.
@@ -432,17 +454,20 @@ fn downsample_half(src: &[u8]) -> Vec<u8> {
     dst
 }
 
-/// Per-face atlas cells for one page: `cells[face][slot]`, plus grapheme
-/// counts per face. Blank faces get `BLANK_CELL` slots and count 0.
+/// Per-face atlas cells at a continuous step position:
+/// `cells[face][slot]`, plus grapheme counts per face. Each face carries
+/// the chunk it swapped to while hidden (see
+/// [`TextCubeLayout::chunk_for_face_at_step`]); blank faces (empty text)
+/// get `BLANK_CELL` slots and count 0.
 pub(crate) fn face_cells(
     layout: &TextCubeLayout,
-    page: usize,
+    step: f64,
     cell_of: &HashMap<String, u32>,
 ) -> ([[u32; 4]; FACE_COUNT], [u32; FACE_COUNT]) {
     let mut cells = [[BLANK_CELL; 4]; FACE_COUNT];
     let mut counts = [0u32; FACE_COUNT];
     for face in 0..FACE_COUNT {
-        let Some(chunk) = layout.chunk_at(page, face) else {
+        let Some(chunk) = layout.chunk_for_face_at_step(face, step) else {
             continue;
         };
         let clusters = grapheme_clusters(&chunk);
@@ -876,7 +901,7 @@ impl Point10Scene for TextCube {
         self.atlas_key.clear();
         let cell_of = self.refresh_atlas();
         let layout = self.layout();
-        let (cells, counts) = face_cells(&layout, layout.page_at_step(self.step()), &cell_of);
+        let (cells, counts) = face_cells(&layout, self.step(), &cell_of);
         self.upload(cells, counts);
     }
 
@@ -896,7 +921,7 @@ impl Point10Scene for TextCube {
         self.beat_phase = Self::sanitize(audio.beat_phase).max(0.0);
         let cell_of = self.refresh_atlas();
         let layout = self.layout();
-        let (cells, counts) = face_cells(&layout, layout.page_at_step(self.step()), &cell_of);
+        let (cells, counts) = face_cells(&layout, self.step(), &cell_of);
         self.upload(cells, counts);
     }
 
@@ -984,9 +1009,9 @@ mod tests {
         assert_eq!(layout.chunk_at(1, 0), Some("G".to_string()));
         assert_eq!(layout.chunk_at(2, 0), Some("M".to_string()));
         assert_eq!(layout.chunk_at(2, 1), None);
-        assert_eq!(layout.chunk_at_step(13.0), None);
-        assert_eq!(layout.chunk_at_step(18.0), Some("A".to_string()));
-        assert_eq!(layout.page_at_step(13.0), 2);
+        // The active-chunk stream wraps instead of blanking at page tails.
+        assert_eq!(layout.chunk_at_step(13.0), Some("A".to_string()));
+        assert_eq!(layout.chunk_at_step(18.0), Some("F".to_string()));
     }
 
     #[test]
@@ -1048,6 +1073,47 @@ mod tests {
         assert_eq!(pitch, 0.0);
         let (yaw, pitch) = orientation_at(5.0 + ROTATE_FRACTION);
         assert_eq!((yaw, pitch), (-360.0, 0.0));
+    }
+
+    #[test]
+    fn faces_swap_their_letter_while_hidden() {
+        // 13 chunks over 6 faces: face f carries chunk f+6k, swapping to
+        // the next cycle's chunk at step ≈ presentation-3 (mid-hidden).
+        let layout = TextCubeLayout::new("ABCDEFGHIJKLM", 1);
+        // At step 0 every face shows its first-cycle chunk (face 5 wraps to
+        // the stream tail, index -1 ≡ 12).
+        assert_eq!(layout.chunk_for_face_at_step(0, 0.0), Some("A".to_string()));
+        assert_eq!(layout.chunk_for_face_at_step(1, 0.0), Some("B".to_string()));
+        assert_eq!(layout.chunk_for_face_at_step(5, 0.0), Some("M".to_string()));
+        // Face 0 swaps A->G at step 3 (while it is on the back), before its
+        // next presentation at segment 6.
+        assert_eq!(layout.chunk_for_face_at_step(0, 2.9), Some("A".to_string()));
+        assert_eq!(layout.chunk_for_face_at_step(0, 3.1), Some("G".to_string()));
+        // At step 7.2 (face 1 presented): face 0 already carries G, face 1
+        // carries H, face 5 still carries F (swaps at step 8).
+        assert_eq!(layout.chunk_at_step(7.2), Some("H".to_string()));
+        assert_eq!(layout.chunk_for_face_at_step(0, 7.2), Some("G".to_string()));
+        assert_eq!(layout.chunk_for_face_at_step(1, 7.2), Some("H".to_string()));
+        assert_eq!(layout.chunk_for_face_at_step(5, 7.2), Some("F".to_string()));
+        assert_eq!(layout.chunk_for_face_at_step(5, 8.1), Some("L".to_string()));
+        // The presented face always carries the active chunk, and the whole
+        // stream wraps modulo the chunk count rather than blanking.
+        assert_eq!(layout.chunk_at_step(13.0), Some("A".to_string()));
+        assert_eq!(layout.chunk_at_step(18.0), Some("F".to_string()));
+        for step in [0.0f64, 0.7, 2.9, 3.1, 5.5, 7.2, 11.9, 17.3, 25.8] {
+            let segment = (step + (1.0 - ROTATE_FRACTION)).floor() as usize;
+            let presented = segment % FACE_COUNT;
+            assert_eq!(
+                layout.chunk_for_face_at_step(presented, step),
+                layout.chunk_at_step(step),
+                "step {step}: presented face {presented} must carry the active chunk"
+            );
+        }
+        assert_eq!(face_chunk_index(0, 0.0), 0);
+        assert_eq!(face_chunk_index(0, 3.0), 6);
+        assert_eq!(face_chunk_index(5, 0.0), -1);
+        assert_eq!(face_chunk_index(5, 2.0), 5);
+        assert_eq!(face_chunk_index(3, 10.0), 9);
     }
 
     #[test]
@@ -1126,13 +1192,15 @@ mod tests {
         let mut cell_of: HashMap<String, u32> = HashMap::new();
         cell_of.insert("A".to_string(), 5);
         cell_of.insert("B".to_string(), 9);
-        let (cells, counts) = face_cells(&layout, 0, &cell_of);
+        let (cells, counts) = face_cells(&layout, 0.0, &cell_of);
         assert_eq!(cells[0], [5, BLANK_CELL, BLANK_CELL, BLANK_CELL]);
         assert_eq!(cells[1], [9, BLANK_CELL, BLANK_CELL, BLANK_CELL]);
-        assert_eq!(counts, [1, 1, 0, 0, 0, 0]);
+        // The stream wraps: faces 2-5 already carry their wrapped chunks.
+        assert_eq!(cells[2], [5, BLANK_CELL, BLANK_CELL, BLANK_CELL]);
+        assert_eq!(counts, [1, 1, 1, 1, 1, 1]);
         // Unknown graphemes fall back to the blank cell.
         let layout2 = TextCubeLayout::new("Z", 1);
-        let (cells2, counts2) = face_cells(&layout2, 0, &cell_of);
+        let (cells2, counts2) = face_cells(&layout2, 0.0, &cell_of);
         assert_eq!(cells2[0][0], BLANK_CELL);
         assert_eq!(counts2[0], 1);
     }
