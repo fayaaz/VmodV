@@ -1062,7 +1062,7 @@ mod tests {
     #[test]
     fn registry_has_the_port_order_scenes() {
         let scenes = all_scenes();
-        assert_eq!(scenes.len(), 61);
+        assert_eq!(scenes.len(), 62);
 
         assert_eq!(scenes[0].name(), "Point10 Chromatic Line");
         assert_eq!(scenes[1].name(), "Point10 Chromatic Wave");
@@ -1134,6 +1134,8 @@ mod tests {
         assert_eq!(scenes[57].name(), "Bumpy Metaballs");
         assert_eq!(scenes[58].name(), "Tesseract");
         assert_eq!(scenes[59].name(), "Cyber Spore");
+        assert_eq!(scenes[60].name(), "Shatter");
+        assert_eq!(scenes[61].name(), "Text Cube");
 
         assert!(
             scenes
@@ -1167,6 +1169,8 @@ mod tests {
                 "mrdoob"
             } else if matches!(scene.name(), "Bumpy Metaballs" | "Cyber Spore" | "Shatter") {
                 "thespite"
+            } else if scene.name() == "Text Cube" {
+                "modV"
             } else {
                 "Point10"
             };
