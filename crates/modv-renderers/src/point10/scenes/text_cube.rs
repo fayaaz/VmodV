@@ -17,7 +17,9 @@
 use std::collections::HashMap;
 
 use crate::point10::audio_bridge::AudioBridge;
-use crate::point10::scenes::cube_mesh::{Mat4, scale as mat_scale};
+use crate::point10::scenes::cube_mesh::{
+    Mat4, mat4_mul, rotation_x, rotation_y, scale as mat_scale,
+};
 use crate::point10::shared::phrase_color::srgb_hex_to_linear;
 use crate::point10::volume::room::SimulationClock;
 use crate::point10::volume::stage::{VolumeStage, volumetric_size};
@@ -359,6 +361,17 @@ pub(crate) fn camera_wobble(
     (yaw, pitch)
 }
 
+/// Snare-triggered smoke burst envelope: a snare-band hit above threshold
+/// (past the refractory window) resets the burst to full, letting large
+/// plumes shoot off the cube; it then decays exponentially.
+pub(crate) fn snare_burst(snare: f32, burst: f32, since_last_snare: f64) -> f32 {
+    if snare.is_finite() && snare > 0.32 && since_last_snare > 0.18 {
+        1.0
+    } else {
+        burst
+    }
+}
+
 /// Fixed showroom tilt so neighbouring faces stay visible while the active
 /// face is presented (degrees).
 const BIAS_YAW_DEG: f64 = 26.0;
@@ -526,13 +539,14 @@ pub(crate) fn face_cells(
 }
 
 /// Smoke emitter sample points (unit space): a disc over the cube's top
-/// plus a ring just below the rim. The emitter model is scale-only (the
-/// cube spins under a fixed source), so smoke always emanates from the
-/// top of the cube and rises instead of fogging the whole volume.
+/// face plus a ring just below the rim, all in cube-local space. The
+/// emitter model rotates them with the cube, so emission points are
+/// carried around by the cube's motion and the smoke trails behind them
+/// instead of streaming from a fixed source.
 pub(crate) fn emitter_points() -> Vec<[f32; 3]> {
-    let mut points = Vec::with_capacity(73);
-    for x in [-1.0f32, -0.66, -0.33, 0.0, 0.33, 0.66, 1.0] {
-        for z in [-1.0f32, -0.66, -0.33, 0.0, 0.33, 0.66, 1.0] {
+    let mut points = Vec::with_capacity(60);
+    for x in [-1.0f32, -0.6, -0.2, 0.2, 0.6, 1.0] {
+        for z in [-1.0f32, -0.6, -0.2, 0.2, 0.6, 1.0] {
             points.push([x, 1.0, z]);
         }
     }
@@ -543,10 +557,16 @@ pub(crate) fn emitter_points() -> Vec<[f32; 3]> {
     points
 }
 
-/// Emitter model: uniform scale to the cube's half extent, no rotation —
-/// the source stays over the cube's top while the cube turns beneath it.
-pub(crate) fn emitter_model(half: f32) -> Mat4 {
-    mat_scale(half, half, half)
+/// Forward emitter model: `Rx(pitch+bias) * Ry(yaw+bias) * S(half)` — the
+/// same convention the shader's inverse rotation expects, so the emitter
+/// surface rides on the visible cube.
+pub(crate) fn emitter_model(yaw: f64, pitch: f64, half: f32) -> Mat4 {
+    let yaw = (yaw + BIAS_YAW_DEG).to_radians() as f32;
+    let pitch = (pitch + BIAS_PITCH_DEG).to_radians() as f32;
+    mat4_mul(
+        &rotation_x(pitch),
+        &mat4_mul(&rotation_y(yaw), &mat_scale(half, half, half)),
+    )
 }
 
 /// Rotate an RGB colour's hue by `turns` (YIQ chroma rotation, mirroring
@@ -682,6 +702,15 @@ pub struct TextCube {
     sim_clock: SimulationClock,
     /// Frame counter (raymarch jitter seed).
     frame: u32,
+    /// Previous frame's world position of the cube's top point; its finite
+    /// difference is the emitter wind the smoke inherits.
+    prev_top: [f32; 3],
+    /// World velocity of the cube's top point (units/sec).
+    top_vel: [f32; 3],
+    /// Snare-triggered emission burst envelope (0..1, decays).
+    burst: f32,
+    /// Scene seconds of the last snare trigger.
+    last_snare: f64,
 }
 
 impl Default for TextCube {
@@ -708,6 +737,10 @@ impl TextCube {
             dt: 0.0,
             sim_clock: SimulationClock::default(),
             frame: 0,
+            prev_top: [0.0; 3],
+            top_vel: [0.0; 3],
+            burst: 0.0,
+            last_snare: -1.0,
         }
     }
 
@@ -805,28 +838,36 @@ impl TextCube {
         uniforms.grid[3] = tick.step;
         uniforms.world = [WORLD_SIZE[0], WORLD_SIZE[1], WORLD_SIZE[2], time];
         uniforms.origin = [0.0, -WORLD_SIZE[1] * 0.5, 0.0, 1.0];
-        uniforms.sphere_pos = [0.0, 0.0, 0.0, 0.8];
-        uniforms.sphere_vel = [0.0, 0.0, 0.0, 0.25];
+        let top_speed = (self.top_vel[0] * self.top_vel[0]
+            + self.top_vel[1] * self.top_vel[1]
+            + self.top_vel[2] * self.top_vel[2])
+            .sqrt();
+        uniforms.sphere_pos = [0.0, 0.0, 0.0, top_speed + 5.0 * self.burst];
+        uniforms.sphere_vel = [self.top_vel[0], self.top_vel[1], self.top_vel[2], 0.25];
         uniforms.set_camera([0.0, 0.0, CAMERA_DIST], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         uniforms.camera[3] = self.frame as f32;
         let cool_stop = |hex: u32, scalar: f32| -> [f32; 4] {
             let c = srgb_hex_to_linear(hex);
             [c[0], c[1], c[2], scalar]
         };
-        uniforms.fire_start = cool_stop(0xbfd9ff, 22.0);
+        uniforms.fire_start = cool_stop(0x9fd4ff, 10.0);
         // fire_mid.w is the ramp exponent control (6 - w): 5.0 ≈ linear in
         // temperature like DvdRoom; anything near 0 blows up to Inf/NaN.
         uniforms.fire_mid = cool_stop(0x6fb7ff, 5.0);
         uniforms.fire_end = cool_stop(0x2a4a7a, 0.0);
-        uniforms.turb = [3.0, 0.15, tick.turbulence, 0.1];
+        // No buoyancy: turb.x/turb.y (the radial buoyancy pair) are zero, so
+        // smoke drifts wherever the emitter motion + turbulence take it.
+        // Curl turbulence is halved so burst plumes hold together.
+        uniforms.turb = [0.0, 0.0, tick.turbulence * 0.45, 0.1];
         uniforms.turb2 = [
             crate::point10::scenes::smoke_room::TURB_FREQUENCY,
             0.25,
             tick.cooling,
             tick.dissipation,
         ];
-        let density = self.params.smoke * 90.0 * (0.8 + 0.5 * self.bass);
-        uniforms.emit = [density, 22.0, 1.0, 6.0];
+        let burst_gain = 1.0 + 5.0 * self.burst;
+        let density = self.params.smoke * 90.0 * (0.8 + 0.5 * self.bass) * burst_gain;
+        uniforms.emit = [density, 22.0, 1.0, 6.0 + 18.0 * self.burst];
         uniforms.emit2 = [6.5, 1.0, 3.5, 0.0];
         uniforms.light = [2.0, 0.5, 1.0, 0.59];
         let glow = hue_rotate_rgb([0.30, 0.80, 1.00], self.params.hue);
@@ -846,7 +887,8 @@ impl TextCube {
             volume_width as f32,
             volume_height as f32,
         ];
-        uniforms.set_emitter_model(emitter_model(self.cube_half()));
+        let (yaw, pitch, _, _) = self.orientations();
+        uniforms.set_emitter_model(emitter_model(yaw, pitch, self.cube_half()));
         uniforms.set_raymarch_steps(24);
         uniforms
     }
@@ -1129,6 +1171,30 @@ impl Point10Scene for TextCube {
         self.treble = Self::sanitize(audio.bands[2]).clamp(0.0, 2.0);
         self.kick = Self::sanitize(audio.beat_env).clamp(0.0, 1.5);
         self.beat_phase = Self::sanitize(audio.beat_phase).max(0.0);
+        // Snare hits shoot a fresh plume off the cube.
+        let snare = crate::point10::volume::room::snare_band(&audio.freq_mag);
+        let before = self.burst;
+        self.burst = snare_burst(snare, self.burst, self.seconds - self.last_snare);
+        if self.burst > before {
+            self.last_snare = self.seconds;
+        }
+        self.burst *= (-self.dt * 2.2).exp();
+        // Emitter wind: finite-difference the cube top point's world
+        // velocity so the smoke is dragged by the cube's turning.
+        {
+            let (yaw, pitch, _, _) = self.orientations();
+            let half = f64::from(self.cube_half());
+            let top = rotate3([0.0, half, 0.0], yaw + BIAS_YAW_DEG, pitch + BIAS_PITCH_DEG);
+            let top = [top[0] as f32, top[1] as f32, top[2] as f32];
+            if self.dt > 1e-4 && self.frame > 0 {
+                self.top_vel = [
+                    (top[0] - self.prev_top[0]) / self.dt,
+                    (top[1] - self.prev_top[1]) / self.dt,
+                    (top[2] - self.prev_top[2]) / self.dt,
+                ];
+            }
+            self.prev_top = top;
+        }
         let cell_of = self.refresh_atlas();
         let layout = self.layout();
         let (cells, counts) = face_cells(&layout, self.step(), &cell_of);
@@ -1538,7 +1604,7 @@ mod tests {
     #[test]
     fn emitter_points_sit_over_the_top_of_the_unit_cube() {
         let points = emitter_points();
-        assert_eq!(points.len(), 73);
+        assert_eq!(points.len(), 60);
         // Every emitter is in the upper half so smoke emanates from the top
         // of the cube and rises, instead of fogging the whole volume.
         assert!(points.iter().all(|p| p[1] >= 0.55), "points: {points:?}");
@@ -1606,6 +1672,9 @@ mod tests {
             ctx.resize(128, 128);
             scene.init(&mut ctx);
             scene.resize(128, 128);
+            if smoke > 0.0 {
+                scene.burst = 1.0;
+            }
             let mut bridge = AudioBridge::new();
             let mut payload = BandPayload::silent(44_100.0);
             payload.lanes = [0.8; 12];
@@ -1622,12 +1691,19 @@ mod tests {
             }
             target.read(&device, &queue)
         };
-        let mean_top = |pixels: &[u8]| -> f64 {
-            // Rows 4..28 of 128 (above the cube), all channels.
+        let mean_outside_cube = |pixels: &[u8]| -> f64 {
+            // Ring outside the cube silhouette (half-size ~42px at 128²):
+            // with buoyancy off the smoke drifts in any direction, so
+            // sample all around the cube rather than only above it.
             let mut sum = 0u64;
             let mut n = 0u64;
-            for y in 4..28u32 {
+            for y in 0..128u32 {
                 for x in 0..128u32 {
+                    let dx = (x as f32 - 63.5).abs();
+                    let dy = (y as f32 - 63.5).abs();
+                    if dx.max(dy) <= 40.0 {
+                        continue;
+                    }
                     let i = ((y * 128 + x) * 4) as usize;
                     sum += pixels[i] as u64 + pixels[i + 1] as u64 + pixels[i + 2] as u64;
                     n += 3;
@@ -1635,12 +1711,12 @@ mod tests {
             }
             sum as f64 / n as f64
         };
-        let off = mean_top(&render(0.0));
-        let on = mean_top(&render(1.0));
-        eprintln!("smoke top-strip mean: off={off:.1} on={on:.1}");
+        let off = mean_outside_cube(&render(0.0));
+        let on = mean_outside_cube(&render(1.0));
+        eprintln!("smoke outside-cube mean: off={off:.1} on={on:.1}");
         assert!(
-            on > off * 1.15 + 2.0,
-            "smoke volume must add light above the cube (off={off:.1}, on={on:.1})"
+            on > off * 1.2 + 2.0,
+            "smoke volume must add light around the cube (off={off:.1}, on={on:.1})"
         );
     }
 
@@ -1783,6 +1859,61 @@ mod tests {
             max_out > 0.05,
             "raymarched smoke must be non-black (max {max_out})"
         );
+    }
+
+    #[test]
+    fn emitter_model_carries_points_around_with_the_cube() {
+        // Local top point (0,1,0) under yaw 0 vs yaw -180 (back face
+        // presented): the world position must swing to the opposite side,
+        // staying on the cube surface (|p| == half).
+        let apply = |m: &Mat4, v: [f32; 3]| -> [f32; 3] {
+            [
+                m[0][0] * v[0] + m[1][0] * v[1] + m[2][0] * v[2],
+                m[0][1] * v[0] + m[1][1] * v[1] + m[2][1] * v[2],
+                m[0][2] * v[0] + m[1][2] * v[1] + m[2][2] * v[2],
+            ]
+        };
+        let half = 1.3f32;
+        let probe = [0.6, 1.0, 0.2];
+        let front = apply(&emitter_model(0.0, 0.0, half), probe);
+        let back = apply(&emitter_model(-180.0, 0.0, half), probe);
+        let len = |p: [f32; 3]| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+        let expect_len = half * len(probe);
+        assert!((len(front) - expect_len).abs() < 1e-4, "front {front:?}");
+        assert!((len(back) - expect_len).abs() < 1e-4, "back {back:?}");
+        // Yawing 180° flips the point across the cube (x/z signs flip).
+        assert!(
+            front[0] * back[0] + front[2] * back[2] < 0.0,
+            "top point must swing around: {front:?} vs {back:?}"
+        );
+    }
+
+    #[test]
+    fn snare_hits_trigger_bursts_and_boost_emission() {
+        assert_eq!(snare_burst(0.9, 0.0, 1.0), 1.0);
+        assert_eq!(snare_burst(0.1, 0.4, 1.0), 0.4, "quiet band keeps decay");
+        assert_eq!(snare_burst(0.9, 0.4, 0.05), 0.4, "refractory holds");
+        let tick = crate::point10::volume::room::SimTick {
+            steps: 1,
+            step: 0.01,
+            start_time: 0.0,
+            turbulence: 2.9,
+            dissipation: 0.14,
+            cooling: 0.17,
+        };
+        let mut scene = TextCube::new();
+        let calm = scene.volume_uniforms(&tick, 0.0);
+        assert_eq!(calm.turb[0], 0.0, "no radial buoyancy");
+        assert_eq!(calm.turb[1], 0.0, "no buoyancy weight");
+        scene.burst = 1.0;
+        let burst = scene.volume_uniforms(&tick, 0.0);
+        assert!(
+            burst.emit[0] > calm.emit[0] * 2.5,
+            "snare burst must shoot a plume: calm {} burst {}",
+            calm.emit[0],
+            burst.emit[0]
+        );
+        assert!(burst.emit[3] > calm.emit[3] * 2.0, "gain swells on burst");
     }
 
     #[test]
