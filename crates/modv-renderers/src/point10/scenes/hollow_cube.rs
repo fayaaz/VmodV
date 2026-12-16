@@ -2433,6 +2433,7 @@ mod tests {
             "Plane9 Cell Culture",
             "Plane9 Waves of Sin",
             "Plane9 Gravity Spectrum",
+            "Plane9 Relief Tunnel",
         ];
         // VmodV-only additions are registered alongside the ported roster.
         expected_names.push("Point10 Glyph Rain");
@@ -2460,8 +2461,8 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         check!(
-            scenes.len() == 62,
-            "A: expected 62 Point10 scenes, got {}",
+            scenes.len() == 63,
+            "A: expected 63 Point10 scenes, got {}",
             scenes.len()
         );
         let mut unique_names = names.clone();
@@ -2511,13 +2512,13 @@ mod tests {
         ))
         .expect("module-parity.json must parse");
         check!(
-            manifest["counts"]["point10"].as_u64() == Some(62),
-            "G: module-parity point10 count must be 56, got {:?}",
+            manifest["counts"]["point10"].as_u64() == Some(63),
+            "G: module-parity point10 count must be 63, got {:?}",
             manifest["counts"]["point10"]
         );
         check!(
-            manifest["counts"]["total"].as_u64() == Some(563),
-            "G: module-parity total must be 563, got {:?}",
+            manifest["counts"]["total"].as_u64() == Some(564),
+            "G: module-parity total must be 564, got {:?}",
             manifest["counts"]["total"]
         );
         let manifest_names: Vec<&str> = manifest["point10"]
@@ -2527,8 +2528,8 @@ mod tests {
             .map(|name| name.as_str().expect("point10 name"))
             .collect();
         check!(
-            manifest_names.len() == 62,
-            "G: module-parity point10 array must contain 56 names, got {}",
+            manifest_names.len() == 63,
+            "G: module-parity point10 array must contain 63 names, got {}",
             manifest_names.len()
         );
         for name in NEW_NAMES {
@@ -2546,13 +2547,13 @@ mod tests {
             serde_json::from_str(include_str!("../../../../../docs/modules/modules.json"))
                 .expect("generated module catalogue must parse");
         check!(
-            docs["counts"]["point10"].as_u64() == Some(62),
-            "G: generated catalogue point10 count must be 57, got {:?}",
+            docs["counts"]["point10"].as_u64() == Some(63),
+            "G: generated catalogue point10 count must be 63, got {:?}",
             docs["counts"]["point10"]
         );
         check!(
-            docs["counts"]["total"].as_u64() == Some(468),
-            "G: generated catalogue total must be 468, got {:?}",
+            docs["counts"]["total"].as_u64() == Some(469),
+            "G: generated catalogue total must be 469, got {:?}",
             docs["counts"]["total"]
         );
         let doc_point10: Vec<&str> = docs["modules"]
