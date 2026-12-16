@@ -103,7 +103,7 @@ exactly the contract the runtime generates for the shader it replaces:
       // then three members per texture in texture_inputs() order:
       //   _<name>_imgSize: vec2<f32>,
       //   _<name>_imgRect: vec4<f32>,   // always (0, 0, 1, 1)
-      //   _<name>_flip:    i32,         // always 0
+      //   _<name>_flip:    i32,         // 1 for self-contained pass targets, else 0
   }
   ```
 

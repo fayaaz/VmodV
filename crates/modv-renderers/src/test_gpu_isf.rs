@@ -337,6 +337,17 @@ mod pixel_behaviour {
         values: &IsfValues,
         image_input: Option<(&str, [u8; 4])>,
     ) -> Option<Vec<f32>> {
+        draw_probe_frames(source, vertex, name, values, image_input, 1)
+    }
+
+    fn draw_probe_frames(
+        source: &str,
+        vertex: Option<&str>,
+        name: &str,
+        values: &IsfValues,
+        image_input: Option<(&str, [u8; 4])>,
+        frames: usize,
+    ) -> Option<Vec<f32>> {
         let (device, queue) = crate::test_gpu::gpu()?;
         let document =
             parse_isf(source, vertex).unwrap_or_else(|error| panic!("{name} parses: {error}"));
@@ -408,17 +419,19 @@ mod pixel_behaviour {
             view_formats: &[],
         });
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-        runtime
-            .draw(
-                &mut compiled,
-                &view,
-                [SIZE, SIZE],
-                FRAME,
-                values,
-                &bindings,
-                &bindings,
-            )
-            .unwrap_or_else(|error| panic!("{name} draws: {error:?}"));
+        for _ in 0..frames.max(1) {
+            runtime
+                .draw(
+                    &mut compiled,
+                    &view,
+                    [SIZE, SIZE],
+                    FRAME,
+                    values,
+                    &bindings,
+                    &bindings,
+                )
+                .unwrap_or_else(|error| panic!("{name} draws: {error:?}"));
+        }
         let bytes =
             crate::isf::runtime::read_texture(&device, &queue, &target).expect("pixel read-back");
         Some(
@@ -565,6 +578,83 @@ mod pixel_behaviour {
             return;
         };
         assert_top_left(&pixels, "externally supplied multipass generator");
+    }
+
+    const PASS_TARGET_JSON: &str = r#""PASSES":[{"TARGET":"scene"},{}]"#;
+
+    /// A self-contained two-pass generator: pass 0 writes a bottom-left
+    /// gradient (`gl_FragCoord.y / RENDERSIZE.y`, 0 at the bottom row and 1 at
+    /// the top row), pass 1 reads its own `scene` target back with the ISF
+    /// sampling macros at the same bottom-left `gl_FragCoord`. In WebGL both
+    /// sides agree and the final frame is upright; in wgpu the render target
+    /// stores row 0 at the top, so sampling it without the `_flip` metadata
+    /// mirrors the image vertically (the REC.fs forest/OSD flip).
+    const SELF_SAMPLING_NORM_BODY: &str = r#"
+    void main() {
+        vec2 fc = gl_FragCoord.xy;
+        if (PASSINDEX == 0) {
+            gl_FragColor = vec4(fc.y / RENDERSIZE.y);
+        } else {
+            vec2 uv = fc / RENDERSIZE;
+            gl_FragColor = IMG_NORM_PIXEL(scene, uv);
+        }
+    }"#;
+
+    /// Same round-trip through `IMG_PIXEL` (green) and
+    /// `IMG_THIS_NORM_PIXEL` (blue).
+    const SELF_SAMPLING_PIXEL_BODY: &str = r#"
+    void main() {
+        vec2 fc = gl_FragCoord.xy;
+        if (PASSINDEX == 0) {
+            gl_FragColor = vec4(fc.y / RENDERSIZE.y);
+        } else {
+            float pixelSample = IMG_PIXEL(scene, fc).g;
+            float thisSample = IMG_THIS_NORM_PIXEL(scene).g;
+            gl_FragColor = vec4(0.0, pixelSample, thisSample, 1.0);
+        }
+    }"#;
+
+    /// Regression for REC.fs: pass 1 samples pass 0's `scene` target with
+    /// `IMG_NORM_PIXEL(scene, fc / RENDERSIZE)` while both passes use WebGL
+    /// bottom-left coordinates. The sampled result must stay upright.
+    #[test]
+    fn self_contained_multipass_norm_sampling_preserves_orientation() {
+        let source = with_header(PASS_TARGET_JSON, SELF_SAMPLING_NORM_BODY);
+        let Some(pixels) = draw_probe_frames(
+            &source,
+            None,
+            "gpu-pixel self-sampling norm",
+            &IsfValues::new(),
+            None,
+            2,
+        ) else {
+            eprintln!("skipping ISF pixel orientation test: no adapter");
+            return;
+        };
+        assert_bottom_left(&pixels, "self-contained pass samples via IMG_NORM_PIXEL");
+    }
+
+    /// `IMG_PIXEL` and `IMG_THIS_NORM_PIXEL` must honour the same pass-target
+    /// Y convention as `IMG_NORM_PIXEL`; otherwise multi-pass shaders using
+    /// the pixel-coordinate macros still flip their own feedback.
+    #[test]
+    fn self_contained_multipass_pixel_sampling_preserves_orientation() {
+        let source = with_header(PASS_TARGET_JSON, SELF_SAMPLING_PIXEL_BODY);
+        let Some(pixels) = draw_probe_frames(
+            &source,
+            None,
+            "gpu-pixel self-sampling pixel",
+            &IsfValues::new(),
+            None,
+            2,
+        ) else {
+            eprintln!("skipping ISF pixel orientation test: no adapter");
+            return;
+        };
+        assert_bottom_left(
+            &pixels,
+            "self-contained pass samples via IMG_PIXEL/IMG_THIS",
+        );
     }
 
     /// `self_contained_sidecar_generator_emits_the_bottom_left_norm_varying`

@@ -71,17 +71,23 @@
 //! The three texture metadata uniforms per sampler are the vendored contract:
 //! `_<name>_imgSize` (`vec2`), `_<name>_imgRect` (`vec4`, always
 //! `[0, 0, 1, 1]`) and `_<name>_flip` (`bool` in the JS, `int` here for the
-//! same WGSL reason).
+//! same WGSL reason). The runtime sets `_<name>_flip = 1` for the pass targets
+//! of a self-contained bottom-left shader (see [`self_contained`]): its
+//! sampler coordinates are WebGL bottom-left, while wgpu textures store row 0
+//! at the top, so V must be flipped when sampling them (REC.fs and the other
+//! buffer-only multi-pass generators). External-image filters keep flip 0.
 //!
 //! # Macro expansion (`ISFParser.replaceSpecialFunctions`, lines 144-260)
 //!
-//! The expansion order and the replacement text are the JavaScript's:
+//! The expansion order and the replacement text are the JavaScript's, with
+//! every sampling macro routed through `VVSAMPLER_2DBYPIXEL`/`BYNORM` so the
+//! per-texture `_flip` metadata is honoured:
 //!
 //! | Source | Expansion |
 //! |--------|-----------|
-//! | `IMG_THIS_PIXEL(x)` | `texture(x, isf_FragNormCoord)` (the JS bug: it uses normalised coordinates for both `IMG_THIS_*` macros, kept verbatim) |
-//! | `IMG_THIS_NORM_PIXEL(x)` | `texture(x, isf_FragNormCoord)` |
-//! | `IMG_PIXEL(s, c)` | `texture(s, (c) / RENDERSIZE)` |
+//! | `IMG_THIS_PIXEL(x)` | `VVSAMPLER_2DBYNORM(x, _x_imgRect, _x_imgSize, _x_flip, isf_FragNormCoord)` (the JS bug: it uses normalised coordinates for both `IMG_THIS_*` macros, kept) |
+//! | `IMG_THIS_NORM_PIXEL(x)` | `VVSAMPLER_2DBYNORM(x, _x_imgRect, _x_imgSize, _x_flip, isf_FragNormCoord)` |
+//! | `IMG_PIXEL(s, c)` | `VVSAMPLER_2DBYPIXEL(s, _s_imgRect, RENDERSIZE, _s_flip, c)` (the JS mapping divides by `RENDERSIZE`) |
 //! | `IMG_NORM_PIXEL(s, c)` | `VVSAMPLER_2DBYNORM(s, _s_imgRect, _s_imgSize, _s_flip, c)` |
 //! | `IMG_SIZE(s)` | `_s_imgSize` |
 //! | `isf_LoopedBuffer(s, size, c)` | `IMG_NORM_PIXEL(s, c)` (ISF v3 feedback helper; not in the JS parser — `size` is metadata, and the expansion then follows the `IMG_NORM_PIXEL` row) |
@@ -2386,16 +2392,27 @@ pub fn expand_img_macros(source: &str) -> String {
         format!("IMG_NORM_PIXEL({sampler}, {coord})")
     });
     out = expand_simple(&out, "IMG_THIS_PIXEL", |arg| {
-        format!("texture({}, isf_FragNormCoord)", arg.trim())
+        let sampler = arg.trim();
+        format!(
+            "VVSAMPLER_2DBYNORM({sampler}, _{sampler}_imgRect, _{sampler}_imgSize, _{sampler}_flip, isf_FragNormCoord)"
+        )
     });
     out = expand_simple(&out, "IMG_THIS_NORM_PIXEL", |arg| {
-        format!("texture({}, isf_FragNormCoord)", arg.trim())
+        let sampler = arg.trim();
+        format!(
+            "VVSAMPLER_2DBYNORM({sampler}, _{sampler}_imgRect, _{sampler}_imgSize, _{sampler}_flip, isf_FragNormCoord)"
+        )
     });
     out = expand_simple(&out, "IMG_PIXEL", |arg| {
         let parts = split_args(arg);
         let sampler = parts.first().copied().unwrap_or("").trim();
         let coord = parts.get(1).copied().unwrap_or("").trim();
-        format!("texture({sampler}, ({coord}) / RENDERSIZE)")
+        // Keep the JavaScript's `coord / RENDERSIZE` mapping, but go through
+        // the sampler macro so a flipped pass target (bottom-left WebGL
+        // coordinates on a wgpu top-left texture) honours `_flip` too.
+        format!(
+            "VVSAMPLER_2DBYPIXEL({sampler}, _{sampler}_imgRect, RENDERSIZE, _{sampler}_flip, {coord})"
+        )
     });
     out = expand_simple(&out, "IMG_NORM_PIXEL", |arg| {
         let parts = split_args(arg);
@@ -2964,7 +2981,7 @@ mod tests {
         assert!(glsl.contains("#define PI 3.14159265358979323846"));
         assert!(glsl.contains("#define ISF_PASS_INDEX 0"));
         assert!(glsl.contains(
-            "texture(sampler2D(isf_tex_inputImage, isf_smp_inputImage), isf_FragNormCoord)"
+            "VVSAMPLER_2DBYNORM(sampler2D(isf_tex_inputImage, isf_smp_inputImage), _inputImage_imgRect, _inputImage_imgSize, _inputImage_flip, isf_FragNormCoord)"
         ));
         assert!(glsl.contains("isf_FragColor ="));
         assert!(!glsl.contains("gl_FragColor ="), "rewritten to the out var");
@@ -3048,7 +3065,7 @@ void main() {
     fn img_pixel_expands_to_the_rendersize_division() {
         assert_eq!(
             expand_img_macros("IMG_PIXEL(inputImage, gl_FragCoord.xy)"),
-            "texture(inputImage, (gl_FragCoord.xy) / RENDERSIZE)"
+            "VVSAMPLER_2DBYPIXEL(inputImage, _inputImage_imgRect, RENDERSIZE, _inputImage_flip, gl_FragCoord.xy)"
         );
         assert_eq!(
             expand_img_macros("IMG_NORM_PIXEL(inputImage, coords)"),
@@ -3056,11 +3073,11 @@ void main() {
         );
         assert_eq!(
             expand_img_macros("IMG_THIS_PIXEL(inputImage)"),
-            "texture(inputImage, isf_FragNormCoord)"
+            "VVSAMPLER_2DBYNORM(inputImage, _inputImage_imgRect, _inputImage_imgSize, _inputImage_flip, isf_FragNormCoord)"
         );
         assert_eq!(
             expand_img_macros("IMG_THIS_NORM_PIXEL(inputImage)"),
-            "texture(inputImage, isf_FragNormCoord)"
+            "VVSAMPLER_2DBYNORM(inputImage, _inputImage_imgRect, _inputImage_imgSize, _inputImage_flip, isf_FragNormCoord)"
         );
         assert_eq!(
             expand_img_macros("vec2 s = IMG_SIZE(lastData);"),
@@ -3076,7 +3093,7 @@ void main() {
         );
         assert_eq!(
             expand_img_macros("IMG_PIXEL(img, vec2(IMG_SIZE(img)))"),
-            "texture(img, (vec2(_img_imgSize)) / RENDERSIZE)"
+            "VVSAMPLER_2DBYPIXEL(img, _img_imgRect, RENDERSIZE, _img_flip, vec2(_img_imgSize))"
         );
         // IMG_PIXEL_MACRO is a different identifier and stays untouched.
         assert_eq!(
@@ -3531,7 +3548,7 @@ void main() {
             expand_img_macros("IMG_THIS_NORM_PIXEL(inputImage) + IMG_NORM_PIXEL(inputImage, uv)");
         let out = substitute_sampler_arguments(&expanded, &textures);
         assert!(out.contains(
-            "texture(sampler2D(isf_tex_inputImage, isf_smp_inputImage), isf_FragNormCoord)"
+            "VVSAMPLER_2DBYNORM(sampler2D(isf_tex_inputImage, isf_smp_inputImage), _inputImage_imgRect, _inputImage_imgSize, _inputImage_flip, isf_FragNormCoord)"
         ));
         assert!(
             out.contains("VVSAMPLER_2DBYNORM(sampler2D(isf_tex_inputImage, isf_smp_inputImage),")

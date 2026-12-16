@@ -556,6 +556,10 @@ pub struct CompiledIsf {
     slots: Vec<TextureSlot>,
     /// The passes use a translated `.vs` sidecar (and its vertex buffer).
     custom_vertex: bool,
+    /// Pass targets are sampled with the WebGL bottom-left origin, so their
+    /// textures need the Y flip (`_<name>_flip = 1`) that maps a bottom-left
+    /// coordinate onto wgpu's top-left texture storage.
+    flip_pass_targets: bool,
 }
 
 impl fmt::Debug for CompiledIsf {
@@ -946,7 +950,8 @@ impl IsfRuntime {
         // coordinate system. Anything that samples an externally-supplied
         // texture keeps the wgpu-native top-left one, so input sampling stays
         // upright.
-        let bottom_left = !custom_vertex && source::self_contained(doc);
+        let self_contained = source::self_contained(doc);
+        let bottom_left = !custom_vertex && self_contained;
         // Key the pipeline cache on the final translated stages and the full
         // layout: the same name can be reused with a different source (media
         // shader vs corpus name) and must build a fresh pipeline.
@@ -1090,6 +1095,7 @@ impl IsfRuntime {
             bind_group_layout,
             slots,
             custom_vertex,
+            flip_pass_targets: self_contained,
         })
     }
 
@@ -1240,6 +1246,7 @@ impl IsfRuntime {
                 &compiled.default_values,
                 values,
                 &texture_sizes,
+                compiled.flip_pass_targets,
             );
         }
         self.queue
@@ -1514,6 +1521,7 @@ fn encode_uniforms(
     defaults: &IsfValues,
     values: &IsfValues,
     texture_sizes: &BTreeMap<&str, [f32; 2]>,
+    flip_pass_targets: bool,
 ) {
     for member in &layout.members {
         let offset = member.offset;
@@ -1560,7 +1568,14 @@ fn encode_uniforms(
                     .unwrap_or([1.0, 1.0]),
             ),
             UniformSource::ImageRect(_) => write_vec4(destination, offset, [0.0, 0.0, 1.0, 1.0]),
-            UniformSource::ImageFlip(_) => write_i32(destination, offset, 0),
+            // In the WebGL bottom-left class every sampled texture is one of
+            // the document's own pass targets; wgpu stores image row 0 at the
+            // top, so a bottom-left sampler coordinate must flip V to read the
+            // same row. External-texture filters keep top-left coordinates and
+            // their input textures upright with flip = 0.
+            UniformSource::ImageFlip(_) => {
+                write_i32(destination, offset, i32::from(flip_pass_targets))
+            }
         }
     }
 }
