@@ -15,6 +15,12 @@
 #   MODV_SHOT_READY_TIMEOUT   seconds to wait for the control socket (1200)
 #   MODV_SHOT_WARM_TIMEOUT    seconds allowed for the warm-up frames (240)
 #   MODV_SHOT_STALL_TIMEOUT   seconds without a frame before failing (15)
+#   MODV_SHOT_BANDS           JSON payload override for the injected
+#                             `meyda/SET_BANDS` frame (default: the original
+#                             deterministic lanes payload)
+#   MODV_SHOT_POST_WAIT_SECONDS
+#                             extra wall-clock seconds to keep animating after
+#                             the warm frames before the screenshot (0)
 #
 # What it does:
 #   1. starts `make vmodv` inside the Rust container under a throwaway
@@ -156,16 +162,17 @@ while [ ! -S "$SOCKET_HOST" ]; do
 done
 
 python3 - "$SOCKET_CLIENT" "$OUT_HOST" "$OUT_CONT" "$SCENE" \
-    "$WIDTH" "$HEIGHT" "$WARM" "$WARM_TIMEOUT" "$STALL_TIMEOUT" <<'PY'
+    "$WIDTH" "$HEIGHT" "$WARM" "$WARM_TIMEOUT" "$STALL_TIMEOUT" "${MODV_SHOT_BANDS:-}" "${MODV_SHOT_POST_WAIT_SECONDS:-0}" <<'PY'
 import json
 import os
 import socket
 import sys
 import time
 
-socket_path, out_host, out_container, scene, width, height, warm, warm_timeout, stall_timeout = (
+socket_path, out_host, out_container, scene, width, height, warm, warm_timeout, stall_timeout, bands_json, post_wait = (
     sys.argv[1:]
 )
+post_wait = float(post_wait)
 width = int(width)
 height = int(height)
 warm = int(warm)
@@ -176,6 +183,8 @@ BANDS = {
     "sampleRate": 44100,
     "lanes": [0.2, 0, 0, 0, 0.8, 0, 0, 0, 0, 0, 0, 0],
 }
+if bands_json:
+    BANDS = json.loads(bands_json)
 
 
 class ShotError(Exception):
@@ -338,6 +347,9 @@ try:
                 f"{warm_timeout:.0f}s"
             )
         time.sleep(0.15)
+
+    if post_wait > 0:
+        time.sleep(post_wait)
 
     result = client.request(
         "screenshot", path=out_container, width=width, height=height

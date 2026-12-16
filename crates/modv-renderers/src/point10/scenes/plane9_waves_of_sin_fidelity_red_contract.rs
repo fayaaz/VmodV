@@ -157,8 +157,8 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
     // A — XML 2-6: the ninth XML batch appends one canonical Plane9/Dahl scene
     // after Cell Culture. The XML Desc is one space, so no description is invented.
     check!(
-        scenes.len() == 62,
-        "A: expected 62 Point10 scenes, got {}",
+        scenes.len() == 63,
+        "A: expected 63 Point10 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -170,21 +170,25 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
         "A: all_scenes roster order is not deterministic"
     );
     check!(
-        plane9_names.last() == Some(&"Plane9 Gravity Spectrum"),
-        "A: Gravity Spectrum must be the deterministic roster tail, got {:?}",
+        plane9_names.last() == Some(&"Plane9 Relief Tunnel"),
+        "A: Relief Tunnel must be the deterministic roster tail, got {:?}",
         plane9_names.last()
     );
     check!(
-        plane9_names.get(plane9_names.len().saturating_sub(2)) == Some(&SCENE_NAME),
+        plane9_names.get(plane9_names.len().saturating_sub(2)) == Some(&"Plane9 Gravity Spectrum"),
+        "A: Gravity Spectrum must remain after Waves of Sin"
+    );
+    check!(
+        plane9_names.get(plane9_names.len().saturating_sub(3)) == Some(&SCENE_NAME),
         "A: Waves of Sin must follow Plane9 Cell Culture without reordering the roster"
     );
     check!(
-        plane9_names.get(plane9_names.len().saturating_sub(3)) == Some(&"Plane9 Cell Culture"),
+        plane9_names.get(plane9_names.len().saturating_sub(4)) == Some(&"Plane9 Cell Culture"),
         "A: Waves of Sin must follow Plane9 Cell Culture without reordering the roster"
     );
     check!(
-        PLANE9_SCENE_NAMES.len() == 36,
-        "A: expected 36 Plane9 scene names, got {}",
+        PLANE9_SCENE_NAMES.len() == 37,
+        "A: expected 37 Plane9 scene names, got {}",
         PLANE9_SCENE_NAMES.len()
     );
     let mut unique_plane9_names = PLANE9_SCENE_NAMES.to_vec();
@@ -195,15 +199,20 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
         "A: duplicate names in PLANE9_SCENE_NAMES"
     );
     check!(
-        PLANE9_SCENE_NAMES.last() == Some(&"Plane9 Gravity Spectrum"),
-        "A: PLANE9_SCENE_NAMES must end with Plane9 Gravity Spectrum"
+        PLANE9_SCENE_NAMES.last() == Some(&"Plane9 Relief Tunnel"),
+        "A: PLANE9_SCENE_NAMES must end with Plane9 Relief Tunnel"
     );
     check!(
-        PLANE9_SCENE_NAMES.get(PLANE9_SCENE_NAMES.len().saturating_sub(2)) == Some(&SCENE_NAME),
+        PLANE9_SCENE_NAMES.get(PLANE9_SCENE_NAMES.len().saturating_sub(2))
+            == Some(&"Plane9 Gravity Spectrum"),
+        "A: PLANE9_SCENE_NAMES must place Gravity Spectrum after Waves of Sin"
+    );
+    check!(
+        PLANE9_SCENE_NAMES.get(PLANE9_SCENE_NAMES.len().saturating_sub(3)) == Some(&SCENE_NAME),
         "A: PLANE9_SCENE_NAMES must append Waves of Sin after Cell Culture"
     );
     check!(
-        PLANE9_SCENE_NAMES.get(PLANE9_SCENE_NAMES.len().saturating_sub(3))
+        PLANE9_SCENE_NAMES.get(PLANE9_SCENE_NAMES.len().saturating_sub(4))
             == Some(&"Plane9 Cell Culture"),
         "A: PLANE9_SCENE_NAMES must append Waves of Sin after Cell Culture"
     );
@@ -266,13 +275,13 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
     )
     .expect("parse module-parity.json");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(62),
-        "A: manifest point10 count is {:?}, expected 62",
+        manifest["counts"]["point10"].as_u64() == Some(63),
+        "A: manifest point10 count is {:?}, expected 63",
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(563),
-        "A: manifest total is {:?}, expected 563",
+        manifest["counts"]["total"].as_u64() == Some(564),
+        "A: manifest total is {:?}, expected 564",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -287,8 +296,8 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
         .filter(|name| name.starts_with("Plane9 "))
         .collect();
     check!(
-        manifest_names.len() == 62,
-        "A: manifest point10 array has {} names, expected 62",
+        manifest_names.len() == 63,
+        "A: manifest point10 array has {} names, expected 63",
         manifest_names.len()
     );
     check!(
@@ -300,12 +309,14 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
         "A: manifest must contain {SCENE_NAME} exactly once"
     );
     check!(
-        manifest_plane9_names.last() == Some(&"Plane9 Gravity Spectrum")
+        manifest_plane9_names.last() == Some(&"Plane9 Relief Tunnel")
             && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(2))
-                == Some(&SCENE_NAME)
+                == Some(&"Plane9 Gravity Spectrum")
             && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(3))
+                == Some(&SCENE_NAME)
+            && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(4))
                 == Some(&"Plane9 Cell Culture"),
-        "A: manifest must append {SCENE_NAME} after Plane9 Cell Culture"
+        "A: manifest must append Relief Tunnel after {SCENE_NAME}"
     );
 
     let catalogue: serde_json::Value = serde_json::from_str(
@@ -314,17 +325,17 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
     )
     .expect("parse docs/modules/modules.json");
     check!(
-        catalogue["counts"]["point10"].as_u64() == Some(62),
-        "A: catalogue point10 count is {:?}, expected 62",
+        catalogue["counts"]["point10"].as_u64() == Some(63),
+        "A: catalogue point10 count is {:?}, expected 63",
         catalogue["counts"]["point10"]
     );
     check!(
-        catalogue["counts"]["total"].as_u64() == Some(468),
-        "A: catalogue total is {:?}, expected 468",
+        catalogue["counts"]["total"].as_u64() == Some(469),
+        "A: catalogue total is {:?}, expected 469",
         catalogue["counts"]["total"]
     );
     check!(
-        catalogue["modules"].as_array().map(Vec::len) == Some(468),
+        catalogue["modules"].as_array().map(Vec::len) == Some(469),
         "A: catalogue modules array must contain 468 entries"
     );
     let catalogue_matches: Vec<_> = catalogue["modules"]
@@ -415,7 +426,7 @@ fn plane9_waves_of_sin_fidelity_red_contract() {
         "A: UI provenance test is missing Point10 Waves of Sin"
     );
     check!(
-        compact_contains(&ui_model, "checked.len(),62,"),
+        compact_contains(&ui_model, "checked.len(),63,"),
         "A: UI licence provenance count must move from 53 to 54"
     );
 

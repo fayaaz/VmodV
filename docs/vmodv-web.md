@@ -42,9 +42,9 @@ compute passes (Smoke Room, Rolling Fire, DVD Room, …) need WebGPU.
   or a Tween. Links evaluate once per 60 Hz output frame; Draw/Tween curves
   animate even while the microphone is silent.
 - The full **bundled ISF corpus**: 34 shader modules, the 16 2D canvas
-  modules, the 57 Point10 scenes and the 450 `resources/isf` shaders (557
+  modules, the 63 Point10 scenes and the 450 `resources/isf` shaders (564
   modules, including the 95 ISF transitions used by the Scene transition
-  picker). The legacy static catalogue publishes 461 of them; the shell embeds
+  picker). The legacy static catalogue publishes 469 of them; the shell embeds
   the whole corpus. The corpus is embedded in the wasm binary, so there is no asset
   fetch or CORS dependency. The `resources/point10/textures` corpus is embedded
   too, so Point10 scenes resolve their real textures in the browser instead of

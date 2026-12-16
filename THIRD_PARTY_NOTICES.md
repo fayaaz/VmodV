@@ -375,14 +375,14 @@ field and the AgX display chain. The upstream is MIT-licensed:
 
 ## Point10 scenes
 
-The 62 scenes registered in the Point10 bucket do **not** share one
+The 63 scenes registered in the Point10 bucket do **not** share one
 provenance: most are Point10/Plane9/three.js derivatives or first-party Point10
 visuals, Glyph Rain is a PlayCanvas port, Caustic Observatory, Spore Grove and
 Tesseract are MIT mrdoob ports, Bumpy Metaballs and Cyber Spore are MIT
 ports of Jaume Sanchez's three.js sketches, and Text Cube is an original
 VmodV scene. Spore Grove and Cyber Spore both
 port Codevember 2026 / 16, by different authors, and share no code.
-Only the thirty-five Plane9 (Joakim Dahl) presets are share-alike; they register as
+Only the thirty-seven Plane9 (Joakim Dahl) presets are share-alike; they register as
 `Plane9 <Name>` (the historical `Point10 <Name>` names remain load aliases for
 the twelve renamed ports).
 The three Hollow Cuboid/Layers/Blur variants re-parameterise the Plane9
@@ -459,6 +459,7 @@ from BoyC's Shadertoy "The Cave" (https://www.shadertoy.com/view/MsX3RH).
 | Cell Culture | `crates/modv-renderers/src/point10/scenes/cell_culture.rs` | CC BY-NC-SA 3.0 (stated in file; Joakim Dahl) |
 | Waves of Sin | `crates/modv-renderers/src/point10/scenes/waves_of_sin.rs` | CC BY-NC-SA 4.0 (stated in file; Joakim Dahl) |
 | Gravity Spectrum | `crates/modv-renderers/src/point10/scenes/gravity_spectrum.rs` | CC BY-NC-SA 3.0 (stated in file; Joakim Dahl) |
+| Relief Tunnel | `crates/modv-renderers/src/point10/scenes/relief_tunnel.rs` | CC BY-NC-SA 4.0 (stated in file; Joakim Dahl, "Relief Tunnel" / `Tunnel/ReliefTunnel.xml`) |
 
 ### Plane9 effects (Joakim Dahl — CC BY-NC-SA)
 
@@ -561,6 +562,7 @@ VmodV's MIT License.
 | --- | --- | --- | --- |
 | `resources/point10/textures/dvd_logo.svg` | Wikimedia Commons DVD text logo, extruded by the DvdRoom scene | Wikimedia Commons contributors | public domain (stated in the ported scene) |
 | `resources/point10/textures/steel_diffuse.jpg` | Steel diffuse texture shipped with the Plane9 "The Cave" preset in `../Point10/public/plane9/data/` | not recorded upstream | source licence unverified — treated as **not MIT**; bundled only with the CC BY-NC-SA scene port |
+| `resources/point10/textures/stonetiles_diffuse.png`, `stonetiles_normal.png`, `stonetiles_height.png`, `stonetiles_roughness.png`, `stonetiles_metallic.png`, `stonetiles_ao.png` | Procedural stone-tile set generated deterministically for VmodV by `tools/gen-stonetiles.py` (no original `../Point10/public/plane9/data/stonetiles_*` file is bundled; upstream provenance/licence was not recorded) | VmodV (first-party generator; no third-party inputs) | CC0-1.0 / first-party procedural replacement |
 
 Other Point10 textures use ambientCG assets (CC0; e.g. `tinore`, `rubber002`,
 `moon_04`, `concrete044c`), Poly Haven skies (`stormy`, `spruit_sunrise`), or
@@ -613,7 +615,9 @@ The `*_fidelity_red_contract.rs` renderer tests quote each preset's licence
 string so they can assert the port's provenance. They are test-only files, not
 ported sources. `crates/modv-renderers/src/point10/scenes/plane9_gravity_spectrum_fidelity_red_contract.rs`
 quotes the Gravity Spectrum (`Music/Gravity Spectrum.xml`, Joakim Dahl) header,
-CC BY-NC-SA 3.0.
+CC BY-NC-SA 3.0. `crates/modv-renderers/src/point10/scenes/plane9_relief_tunnel_fidelity_red_contract.rs`
+quotes the Relief Tunnel (`Tunnel/ReliefTunnel.xml`, Joakim Dahl) header,
+CC BY-NC-SA 4.0.
 
 ## Fonts
 

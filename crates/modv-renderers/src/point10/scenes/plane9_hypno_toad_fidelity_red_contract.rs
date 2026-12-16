@@ -145,8 +145,8 @@ fn plane9_hypno_toad_fidelity_red_contract() {
     // A — XML 2-6 and the registry contract: the seventh XML batch appends one
     // canonical Plane9/Dahl scene after Music Waves.
     check!(
-        scenes.len() == 62,
-        "A: expected 59 Point10 scenes, got {}",
+        scenes.len() == 63,
+        "A: expected 63 Point10 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -158,29 +158,33 @@ fn plane9_hypno_toad_fidelity_red_contract() {
         "A: all_scenes roster order is not deterministic"
     );
     check!(
-        plane9_names.last() == Some(&"Plane9 Gravity Spectrum"),
-        "A: Gravity Spectrum must be the deterministic roster tail, got {:?}",
+        plane9_names.last() == Some(&"Plane9 Relief Tunnel"),
+        "A: Relief Tunnel must be the deterministic roster tail, got {:?}",
         plane9_names.last()
     );
     check!(
-        plane9_names.get(plane9_names.len().saturating_sub(2)) == Some(&"Plane9 Waves of Sin"),
-        "A: Waves of Sin must be penultimate, after Cell Culture"
+        plane9_names.get(plane9_names.len().saturating_sub(2)) == Some(&"Plane9 Gravity Spectrum"),
+        "A: Gravity Spectrum must remain after Waves of Sin"
     );
     check!(
-        plane9_names.get(plane9_names.len().saturating_sub(3)) == Some(&"Plane9 Cell Culture"),
+        plane9_names.get(plane9_names.len().saturating_sub(3)) == Some(&"Plane9 Waves of Sin"),
+        "A: Waves of Sin must follow Cell Culture"
+    );
+    check!(
+        plane9_names.get(plane9_names.len().saturating_sub(4)) == Some(&"Plane9 Cell Culture"),
         "A: Cell Culture must follow Hypno Toad"
     );
     check!(
-        plane9_names.get(plane9_names.len().saturating_sub(4)) == Some(&SCENE_NAME),
+        plane9_names.get(plane9_names.len().saturating_sub(5)) == Some(&SCENE_NAME),
         "A: Hypno Toad must follow Plane9 Music Waves without reordering the roster"
     );
     check!(
-        plane9_names.get(plane9_names.len().saturating_sub(5)) == Some(&"Plane9 Music Waves"),
+        plane9_names.get(plane9_names.len().saturating_sub(6)) == Some(&"Plane9 Music Waves"),
         "A: Hypno Toad must follow Plane9 Music Waves without reordering the roster"
     );
     check!(
-        PLANE9_SCENE_NAMES.len() == 36,
-        "A: expected 36 Plane9 scene names, got {}",
+        PLANE9_SCENE_NAMES.len() == 37,
+        "A: expected 37 Plane9 scene names, got {}",
         PLANE9_SCENE_NAMES.len()
     );
     let mut unique_plane9_names = PLANE9_SCENE_NAMES.to_vec();
@@ -191,25 +195,30 @@ fn plane9_hypno_toad_fidelity_red_contract() {
         "A: duplicate names in PLANE9_SCENE_NAMES"
     );
     check!(
-        PLANE9_SCENE_NAMES.last() == Some(&"Plane9 Gravity Spectrum"),
-        "A: PLANE9_SCENE_NAMES must end with Plane9 Gravity Spectrum"
+        PLANE9_SCENE_NAMES.last() == Some(&"Plane9 Relief Tunnel"),
+        "A: PLANE9_SCENE_NAMES must end with Plane9 Relief Tunnel"
     );
     check!(
         PLANE9_SCENE_NAMES.get(PLANE9_SCENE_NAMES.len().saturating_sub(2))
-            == Some(&"Plane9 Waves of Sin"),
-        "A: PLANE9_SCENE_NAMES must place Waves of Sin penultimate"
+            == Some(&"Plane9 Gravity Spectrum"),
+        "A: PLANE9_SCENE_NAMES must place Gravity Spectrum after Waves of Sin"
     );
     check!(
         PLANE9_SCENE_NAMES.get(PLANE9_SCENE_NAMES.len().saturating_sub(3))
+            == Some(&"Plane9 Waves of Sin"),
+        "A: PLANE9_SCENE_NAMES must place Waves of Sin after Cell Culture"
+    );
+    check!(
+        PLANE9_SCENE_NAMES.get(PLANE9_SCENE_NAMES.len().saturating_sub(4))
             == Some(&"Plane9 Cell Culture"),
-        "A: PLANE9_SCENE_NAMES must place Cell Culture third from the end"
+        "A: PLANE9_SCENE_NAMES must place Cell Culture after Hypno Toad"
     );
     check!(
-        PLANE9_SCENE_NAMES.get(PLANE9_SCENE_NAMES.len().saturating_sub(4)) == Some(&SCENE_NAME),
-        "A: PLANE9_SCENE_NAMES must place {SCENE_NAME} fourth from the end"
+        PLANE9_SCENE_NAMES.get(PLANE9_SCENE_NAMES.len().saturating_sub(5)) == Some(&SCENE_NAME),
+        "A: PLANE9_SCENE_NAMES must place {SCENE_NAME} after Music Waves"
     );
     check!(
-        PLANE9_SCENE_NAMES.get(PLANE9_SCENE_NAMES.len().saturating_sub(5))
+        PLANE9_SCENE_NAMES.get(PLANE9_SCENE_NAMES.len().saturating_sub(6))
             == Some(&"Plane9 Music Waves"),
         "A: PLANE9_SCENE_NAMES must append Hypno Toad after Music Waves"
     );
@@ -272,13 +281,13 @@ fn plane9_hypno_toad_fidelity_red_contract() {
     )
     .expect("parse module-parity.json");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(62),
-        "A: manifest point10 count is {:?}, expected 62",
+        manifest["counts"]["point10"].as_u64() == Some(63),
+        "A: manifest point10 count is {:?}, expected 63",
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(563),
-        "A: manifest total is {:?}, expected 563",
+        manifest["counts"]["total"].as_u64() == Some(564),
+        "A: manifest total is {:?}, expected 564",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -293,8 +302,8 @@ fn plane9_hypno_toad_fidelity_red_contract() {
         .filter(|name| name.starts_with("Plane9 "))
         .collect();
     check!(
-        manifest_names.len() == 62,
-        "A: manifest point10 array has {} names, expected 62",
+        manifest_names.len() == 63,
+        "A: manifest point10 array has {} names, expected 63",
         manifest_names.len()
     );
     check!(
@@ -306,16 +315,18 @@ fn plane9_hypno_toad_fidelity_red_contract() {
         "A: manifest must contain {SCENE_NAME} exactly once"
     );
     check!(
-        manifest_plane9_names.last() == Some(&"Plane9 Gravity Spectrum")
+        manifest_plane9_names.last() == Some(&"Plane9 Relief Tunnel")
             && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(2))
-                == Some(&"Plane9 Waves of Sin")
+                == Some(&"Plane9 Gravity Spectrum")
             && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(3))
-                == Some(&"Plane9 Cell Culture")
+                == Some(&"Plane9 Waves of Sin")
             && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(4))
-                == Some(&SCENE_NAME)
+                == Some(&"Plane9 Cell Culture")
             && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(5))
+                == Some(&SCENE_NAME)
+            && manifest_plane9_names.get(manifest_plane9_names.len().saturating_sub(6))
                 == Some(&"Plane9 Music Waves"),
-        "A: manifest must append Plane9 Waves of Sin after Plane9 Cell Culture"
+        "A: manifest must append Relief Tunnel after Plane9 Gravity Spectrum"
     );
 
     let catalogue: serde_json::Value = serde_json::from_str(
@@ -324,17 +335,17 @@ fn plane9_hypno_toad_fidelity_red_contract() {
     )
     .expect("parse docs/modules/modules.json");
     check!(
-        catalogue["counts"]["point10"].as_u64() == Some(62),
-        "A: catalogue point10 count is {:?}, expected 62",
+        catalogue["counts"]["point10"].as_u64() == Some(63),
+        "A: catalogue point10 count is {:?}, expected 63",
         catalogue["counts"]["point10"]
     );
     check!(
-        catalogue["counts"]["total"].as_u64() == Some(468),
-        "A: catalogue total is {:?}, expected 468",
+        catalogue["counts"]["total"].as_u64() == Some(469),
+        "A: catalogue total is {:?}, expected 469",
         catalogue["counts"]["total"]
     );
     check!(
-        catalogue["modules"].as_array().map(Vec::len) == Some(468),
+        catalogue["modules"].as_array().map(Vec::len) == Some(469),
         "A: catalogue modules array must contain 468 entries"
     );
     let catalogue_matches: Vec<_> = catalogue["modules"]
@@ -417,7 +428,7 @@ fn plane9_hypno_toad_fidelity_red_contract() {
         "A: Hypno Toad must not be classified in the 4.0 licence arm"
     );
     check!(
-        compact_contains(&ui_model, "checked.len(),62,"),
+        compact_contains(&ui_model, "checked.len(),63,"),
         "A: UI licence provenance count must move from 53 to 54"
     );
 

@@ -114,8 +114,8 @@ fn plane9_evil_box_fidelity_red_contract() {
     // A — XML lines 2-6: one new canonical Plane9/Dahl scene, with the
     // historical alias accepted even though this preset never shipped under it.
     check!(
-        scenes.len() == 62,
-        "A: expected 62 Point10 scenes, got {}",
+        scenes.len() == 63,
+        "A: expected 63 Point10 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -123,8 +123,8 @@ fn plane9_evil_box_fidelity_red_contract() {
         "A: duplicate registry names in {names:?}"
     );
     check!(
-        PLANE9_SCENE_NAMES.len() == 36,
-        "A: expected 36 Plane9 scene names, got {}",
+        PLANE9_SCENE_NAMES.len() == 37,
+        "A: expected 37 Plane9 scene names, got {}",
         PLANE9_SCENE_NAMES.len()
     );
     let matches: Vec<_> = scenes
@@ -190,13 +190,13 @@ fn plane9_evil_box_fidelity_red_contract() {
     )
     .expect("parse module-parity.json");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(62),
-        "G: manifest point10 count is {:?}, expected 62",
+        manifest["counts"]["point10"].as_u64() == Some(63),
+        "G: manifest point10 count is {:?}, expected 63",
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(563),
-        "G: manifest total is {:?}, expected 563",
+        manifest["counts"]["total"].as_u64() == Some(564),
+        "G: manifest total is {:?}, expected 564",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -206,8 +206,8 @@ fn plane9_evil_box_fidelity_red_contract() {
         .map(|name| name.as_str().expect("manifest module name"))
         .collect();
     check!(
-        manifest_names.len() == 62,
-        "G: manifest point10 array has {} names, expected 62",
+        manifest_names.len() == 63,
+        "G: manifest point10 array has {} names, expected 63",
         manifest_names.len()
     );
     check!(
@@ -225,13 +225,13 @@ fn plane9_evil_box_fidelity_red_contract() {
     )
     .expect("parse docs/modules/modules.json");
     check!(
-        catalogue["counts"]["point10"].as_u64() == Some(62),
-        "G: catalogue point10 count is {:?}, expected 62",
+        catalogue["counts"]["point10"].as_u64() == Some(63),
+        "G: catalogue point10 count is {:?}, expected 63",
         catalogue["counts"]["point10"]
     );
     check!(
-        catalogue["counts"]["total"].as_u64() == Some(468),
-        "G: catalogue total is {:?}, expected 468",
+        catalogue["counts"]["total"].as_u64() == Some(469),
+        "G: catalogue total is {:?}, expected 469",
         catalogue["counts"]["total"]
     );
     let catalogue_matches: Vec<_> = catalogue["modules"]
@@ -286,7 +286,7 @@ fn plane9_evil_box_fidelity_red_contract() {
         "G: module_license exact-4.0 arm is missing Evil Box"
     );
     check!(
-        compact_contains(&ui_model, "checked.len(),62,"),
+        compact_contains(&ui_model, "checked.len(),63,"),
         "G: UI licence provenance count must move from 53 to 54"
     );
 

@@ -51,6 +51,7 @@ fn curated(name: &str) -> &'static [&'static str] {
         "Plane9 Earth" => &["earth", "planet", "space"],
         "Plane9 The Cave" => &["cave", "raymarch", "space"],
         "Plane9 Light Tunnel" => &["tunnel", "light", "space"],
+        "Plane9 Relief Tunnel" => &["tunnel", "stone", "relief", "lighting"],
         "Point10 Water Ripple" => &["water", "ripple", "fluid"],
         "Point10 Rolling Fire" | "Point10 Ball Of Fire" => &["fire", "flame", "heat"],
         "Point10 Smoke Room" => &["smoke", "haze", "atmosphere"],
@@ -260,6 +261,14 @@ pub fn module_tags(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relief_tunnel_gets_tunnel_and_stone_tags() {
+        let tags = module_tags("Plane9 Relief Tunnel", "point10", Some("3d-scenes"), &[]);
+        for expected in ["tunnel", "stone", "relief", "lighting", "scene", "point10"] {
+            assert!(tags.iter().any(|tag| tag == expected), "{tags:?}");
+        }
+    }
 
     #[test]
     fn spore_grove_gets_biological_tags() {

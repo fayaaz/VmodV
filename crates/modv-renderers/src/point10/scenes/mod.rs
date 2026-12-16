@@ -32,6 +32,7 @@
 //! | [`cell_culture`] | Cell Culture | `Cell/Cell Culture.xml` (reaction-diffusion feedback) |
 //! | [`waves_of_sin`] | Waves of Sin | `Line/Waves of sin.xml` (50 000 instanced point sprites) |
 //! | [`gravity_spectrum`] | Gravity Spectrum | `Music/Gravity Spectrum.xml` (ribbon histories + bloom) |
+//! | [`relief_tunnel`] | Relief Tunnel | `Tunnel/ReliefTunnel.xml` (inverted displaced cylinder + point lights + bloom) |
 //! | [`glyph_rain`] | Glyph Rain | PlayCanvas engine `gaussian-splatting-fx/glyph-rain` (MIT; splats from the inherited Group canvas, not a JS scene) |
 //!
 //! ChromaticLine lives with its shared simulation in
@@ -60,6 +61,8 @@ mod plane9_gravity_spectrum_fidelity_red_contract;
 mod plane9_hypno_toad_fidelity_red_contract;
 #[cfg(test)]
 mod plane9_music_waves_fidelity_red_contract;
+#[cfg(test)]
+mod plane9_relief_tunnel_fidelity_red_contract;
 #[cfg(test)]
 mod plane9_waves_of_sin_fidelity_red_contract;
 
@@ -102,6 +105,7 @@ pub mod noise_warp;
 pub mod particle_field;
 pub mod particle_quad;
 pub mod plane9_common;
+pub mod relief_tunnel;
 pub mod rolling_fire;
 pub mod rorschach;
 pub mod shatter;

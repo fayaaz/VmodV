@@ -242,8 +242,8 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
 
     // A — XML 2-6: append the tenth Plane9/Dahl scene after Waves of Sin.
     check!(
-        scenes.len() == 62,
-        "A: expected 59 Point10 scenes, got {}",
+        scenes.len() == 63,
+        "A: expected 63 Point10 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -264,8 +264,8 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         &names[names.len().saturating_sub(3)..]
     );
     check!(
-        PLANE9_SCENE_NAMES.len() == 36,
-        "A: expected 36 Plane9 scene names, got {}",
+        PLANE9_SCENE_NAMES.len() == 37,
+        "A: expected 37 Plane9 scene names, got {}",
         PLANE9_SCENE_NAMES.len()
     );
     let mut unique_plane9_names = PLANE9_SCENE_NAMES.to_vec();
@@ -276,10 +276,12 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         "A: duplicate names in PLANE9_SCENE_NAMES"
     );
     check!(
-        PLANE9_SCENE_NAMES.last() == Some(&SCENE_NAME)
+        PLANE9_SCENE_NAMES.last() == Some(&"Plane9 Relief Tunnel")
             && PLANE9_SCENE_NAMES.get(PLANE9_SCENE_NAMES.len().saturating_sub(2))
+                == Some(&SCENE_NAME)
+            && PLANE9_SCENE_NAMES.get(PLANE9_SCENE_NAMES.len().saturating_sub(3))
                 == Some(&"Plane9 Waves of Sin"),
-        "A: PLANE9_SCENE_NAMES must append {SCENE_NAME} after Plane9 Waves of Sin"
+        "A: PLANE9_SCENE_NAMES must append Relief Tunnel after {SCENE_NAME}"
     );
     let matches: Vec<_> = scenes
         .iter()
@@ -340,13 +342,13 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
     )
     .expect("parse module-parity.json");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(62),
-        "A: manifest point10 count is {:?}, expected 62",
+        manifest["counts"]["point10"].as_u64() == Some(63),
+        "A: manifest point10 count is {:?}, expected 63",
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(563),
-        "A: manifest total count is {:?}, expected 563",
+        manifest["counts"]["total"].as_u64() == Some(564),
+        "A: manifest total count is {:?}, expected 564",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -359,7 +361,7 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         })
         .unwrap_or_default();
     check!(
-        manifest_names.len() == 62
+        manifest_names.len() == 63
             && manifest_names
                 .iter()
                 .filter(|name| **name == SCENE_NAME)
@@ -385,10 +387,10 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
     )
     .expect("parse docs/modules/modules.json");
     check!(
-        catalogue["counts"]["point10"].as_u64() == Some(62)
-            && catalogue["counts"]["total"].as_u64() == Some(468)
-            && catalogue["modules"].as_array().map(Vec::len) == Some(468),
-        "A: catalogue counts/modules must be 62/468/468, got {:?} and {:?}",
+        catalogue["counts"]["point10"].as_u64() == Some(63)
+            && catalogue["counts"]["total"].as_u64() == Some(469)
+            && catalogue["modules"].as_array().map(Vec::len) == Some(469),
+        "A: catalogue counts/modules must be 63/469/469, got {:?} and {:?}",
         catalogue["counts"],
         catalogue["modules"].as_array().map(Vec::len)
     );
@@ -483,7 +485,7 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         "A: UI provenance test is missing Point10 Gravity Spectrum"
     );
     check!(
-        compact_contains(&ui_model, "checked.len(),62,"),
+        compact_contains(&ui_model, "checked.len(),63,"),
         "A: UI licence provenance count must move from 53 to 54"
     );
 
@@ -518,7 +520,7 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         fs::read_to_string(repo_root.join("crates/modv-app/src/module_registry.rs"))
             .expect("read app module registry with tests");
     check!(
-        compact_contains(&app_registry_with_tests, "point10_definitions().len(),62,"),
+        compact_contains(&app_registry_with_tests, "point10_definitions().len(),63,"),
         "A: app registry Point10 definition count must move from 53 to 54"
     );
     let wrapper_order = fn_body(

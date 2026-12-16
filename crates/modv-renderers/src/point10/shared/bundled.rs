@@ -50,6 +50,24 @@ pub fn lookup(name: &str) -> Option<&'static [u8]> {
         "steel_diffuse.jpg" => {
             include_bytes!("../../../../../resources/point10/textures/steel_diffuse.jpg")
         }
+        "stonetiles_ao.png" => {
+            include_bytes!("../../../../../resources/point10/textures/stonetiles_ao.png")
+        }
+        "stonetiles_diffuse.png" => {
+            include_bytes!("../../../../../resources/point10/textures/stonetiles_diffuse.png")
+        }
+        "stonetiles_height.png" => {
+            include_bytes!("../../../../../resources/point10/textures/stonetiles_height.png")
+        }
+        "stonetiles_metallic.png" => {
+            include_bytes!("../../../../../resources/point10/textures/stonetiles_metallic.png")
+        }
+        "stonetiles_normal.png" => {
+            include_bytes!("../../../../../resources/point10/textures/stonetiles_normal.png")
+        }
+        "stonetiles_roughness.png" => {
+            include_bytes!("../../../../../resources/point10/textures/stonetiles_roughness.png")
+        }
         "tinore_ao.jpg" => {
             include_bytes!("../../../../../resources/point10/textures/tinore_ao.jpg")
         }

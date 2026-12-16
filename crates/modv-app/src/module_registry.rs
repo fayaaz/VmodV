@@ -62,9 +62,9 @@
 //! ## Registry parity
 //!
 //! The built-in registry covers the legacy Gallery set: 15 ported 2D modules,
-//! 57 Point10 scenes and 35 shader modules, plus the VmodV-only `Video` 2D
+//! 63 Point10 scenes and 35 shader modules, plus the VmodV-only `Video` 2D
 //! module, the VmodV-only `Caustic Observatory` shader and the 450 `.fs` shaders
-//! of the ISF corpus (558 total). Names match
+//! of the ISF corpus (564 total). Names match
 //! the JS registrations
 //! (`X Drips`, `Texture 2D`, `Grid Stretch`, …) so presets cross over
 //! unchanged. `module_registry_matches_the_legacy_manifest` compares this
@@ -166,6 +166,7 @@ use modv_renderers::point10::scenes::music_waves::MusicWaves;
 use modv_renderers::point10::scenes::mycelium::Mycelium;
 use modv_renderers::point10::scenes::noise_warp::NoiseWarp;
 use modv_renderers::point10::scenes::particle_field::ParticleField;
+use modv_renderers::point10::scenes::relief_tunnel::ReliefTunnel;
 use modv_renderers::point10::scenes::rolling_fire::{BallOfFire, RollingFire};
 use modv_renderers::point10::scenes::rorschach::Rorschach;
 use modv_renderers::point10::scenes::shatter::Shatter;
@@ -454,6 +455,8 @@ pub enum Point10SceneKind {
     CausticObservatory(CausticObservatory),
     /// `Text Cube` (`scenes/text_cube.rs`).
     TextCube(TextCubeScene),
+    /// `Plane9 Relief Tunnel` (`scenes/relief_tunnel.rs`).
+    ReliefTunnel(ReliefTunnel),
     /// `Bumpy Metaballs` (`scenes/bumpy/mod.rs`).
     BumpyMetaballs(BumpyMetaballs),
     /// `Spore Grove` (`scenes/spore_grove.rs`) — VmodV-only multi-pass port of
@@ -560,6 +563,7 @@ impl Point10SceneKind {
             "Point10 Glyph Rain" => Self::GlyphRain(GlyphRain::new()),
             "Caustic Observatory 3D" => Self::CausticObservatory(CausticObservatory::new()),
             "Text Cube" => Self::TextCube(TextCubeScene::new()),
+            "Plane9 Relief Tunnel" => Self::ReliefTunnel(ReliefTunnel::new()),
             "Bumpy Metaballs" => Self::BumpyMetaballs(BumpyMetaballs::new()),
             "Spore Grove" => Self::SporeGrove(SporeGrove::new()),
             "Tesseract" => Self::Tesseract(Tesseract::new()),
@@ -643,6 +647,7 @@ impl Point10SceneKind {
             Self::Tesseract(scene) => scene.apply_props(|key| get(key)),
             Self::CyberSpore(scene) => scene.apply_props(|key| get(key)),
             Self::Shatter(scene) => scene.apply_props(|key| get(key)),
+            Self::ReliefTunnel(scene) => scene.apply_props(|key| get(key)),
         }
     }
 }
@@ -752,6 +757,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Tesseract(scene) => scene.name(),
             Self::CyberSpore(scene) => scene.name(),
             Self::Shatter(scene) => scene.name(),
+            Self::ReliefTunnel(scene) => scene.name(),
         }
     }
 
@@ -819,6 +825,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Tesseract(scene) => scene.init(ctx),
             Self::CyberSpore(scene) => scene.init(ctx),
             Self::Shatter(scene) => scene.init(ctx),
+            Self::ReliefTunnel(scene) => scene.init(ctx),
         }
     }
 
@@ -886,6 +893,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Tesseract(scene) => scene.resize(width, height),
             Self::CyberSpore(scene) => scene.resize(width, height),
             Self::Shatter(scene) => scene.resize(width, height),
+            Self::ReliefTunnel(scene) => scene.resize(width, height),
         }
     }
 
@@ -953,6 +961,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Tesseract(scene) => scene.update(dt, audio),
             Self::CyberSpore(scene) => scene.update(dt, audio),
             Self::Shatter(scene) => scene.update(dt, audio),
+            Self::ReliefTunnel(scene) => scene.update(dt, audio),
         }
     }
 
@@ -1024,6 +1033,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Tesseract(scene) => scene.render(encoder, target),
             Self::CyberSpore(scene) => scene.render(encoder, target),
             Self::Shatter(scene) => scene.render(encoder, target),
+            Self::ReliefTunnel(scene) => scene.render(encoder, target),
         }
     }
 
@@ -1091,6 +1101,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Tesseract(scene) => scene.dispose(),
             Self::CyberSpore(scene) => scene.dispose(),
             Self::Shatter(scene) => scene.dispose(),
+            Self::ReliefTunnel(scene) => scene.dispose(),
         }
     }
 
@@ -1158,6 +1169,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Tesseract(scene) => scene.props(),
             Self::CyberSpore(scene) => scene.props(),
             Self::Shatter(scene) => scene.props(),
+            Self::ReliefTunnel(scene) => scene.props(),
         }
     }
 
@@ -1225,6 +1237,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Tesseract(scene) => scene.meta(),
             Self::CyberSpore(scene) => scene.meta(),
             Self::Shatter(scene) => scene.meta(),
+            Self::ReliefTunnel(scene) => scene.meta(),
         }
     }
 }
@@ -3453,7 +3466,7 @@ mod tests {
         }
 
         // Built-in shader + 2D + Point10 definitions, all unique.
-        assert_eq!(map.len(), 35 + 16 + 62, "built-in shader + 2D + Point10");
+        assert_eq!(map.len(), 35 + 16 + 63, "built-in shader + 2D + Point10");
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["type"], json!("float"));
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["min"], json!(0.01));
     }
@@ -3475,7 +3488,7 @@ mod tests {
         assert_eq!(registry.kind("Point10 Not A Scene"), None);
         assert_eq!(
             registry.point10_definitions().len(),
-            62,
+            63,
             "Point10 scene definitions"
         );
     }
@@ -3553,6 +3566,7 @@ mod tests {
                 "Cyber Spore",
                 "Shatter",
                 "Text Cube",
+                "Plane9 Relief Tunnel",
             ]
         );
 
@@ -4898,7 +4912,7 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 16 + 62 + 450 + milkdrop_count,
+            35 + 16 + 63 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
     }
@@ -4974,12 +4988,12 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 16 + 62 + 450 + milkdrop_count,
+            35 + 16 + 63 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
         assert_eq!(
             manifest["counts"]["total"].as_u64(),
-            Some(563),
+            Some(564),
             "manifest total"
         );
     }

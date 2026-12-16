@@ -137,10 +137,10 @@ Every one of these pins the current module counts; run them one by one
 | `audio_features_match_js_meta` | `shader/modules/mod.rs` | add your module to the `match` with its feature list |
 | `all_shader_modules_parse_and_validate_with_naga` | `shader/modules/mod.rs` | must pass — your WGSL is validated here |
 | `preview_with_output_matches_js_meta`, `modules_register_unique_names` | `shader/modules/mod.rs` | extend the expectations |
-| `registered_module_count_matches_the_parity_baseline`, `module_registry_matches_the_legacy_manifest` | `crates/modv-app/src/module_registry.rs` | bucket count + hardcoded totals (`35 + 16 + 56 + 450`) and `Some(557)` |
-| parity manifest | `tests/fixtures/module-parity.json` | `counts.shader` 35→36, `counts.total` 557→558, append the name to the `shader` array |
-| notices guards | `crates/modv-app/tests/notices.rs` | totals `557`→`558` (Point10-specific `56`s stay) |
-| catalogue counts | `crates/modv-app/src/module_docs.rs` | published total (currently 462 = 557 − 95 dropped ISF transitions) |
+| `registered_module_count_matches_the_parity_baseline`, `module_registry_matches_the_legacy_manifest` | `crates/modv-app/src/module_registry.rs` | bucket count + hardcoded totals (`35 + 16 + 63 + 450`) and `Some(564)` |
+| parity manifest | `tests/fixtures/module-parity.json` | `counts.shader` 35→36, `counts.total` 564→565, append the name to the `shader` array |
+| notices guards | `crates/modv-app/tests/notices.rs` | totals `564`→`565` (Point10-specific `63`s stay) |
+| catalogue counts | `crates/modv-app/src/module_docs.rs` | published total (currently 469 = 564 − 95 dropped ISF transitions) |
 
 Then regenerate the module catalogue docs (`make pages-data` →
 `docs/modules/modules.json` + `previews.json`).
@@ -182,10 +182,10 @@ Use when the module needs the full `AudioBridge`
    `render_with_input` special-case as well (Glyph Rain is the reference).
 6. Update the same count guards as Path A, plus the Point10-specific ones:
    `registry_has_the_port_order_scenes` (per-index name assertions — append a
-   new index), `point10_definitions_match_the_wrapper_modules`, the `56`s in
+   new index), `point10_definitions_match_the_wrapper_modules`, the `63`s in
    `crates/modv-app/tests/notices.rs`, `crates/modv-ui/src/model.rs`
-   (`checked.len(), 56`), and the per-scene RED-contract fixtures under
-   `point10/scenes/*red_contract*.rs`.
+   (`checked.len(), 63`), the `PLANE9_SCENE_NAMES` tail assertions, and the
+   per-scene RED-contract fixtures under `point10/scenes/*red_contract*.rs`.
 
 Note: "Point10 scene" here means the *scene roster* (performance Scenes), not
 the `Point10 <Name>` shader effects — those are Path A modules named with a

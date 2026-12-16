@@ -10,7 +10,9 @@
 //! | `_rand3(float)` | `p9_rand3` | Boxy |
 //! | `_palette(t, brightness, contrast, a, b)` | `p9_palette` | Boxy, ColorCube |
 //! | `_shade(...)` | `p9_shade` | Boxy, ColorCube (via `p9_light_directional`) |
-//! | `_lightDirectional(...)` | `p9_light_directional` | Boxy, ColorCube |
+//! | `_lightDirectional(...)` | `p9_light_directional` | Boxy, ColorCube, ReliefTunnel |
+//! | `_lightPoint(...)` | `p9_light_point` | ReliefTunnel |
+//! | `_perturbNormalTexture(...)` | `p9_perturb_normal_texture` | ReliefTunnel |
 //! | `_fresnelRoughness(...)` | `p9_fresnel_roughness` | Boxy |
 //! | `_texturePanoramicLod(tex, v, lod)` | `p9_texture_panoramic_lod` | Boxy |
 //! | `_ridgedmffast(p, octaves)` | `p9_ridgedmf_fast` | Spiky |
@@ -166,6 +168,58 @@ fn p9_light_directional(
   return max(lighting, vec3<f32>(0.0));
 }
 
+// vec3 _lightPoint(diffuseAlbedo, specularAlbedo, normal, roughness,
+//                  lightColor, viewDir, posWS, lightPos, lightRadius)
+fn p9_light_point(
+  diffuse_albedo: vec3<f32>,
+  specular_albedo: vec3<f32>,
+  normal: vec3<f32>,
+  roughness: f32,
+  light_color: vec3<f32>,
+  view_dir: vec3<f32>,
+  pos_ws: vec3<f32>,
+  light_pos: vec3<f32>,
+  light_radius: f32,
+) -> vec3<f32> {
+  let pixel_to_light = light_pos - pos_ws;
+  let light_dist = length(pixel_to_light);
+  let light_dir = pixel_to_light / light_dist;
+  let attenuation = pow(p9_saturate(1.0 - pow(light_dist / light_radius, 4.0)), 2.0)
+    / ((light_dist * light_dist) + 1.0);
+  return p9_light_directional(
+    diffuse_albedo,
+    specular_albedo,
+    normal,
+    roughness,
+    light_color,
+    light_dir,
+    view_dir,
+  ) * attenuation;
+}
+
+// vec3 _perturbNormalTexture(vec2 tex, vec3 viewPos, vec3 surfaceNormal,
+//                            vec3 textureNormal, float normalScale)
+fn p9_perturb_normal_texture(
+  tex: vec2<f32>,
+  view_pos: vec3<f32>,
+  surface_normal: vec3<f32>,
+  texture_normal: vec3<f32>,
+  normal_scale: f32,
+) -> vec3<f32> {
+  let q0 = dpdx(view_pos);
+  let q1 = dpdy(view_pos);
+  let st0 = dpdx(tex);
+  let st1 = dpdy(tex);
+  let s = normalize(q0 * st1.y - q1 * st0.y);
+  let t = normalize(-q0 * st1.x + q1 * st0.x);
+  let scaled = vec3<f32>(
+    texture_normal.x * normal_scale,
+    texture_normal.y * normal_scale,
+    texture_normal.z,
+  );
+  return normalize(mat3x3<f32>(s, t, surface_normal) * scaled);
+}
+
 // float _ridgedmffast(vec3 p, float octaves) — `P9Glsl.js:105-121`, verbatim.
 // The lacunarity/gain/offset constants are the vendor's.
 fn p9_ridgedmf_fast(p: vec3<f32>, octaves: u32) -> f32 {
@@ -226,6 +280,9 @@ mod tests {
                var c = p9_light_directional(albedo, tint, n, 0.4, vec3<f32>(10.0), vec3<f32>(0.0, 0.0, -1.0), n);\n\
                c = c + p9_texture_panoramic_lod(pano, pano_sampler, n, p9_mod(p.x, 20.0)).rgb;\n\
                c = c + p9_fresnel_roughness(tint, 0.4, n, n) * albedo;\n\
+               c = c + p9_light_point(albedo, tint, n, 0.4, vec3<f32>(10.0), n, p, vec3<f32>(0.0, 0.0, -1.0), 5.0);\n\
+               let perturbed = p9_perturb_normal_texture(position.xy * 0.001, p, n, vec3<f32>(0.0, 0.0, 1.0), 1.0);\n\
+               c = c + perturbed * 0.01;\n\
                return vec4<f32>(p9_saturate3(c), 1.0);\n\
              }}\n"
         )
