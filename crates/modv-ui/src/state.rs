@@ -1851,6 +1851,17 @@ impl GalleryCategory {
             _ => module_category == self.key(),
         }
     }
+
+    /// Whether a module filed under any of `module_categories` (from
+    /// [`ModuleMetaView::gallery_categories`]) belongs to this section.
+    /// Hybrids filed under several sections (Ponder Orb is both `effects`
+    /// and `3d-scenes`) match each of them.
+    pub fn matches_any(self, module_categories: &[&str]) -> bool {
+        match self {
+            Self::All => true,
+            _ => module_categories.iter().any(|c| self.matches(c)),
+        }
+    }
 }
 
 /// The Gallery's visible modules for a category and search text.
@@ -1872,7 +1883,7 @@ pub fn filter_gallery_modules<'a>(
         .collect();
     registered
         .iter()
-        .filter(|module| category.matches(module.gallery_category()))
+        .filter(|module| category.matches_any(&module.gallery_categories()))
         .filter(|module| {
             if terms.is_empty() {
                 return true;
@@ -2249,6 +2260,40 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(explicit.gallery_category(), "3d-scenes");
+    }
+
+    #[test]
+    fn a_hybrid_module_matches_every_section_it_is_filed_under() {
+        // Ponder Orb: a 3D-scene generator (its primary section) that also
+        // consumes the inherited canvas, so the registry files it under
+        // `effects` too. The Gallery must surface it in both sections and
+        // in neither of the others.
+        let ponder = crate::ModuleMetaView {
+            name: "Ponder Orb".to_string(),
+            module_type: "isf".to_string(),
+            category: "3d-scenes".to_string(),
+            gallery_categories: vec!["3d-scenes".to_string(), "effects".to_string()],
+            ..Default::default()
+        };
+        assert_eq!(ponder.gallery_category(), "3d-scenes");
+        assert_eq!(ponder.gallery_categories(), vec!["3d-scenes", "effects"]);
+
+        let registered = vec![ponder];
+        let names_in = |category: GalleryCategory| {
+            filter_gallery_modules(&registered, category, "")
+                .iter()
+                .map(|m| m.name.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names_in(GalleryCategory::All), vec!["Ponder Orb"]);
+        assert_eq!(names_in(GalleryCategory::Effects), vec!["Ponder Orb"]);
+        assert_eq!(names_in(GalleryCategory::ThreeDScenes), vec!["Ponder Orb"]);
+        assert!(names_in(GalleryCategory::TwoDScenes).is_empty());
+
+        // A hybrid's default tags carry both baselines.
+        let tags = registered[0].default_tags();
+        assert!(tags.iter().any(|t| t == "scene"), "{tags:?}");
+        assert!(tags.iter().any(|t| t == "effect"), "{tags:?}");
     }
 
     #[test]

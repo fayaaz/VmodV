@@ -25,6 +25,7 @@ fn harness_with_tags(tags: Vec<String>) -> Harness<'static, UiState> {
             module_type: "isf".to_string(),
             kind: String::new(),
             category: "3d-scenes".to_string(),
+            gallery_categories: Vec::new(),
             author: "mojovideotech".to_string(),
             version: "1.0".to_string(),
             description: "A boxy ISF tunnel".to_string(),

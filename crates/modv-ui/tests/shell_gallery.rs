@@ -50,6 +50,7 @@ fn gallery_meta(name: &str, module_type: &str) -> ModuleMetaView {
         } else {
             "effects".to_string()
         },
+        gallery_categories: Vec::new(),
         author: "modV".to_string(),
         version: "1.0".to_string(),
         description: String::new(),

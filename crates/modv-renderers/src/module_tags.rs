@@ -178,6 +178,30 @@ pub fn isf_gallery_category(
     }
 }
 
+/// Every Gallery section an ISF module belongs to, primary section first.
+///
+/// [`isf_gallery_category`] picks the single primary section (a declared
+/// `MODV_CATEGORY` wins), but consumption is observable behaviour too: a
+/// filter or transition filed under a scene section because its header
+/// declares one (Ponder Orb is a raymarched generator that also projects
+/// the inherited Group canvas through its orb) belongs to `effects` as
+/// well, because dragging it onto a Group behaves as an effect there.
+/// Undeclared filters keep the single `effects` section.
+pub fn isf_gallery_categories(
+    name: &str,
+    filter_type: &str,
+    header_tags: &[String],
+    fragment_source: &str,
+    declared: Option<&str>,
+) -> Vec<&'static str> {
+    let primary = isf_gallery_category(name, filter_type, header_tags, fragment_source, declared);
+    let mut categories = vec![primary];
+    if matches!(filter_type, "filter" | "transition") && primary != GALLERY_EFFECTS {
+        categories.push(GALLERY_EFFECTS);
+    }
+    categories
+}
+
 fn is_3d_isf_generator(name: &str, header_tags: &[String], fragment_source: &str) -> bool {
     if TWO_D_ISF_GENERATORS.contains(&name) {
         return false;
@@ -229,17 +253,44 @@ pub fn module_tags(
     category: Option<&str>,
     header_tags: &[String],
 ) -> Vec<String> {
+    match category {
+        Some(category) => module_tags_for_categories(name, kind, &[category], header_tags),
+        None => module_tags_for_categories(name, kind, &[], header_tags),
+    }
+}
+
+/// [`module_tags`] for a module filed under several Gallery sections: it
+/// carries every section's baseline tag (`scene` and/or `effect`), in
+/// section order, so Gallery search finds a hybrid module (a scene-declared
+/// filter such as Ponder Orb) under either filing.
+pub fn module_tags_for_categories(
+    name: &str,
+    kind: &str,
+    categories: &[&str],
+    header_tags: &[String],
+) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
 
-    let baseline = match category {
-        Some("effects") => "effect",
-        Some("2d-scenes" | "3d-scenes") => "scene",
-        _ => match kind {
+    let mut baselines: Vec<&str> = Vec::new();
+    for category in categories {
+        let baseline = match *category {
+            "effects" => "effect",
+            "2d-scenes" | "3d-scenes" => "scene",
+            _ => continue,
+        };
+        if !baselines.contains(&baseline) {
+            baselines.push(baseline);
+        }
+    }
+    if baselines.is_empty() {
+        baselines.push(match kind {
             "2d" | "point10" | "milkdrop" => "scene",
             _ => "effect",
-        },
-    };
-    tags.push(baseline.to_string());
+        });
+    }
+    for baseline in baselines {
+        tags.push(baseline.to_string());
+    }
     if !kind.is_empty() {
         tags.push(kind.to_string());
     }
@@ -401,6 +452,42 @@ mod tests {
             isf_gallery_category("Warp", "filter", &[], "", Some(GALLERY_EFFECTS)),
             GALLERY_EFFECTS
         );
+    }
+
+    #[test]
+    fn isf_scene_declared_filter_is_both_effect_and_scene_section() {
+        // Ponder Orb: a raymarched 3D generator (declared `3D Scenes`) that
+        // also consumes the inherited canvas, so it behaves as an effect
+        // when stacked in a Group. Both filings must survive.
+        assert_eq!(
+            isf_gallery_categories(
+                "Ponder Orb",
+                "filter",
+                &["generator".to_string(), "raymarch".to_string()],
+                "",
+                Some(GALLERY_THREE_D),
+            ),
+            vec![GALLERY_THREE_D, GALLERY_EFFECTS]
+        );
+        // An undeclared filter is only an effect; an undeclared generator
+        // only its scene section.
+        assert_eq!(
+            isf_gallery_categories("Warp", "filter", &[], "", None),
+            vec![GALLERY_EFFECTS]
+        );
+        assert_eq!(
+            isf_gallery_categories("Tunnel", "generator", &["raymarch".to_string()], "", None),
+            vec![GALLERY_THREE_D]
+        );
+        // And the hybrid carries both baseline tags.
+        let tags = module_tags_for_categories(
+            "Ponder Orb",
+            "isf",
+            &[GALLERY_THREE_D, GALLERY_EFFECTS],
+            &[],
+        );
+        assert!(tags.iter().any(|tag| tag == "scene"), "{tags:?}");
+        assert!(tags.iter().any(|tag| tag == "effect"), "{tags:?}");
     }
 
     #[test]

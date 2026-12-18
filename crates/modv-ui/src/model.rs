@@ -2557,6 +2557,11 @@ pub struct ModuleMetaView {
     /// out from the Point10-authored scenes here.
     pub kind: String,
     pub category: String,
+    /// Every Gallery section this module belongs to (`galleryCategories`
+    /// from the registry meta), primary first. Empty means "just
+    /// [`Self::category`]" for views built without registry meta. A hybrid
+    /// such as Ponder Orb lists both its scene section and `effects`.
+    pub gallery_categories: Vec<String>,
     pub author: String,
     pub version: String,
     pub description: String,
@@ -2806,11 +2811,23 @@ impl ModuleMetaView {
             .and_then(Value::as_str)
             .map(str::to_string)
             .unwrap_or_else(|| get("category"));
+        let gallery_categories = meta
+            .get("galleryCategories")
+            .and_then(Value::as_array)
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut view = Self {
             name: name.to_string(),
             module_type: get("type"),
             kind: kind.to_string(),
             category,
+            gallery_categories,
             author: get("author"),
             version: get("version"),
             description: get("description"),
@@ -2837,17 +2854,42 @@ impl ModuleMetaView {
         }
     }
 
+    /// Every Gallery section this module belongs to, primary first: the
+    /// registry's `galleryCategories` when present, else just
+    /// [`Self::gallery_category`].
+    pub fn gallery_categories(&self) -> Vec<&str> {
+        if self.gallery_categories.is_empty() {
+            vec![self.gallery_category()]
+        } else {
+            self.gallery_categories.iter().map(String::as_str).collect()
+        }
+    }
+
     /// The default tags for a module that has none registered: the Gallery
-    /// section (`effect`/`scene`) plus the authoritative renderer kind.
+    /// section (`effect`/`scene`, both for hybrids filed under several
+    /// sections) plus the authoritative renderer kind.
     pub fn default_tags(&self) -> Vec<String> {
-        let mut tags = vec![
-            if self.gallery_category() == "effects" {
-                "effect"
-            } else {
-                "scene"
+        let mut tags: Vec<String> = Vec::new();
+        for category in self.gallery_categories() {
+            let baseline = match category {
+                "effects" => "effect",
+                "2d-scenes" | "3d-scenes" => "scene",
+                _ => continue,
+            };
+            if !tags.iter().any(|tag| tag == baseline) {
+                tags.push(baseline.to_string());
             }
-            .to_string(),
-        ];
+        }
+        if tags.is_empty() {
+            tags.push(
+                if self.gallery_category() == "effects" {
+                    "effect"
+                } else {
+                    "scene"
+                }
+                .to_string(),
+            );
+        }
         if !self.kind.is_empty() && !tags.iter().any(|tag| tag.eq_ignore_ascii_case(&self.kind)) {
             tags.push(self.kind.clone());
         }

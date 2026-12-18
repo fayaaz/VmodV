@@ -38,6 +38,7 @@ fn module_meta() -> ModuleMetaView {
         module_type: "shader".to_string(),
         kind: "shader".to_string(),
         category: "effects".to_string(),
+        gallery_categories: Vec::new(),
         author: "modV".to_string(),
         version: "1.0".to_string(),
         description: String::new(),

@@ -1734,6 +1734,10 @@ impl ModuleRegistry {
             "galleryCategory".to_string(),
             json!(self.gallery_category(name)?),
         );
+        meta.insert(
+            "galleryCategories".to_string(),
+            json!(self.gallery_categories(name)?),
+        );
         Some(meta)
     }
 
@@ -1783,6 +1787,28 @@ impl ModuleRegistry {
         })
     }
 
+    /// Every Gallery section a registered module belongs to, primary
+    /// ([`Self::gallery_category`]) first. Most modules live in exactly one
+    /// section; an ISF filter/transition filed under a declared scene
+    /// section (Ponder Orb) is also an effect, because it consumes the
+    /// incoming canvas — see
+    /// [`modv_renderers::module_tags::isf_gallery_categories`].
+    pub fn gallery_categories(&self, name: &str) -> Option<Vec<&'static str>> {
+        Some(match self.kind(name)? {
+            ModuleKind::Isf => {
+                let definition = self.isf_definition(name)?;
+                modv_renderers::module_tags::isf_gallery_categories(
+                    name,
+                    definition.document.filter_type(),
+                    &definition.meta.tags,
+                    &definition.document.fragment_source,
+                    definition.meta.category.as_deref(),
+                )
+            }
+            _ => vec![self.gallery_category(name)?],
+        })
+    }
+
     /// The descriptive tags the Gallery and the module info window show for a
     /// registered module.
     ///
@@ -1791,15 +1817,15 @@ impl ModuleRegistry {
     /// and any curated extras from [`modv_renderers::module_tags`].
     pub fn descriptive_tags(&self, name: &str) -> Option<Vec<String>> {
         let kind = self.kind(name)?;
-        let category = self.gallery_category(name)?;
+        let categories = self.gallery_categories(name)?;
         let header_tags: Vec<String> = match kind {
             ModuleKind::Isf => self.isf_definition(name)?.meta.tags.clone(),
             _ => Vec::new(),
         };
-        Some(modv_renderers::module_tags::module_tags(
+        Some(modv_renderers::module_tags::module_tags_for_categories(
             name,
             kind.as_str(),
-            Some(category),
+            &categories,
             &header_tags,
         ))
     }
@@ -3341,27 +3367,59 @@ mod tests {
         let registry = ModuleRegistry::build(Some(&corpus));
         for definition in registry.isf_definitions() {
             let name = &definition.name;
-            let category = registry.gallery_category(name).expect("category");
+            // A module can belong to several Gallery sections (`galleryCategories`):
+            // consumption decides the `effects` membership, generation the
+            // scene membership, so a scene-declared filter (Ponder Orb, a
+            // raymarched generator that also projects the inherited canvas)
+            // is filed under both.
+            let meta = registry.meta_fields(name).expect("meta");
+            let categories: Vec<&str> = meta
+                .get("galleryCategories")
+                .and_then(Value::as_array)
+                .map(|values| values.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            assert!(
+                !categories.is_empty(),
+                "{name} carries no galleryCategories"
+            );
+            assert_eq!(
+                meta["galleryCategory"].as_str(),
+                Some(categories[0]),
+                "{name}: galleryCategory must stay the primary section"
+            );
             match definition.document.filter_type() {
-                "filter" | "transition" => assert_eq!(
-                    category, "effects",
-                    "{name} consumes an image input and must stay an effect"
+                "filter" | "transition" => assert!(
+                    categories.contains(&"effects"),
+                    "{name} consumes an image input and must be an effect: {categories:?}"
                 ),
                 _ => assert!(
-                    matches!(category, "2d-scenes" | "3d-scenes"),
-                    "{name} is a generator but was filed as {category}"
+                    categories.contains(&"2d-scenes") || categories.contains(&"3d-scenes"),
+                    "{name} is a generator but was filed as {categories:?}"
                 ),
             }
+            if name == "Ponder Orb" {
+                assert!(
+                    categories.contains(&"effects") && categories.contains(&"3d-scenes"),
+                    "Ponder Orb is both an effect (it projects the inherited \
+                     canvas) and a 3D scene (a raymarched generator): {categories:?}"
+                );
+            }
             let tags = registry.descriptive_tags(name).expect("tags");
-            let baseline = if category == "effects" {
-                "effect"
-            } else {
-                "scene"
-            };
-            assert!(
-                tags.iter().any(|tag| tag == baseline),
-                "{name} ({category}) is missing the {baseline} baseline: {tags:?}"
-            );
+            if categories.contains(&"effects") {
+                assert!(
+                    tags.iter().any(|tag| tag == "effect"),
+                    "{name} ({categories:?}) is missing the effect baseline: {tags:?}"
+                );
+            }
+            if categories
+                .iter()
+                .any(|c| *c == "2d-scenes" || *c == "3d-scenes")
+            {
+                assert!(
+                    tags.iter().any(|tag| tag == "scene"),
+                    "{name} ({categories:?}) is missing the scene baseline: {tags:?}"
+                );
+            }
         }
     }
 
