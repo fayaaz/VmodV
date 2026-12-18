@@ -1,5 +1,5 @@
 /*{
-  "DESCRIPTION": "A scrying orb of nebula and starlight over a strange glowing landscape, ringed by drifting alien glyphs and script. The glass is an analytic sphere with animated thin-film iridescence, an adjustable index of refraction, and a reflection of the ground in its lower shell. Inside: a churning spiral-armed nebula whose regions burn through a shifting magenta/violet/rose/amber palette with electric cyan wisps, dark absorbing dust lanes, and two layers of tiny 4-pointed stars — with sliders for animation speed, domain warp and turbulence. A fringe of writhing tentacle fingers waves along the orb's rim, magical smoke boils off it, wispy ribbons orbit it, and sixteen alien glyphs drift around it on a spherical orbit, built from ring, spine, track, radial and script families with procedurally generated lettering. Fine atmospheric dust hangs in the air. The terrain carries glowing carved spirals, emissive veins, and its own relief / detail / colour controls. The camera orbits on a slider, and hue rotates independently for orb, ground, effects and the whole frame.",
+  "DESCRIPTION": "A scrying orb of nebula and starlight over a strange glowing landscape, ringed by drifting alien glyphs and script. The glass is an analytic sphere with animated thin-film iridescence, an adjustable index of refraction, and a reflection of the ground in its lower shell. Inside: a churning spiral-armed nebula whose regions burn through a shifting magenta/violet/rose/amber palette with electric cyan wisps, dark absorbing dust lanes, and two layers of tiny 4-pointed stars — with sliders for animation speed, domain warp and turbulence. The inherited canvas (or any texture assigned to inputImage) is projected through the orb like Caustic Observatory's bowl lens and added over the nebula, so the orb's own light remains visible underneath the projection; Inherit scales it. A fringe of writhing tentacle fingers waves along the orb's rim, magical smoke boils off it, wispy ribbons orbit it, and sixteen alien glyphs drift around it on a spherical orbit, built from ring, spine, track, radial and script families with procedurally generated lettering. Fine atmospheric dust hangs in the air. The terrain carries glowing carved spirals, emissive veins, and its own relief / detail / colour controls. The camera orbits on a slider, and Lens zooms into the orb about its focus point (1.0 is the authored framing, 2.0 doubles the orb's screen size) by scaling the camera focal length rather than dollying the eye, so the framing never pushes into the glass. Hue rotates independently for orb, ground, effects and the whole frame.",
   "CREDIT": "CC0",
   "CATEGORIES": [
     "generator",
@@ -8,6 +8,10 @@
     "scifi"
   ],
   "INPUTS": [
+    {
+      "NAME": "inputImage",
+      "TYPE": "image"
+    },
     {
       "NAME": "uNebula",
       "TYPE": "float",
@@ -63,6 +67,13 @@
       "DEFAULT": 0.15,
       "MIN": -2.0,
       "MAX": 2.0
+    },
+    {
+      "NAME": "uLens",
+      "TYPE": "float",
+      "DEFAULT": 1.0,
+      "MIN": 0.25,
+      "MAX": 4.0
     },
     {
       "NAME": "uDark",
@@ -143,6 +154,13 @@
     },
     {
       "NAME": "uReflect",
+      "TYPE": "float",
+      "DEFAULT": 1.0,
+      "MIN": 0.0,
+      "MAX": 2.5
+    },
+    {
+      "NAME": "uInherit",
       "TYPE": "float",
       "DEFAULT": 1.0,
       "MIN": 0.0,
@@ -319,6 +337,37 @@ vec3 contrastify(vec3 c, float k){
     vec3 o = max(piv + (c - piv) * k, vec3(0.0));
     // a touch of S-curve so the midtones separate too
     return mix(o, o * o * (3.0 - 2.0 * min(o, vec3(1.0))), clamp(k - 1.0, 0.0, 1.0) * 0.35);
+}
+
+// ---- inherited sample projected through the orb -------------------
+// The same viewer-facing lens as Caustic Observatory's glass bowl: the
+// front-hemisphere normal projected on the camera's right/up axes is the
+// lens coordinate, so the sample stays upright and readable while the
+// camera orbits. Radial magnification compresses the rim and a small
+// per-channel fringe (the Caustic constant at unit dispersion) makes the
+// image read as seen through glass. `cover` keeps the sample's aspect: a
+// wide image fills the disc vertically and crops its long axis.
+vec2 orbLensUv(vec2 q, float aspect){
+    if (aspect >= 1.0){
+        return vec2(0.5 + q.x / (2.0 * aspect), 0.5 - q.y * 0.5);
+    }
+    return vec2(0.5 + q.x * 0.5, 0.5 - q.y * aspect * 0.5);
+}
+
+vec4 orbLensImage(vec3 n, vec3 rt, vec3 up){
+    vec2 imgSize = IMG_SIZE(inputImage);
+    float aspect = max(imgSize.x, 1.0) / max(imgSize.y, 1.0);
+    vec2 q = vec2(dot(n, rt), dot(n, up));
+    float r = min(length(q), 1.0);
+    float magnify = 1.0 + 0.28 * r * r;
+    float fringe = 0.012 * r * r;
+    vec4 red = IMG_NORM_PIXEL(inputImage,
+        clamp(orbLensUv(q * (magnify + fringe), aspect), vec2(0.0), vec2(1.0)));
+    vec4 green = IMG_NORM_PIXEL(inputImage,
+        clamp(orbLensUv(q * magnify, aspect), vec2(0.0), vec2(1.0)));
+    vec4 blue = IMG_NORM_PIXEL(inputImage,
+        clamp(orbLensUv(q * (magnify - fringe), aspect), vec2(0.0), vec2(1.0)));
+    return vec4(red.r, green.g, blue.b, green.a);
 }
 
 // nebula palette: violet -> magenta -> rose -> amber, with cool
@@ -681,7 +730,7 @@ float tentacleFringe(float ang, float rimD, float t){
 }
 
 // fine dust hanging in the air, lit by the orb
-vec3 atmosDust(vec3 ro, vec3 rt, vec3 up, vec3 fw, vec2 uv, float tSolid){
+vec3 atmosDust(vec3 ro, vec3 rt, vec3 up, vec3 fw, vec2 uv, float tSolid, float focal){
     vec3 acc = vec3(0.0);
     for (int i = 0; i < 20; i++){
         float fi = float(i);
@@ -697,7 +746,7 @@ vec3 atmosDust(vec3 ro, vec3 rt, vec3 up, vec3 fw, vec2 uv, float tSolid){
         vec3 v = P - ro;
         float z = dot(v, fw);
         if (z > 0.3 && z < tSolid){
-            vec2 sp = vec2(dot(v, rt), dot(v, up)) * (1.70 / z);
+            vec2 sp = vec2(dot(v, rt), dot(v, up)) * (focal / z);
             float dd = length(uv - sp);
             float sz = 0.0016 + 0.0018 * h3;
             float tw = 0.35 + 0.65 * (0.5 + 0.5 * sin(TIME * 0.9 + h1 * TAU * 4.0));
@@ -711,7 +760,7 @@ vec3 atmosDust(vec3 ro, vec3 rt, vec3 up, vec3 fw, vec2 uv, float tSolid){
 // Glyphs and motes are drawn as PROJECTED SPRITES, not sampled from
 // a 3D field — depth-sampling small features renders them as
 // rectangular slabs or smeared blobs.
-vec3 floatingSymbols(vec3 ro, vec3 rt, vec3 up, vec3 fw, vec2 uv, float tSolid){
+vec3 floatingSymbols(vec3 ro, vec3 rt, vec3 up, vec3 fw, vec2 uv, float tSolid, float focal){
     vec3 acc = vec3(0.0);
     for (int i = 0; i < 26; i++){
         float fi = float(i);
@@ -727,7 +776,7 @@ vec3 floatingSymbols(vec3 ro, vec3 rt, vec3 up, vec3 fw, vec2 uv, float tSolid){
         vec3 v = P - ro;
         float z = dot(v, fw);
         if (z > 0.2 && z < tSolid){
-            vec2 sp = vec2(dot(v, rt), dot(v, up)) * (1.70 / z);
+            vec2 sp = vec2(dot(v, rt), dot(v, up)) * (focal / z);
             vec2 g = (uv - sp) * (z * 0.85) * 14.0;
             g = rot(sin(TIME * 0.4 + hs * TAU) * 0.25) * g;    // slow tilt
             // unique id per instance — quantising to a handful of ids
@@ -743,7 +792,7 @@ vec3 floatingSymbols(vec3 ro, vec3 rt, vec3 up, vec3 fw, vec2 uv, float tSolid){
     return acc;
 }
 
-vec3 airMotes(vec3 ro, vec3 rt, vec3 up, vec3 fw, vec2 uv, float tSolid){
+vec3 airMotes(vec3 ro, vec3 rt, vec3 up, vec3 fw, vec2 uv, float tSolid, float focal){
     vec3 acc = vec3(0.0);
     for (int i = 0; i < 26; i++){
         float fi = float(i);
@@ -759,7 +808,7 @@ vec3 airMotes(vec3 ro, vec3 rt, vec3 up, vec3 fw, vec2 uv, float tSolid){
         vec3 v = P - ro;
         float z = dot(v, fw);
         if (z > 0.2 && z < tSolid){
-            vec2 sp = vec2(dot(v, rt), dot(v, up)) * (1.70 / z);
+            vec2 sp = vec2(dot(v, rt), dot(v, up)) * (focal / z);
             float d = length(uv - sp);
             float sz = 0.0035 + 0.0035 * h3;
             float tw = 0.25 + 0.75 * (0.5 + 0.5 * sin(TIME * 2.0 + h1 * TAU * 5.0));
@@ -773,7 +822,12 @@ vec3 airMotes(vec3 ro, vec3 rt, vec3 up, vec3 fw, vec2 uv, float tSolid){
 
 void main(){
     vec2 res = RENDERSIZE.xy;
-    vec2 fragCoord = gl_FragCoord.xy;
+    // Declaring inputImage makes this a textured shader, so the translator
+    // keeps the wgpu top-left fragcoord origin instead of the legacy
+    // bottom-left generator origin this scene was authored in. Flip back
+    // so the orb, ground and sky stay upright; the lens sample above uses
+    // camera right/up directly and is unaffected.
+    vec2 fragCoord = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y);
     vec2 uv = (fragCoord - 0.5 * res) / res.y;
 
     // ---- camera: orbits the orb at uOrbit turns-ish per minute ----
@@ -783,7 +837,15 @@ void main(){
     vec3 fw = normalize(ta - ro);
     vec3 rt = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
     vec3 up = cross(fw, rt);
-    vec3 rd = normalize(uv.x * rt + uv.y * up + 1.70 * fw);
+    // Lens: scale the focal length about the look-at focus point instead
+    // of dollying the eye toward it (the Caustic Observatory approach), so
+    // zooming never pushes the camera into the glass or the ground. 1.0 is
+    // the authored framing; 2.0 doubles the orb's screen size. A missing
+    // or non-positive value is identity. The sprite layers below project
+    // with the same focal, so glyphs and motes stay registered when zoomed.
+    float lens = uLens > 0.0 ? clamp(uLens, 0.25, 4.0) : 1.0;
+    float focal = 1.70 * lens;
+    vec3 rd = normalize(uv.x * rt + uv.y * up + focal * fw);
 
     // ---- background: near-black room, barely lit by the orb ----
     float bgr = length(uv * vec2(1.0, 1.15) - vec2(0.0, 0.05));
@@ -916,6 +978,15 @@ void main(){
         vec3 inner = nebula(p, rr, 0.02, exitT, 1.0);
 
         col = contrastify(inner, max(uContrast, 0.0));
+
+        // The inherited sample is projected through the glass additively:
+        // it is added over the nebula (premultiplied, so a transparent
+        // canvas adds nothing) rather than composited source-over as in
+        // Caustic Observatory, keeping every effect inside the orb visible
+        // underneath it. The shell terms below still draw over the top.
+        vec4 inherited = orbLensImage(n, rt, up);
+        col += inherited.rgb * uInherit;
+
         col *= mix(vec3(1.0), vec3(0.72, 0.55, 0.95), fres * 0.8);
         col += vec3(0.30, 0.10, 0.45) * fres * 0.55;
 
@@ -1009,7 +1080,7 @@ void main(){
     }
 
     // ---- floating sigils and drifting motes ----------------------
-    col += hueShift(floatingSymbols(ro, rt, up, fw, uv, tSolid), uHueFx) * uSymbols;
+    col += hueShift(floatingSymbols(ro, rt, up, fw, uv, tSolid, focal), uHueFx) * uSymbols;
 
     // low mist creeping over the ground
     {
@@ -1025,8 +1096,8 @@ void main(){
         }
     }
 
-    col += hueShift(airMotes(ro, rt, up, fw, uv, tSolid), uHueFx) * uMotes;
-    col += hueShift(atmosDust(ro, rt, up, fw, uv, tSolid), uHueFx) * uAtmos;
+    col += hueShift(airMotes(ro, rt, up, fw, uv, tSolid, focal), uHueFx) * uMotes;
+    col += hueShift(atmosDust(ro, rt, up, fw, uv, tSolid, focal), uHueFx) * uAtmos;
 
     // ---- finish ----
     col = hueShift(col, uHue);

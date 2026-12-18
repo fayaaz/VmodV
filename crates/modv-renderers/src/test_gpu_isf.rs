@@ -765,4 +765,267 @@ mod pixel_behaviour {
         };
         assert_uniform_pixels(&pixels, [3.0, 0.0, 0.0, 1.0], "reserved-word control flow");
     }
+
+    /// Render the vendored Ponder Orb with one solid `inputImage` colour at a
+    /// size where the orb covers a usable disc of pixels.
+    fn draw_ponder_orb(input_rgba: [u8; 4], lens: f64) -> Option<Vec<f32>> {
+        const PONDER_SIZE: u32 = 48;
+        let (device, queue) = crate::test_gpu::gpu()?;
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources/isf/Ponder Orb.fs");
+        let source = std::fs::read_to_string(&path).expect("Ponder Orb corpus shader reads");
+        let document = parse_isf(&source, None).expect("Ponder Orb parses");
+
+        let input_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("modV Ponder Orb inherit input"),
+            size: wgpu::Extent3d {
+                width: PONDER_SIZE,
+                height: PONDER_SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &input_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &input_rgba.repeat((PONDER_SIZE * PONDER_SIZE) as usize),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(PONDER_SIZE * 4),
+                rows_per_image: Some(PONDER_SIZE),
+            },
+            wgpu::Extent3d {
+                width: PONDER_SIZE,
+                height: PONDER_SIZE,
+                depth_or_array_layers: 1,
+            },
+        );
+        let input_view = input_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bindings = [("inputImage", &input_view)];
+
+        let mut runtime = IsfRuntime::new(device.clone(), queue.clone(), 4);
+        let mut compiled = runtime
+            .compile(&document, "Ponder Orb", TARGET_FORMAT)
+            .unwrap_or_else(|error| panic!("Ponder Orb compiles: {error:?}"));
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("modV Ponder Orb target"),
+            size: wgpu::Extent3d {
+                width: PONDER_SIZE,
+                height: PONDER_SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: TARGET_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut values = IsfValues::new();
+        values.insert("uLens".into(), IsfValue::Float(lens));
+        runtime
+            .draw(
+                &mut compiled,
+                &view,
+                [PONDER_SIZE, PONDER_SIZE],
+                FRAME,
+                &values,
+                &bindings,
+                &bindings,
+            )
+            .unwrap_or_else(|error| panic!("Ponder Orb draws: {error:?}"));
+        let bytes =
+            crate::isf::runtime::read_texture(&device, &queue, &target).expect("pixel read-back");
+        Some(
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|chunk| f32::from_le_bytes(*chunk))
+                .collect(),
+        )
+    }
+
+    /// Ponder Orb inherits the Group canvas like Caustic Observatory's bowl:
+    /// the sample is projected through the orb as a camera-facing lens card,
+    /// but additively — the nebula and glass effects stay underneath it
+    /// instead of being replaced source-over. The scene itself must stay
+    /// upright (declaring the image input switches the ISF translator from
+    /// the legacy bottom-left generator origin to the top-left textured
+    /// origin, which the shader compensates for).
+    #[test]
+    fn ponder_orb_projects_the_inherited_sample_additively() {
+        let Some(dark) = draw_ponder_orb([0, 0, 0, 255], 1.0) else {
+            eprintln!("skipping Ponder Orb inherit test: no adapter");
+            return;
+        };
+        let Some(bright) = draw_ponder_orb([255, 255, 255, 255], 1.0) else {
+            eprintln!("skipping Ponder Orb inherit test: no adapter");
+            return;
+        };
+        const SIZE: usize = 48;
+        let pixel = |frame: &[f32], x: usize, y: usize| -> [f32; 3] {
+            let i = (y * SIZE + x) * 4;
+            [frame[i], frame[i + 1], frame[i + 2]]
+        };
+        let luma = |rgb: [f32; 3]| rgb[0] + rgb[1] + rgb[2];
+        let centre = SIZE / 2;
+
+        // Mean luminance over a disc well inside the orb.
+        let disc_mean = |frame: &[f32]| -> f32 {
+            let mut sum = 0.0;
+            let mut count = 0.0;
+            for y in centre - 6..centre + 6 {
+                for x in centre - 6..centre + 6 {
+                    let dx = x as f32 - centre as f32;
+                    let dy = y as f32 - centre as f32;
+                    if dx * dx + dy * dy <= 36.0 {
+                        sum += luma(pixel(frame, x, y));
+                        count += 1.0;
+                    }
+                }
+            }
+            sum / count
+        };
+        let disc_range = |frame: &[f32]| -> f32 {
+            let mut lo = f32::MAX;
+            let mut hi = f32::MIN;
+            for y in centre - 6..centre + 6 {
+                for x in centre - 6..centre + 6 {
+                    let dx = x as f32 - centre as f32;
+                    let dy = y as f32 - centre as f32;
+                    if dx * dx + dy * dy <= 36.0 {
+                        let value = luma(pixel(frame, x, y));
+                        lo = lo.min(value);
+                        hi = hi.max(value);
+                    }
+                }
+            }
+            hi - lo
+        };
+
+        let dark_centre = disc_mean(&dark);
+        let bright_centre = disc_mean(&bright);
+        assert!(
+            bright_centre > dark_centre + 0.15,
+            "the inherited sample must add light inside the orb: \
+             dark-input centre {dark_centre}, white-input centre {bright_centre}"
+        );
+
+        // The orb's own effects survive under the projection in both frames:
+        // the nebula keeps the centre from being one flat colour.
+        assert!(
+            disc_range(&dark) > 0.09,
+            "nebula variation inside the orb without a sample: range {}",
+            disc_range(&dark)
+        );
+        assert!(
+            disc_range(&bright) > 0.09,
+            "orb effects must remain visible under the additive projection: range {}",
+            disc_range(&bright)
+        );
+
+        // The projection is confined to the orb: the corners (sky and
+        // ground, far outside the glass) are unchanged by the sample.
+        let mut corner_diff = 0.0f32;
+        for y in [0usize, 3, 6, 41, 44, 47] {
+            for x in [0usize, 3, 6, 41, 44, 47] {
+                if (9..SIZE - 9).contains(&x) {
+                    continue;
+                }
+                let d = luma(pixel(&dark, x, y));
+                let b = luma(pixel(&bright, x, y));
+                corner_diff = corner_diff.max((d - b).abs());
+            }
+        }
+        assert!(
+            corner_diff < 0.02,
+            "the inherited sample leaked outside the orb: corner diff {corner_diff}"
+        );
+
+        // Upright scene: the lit ground below the orb is brighter than the
+        // near-black sky above it. Probe the rows just inside the frame
+        // edges on the centre column — clear of the orb's rim, its contact
+        // shadow and the vignette's worst falloff.
+        let row_mean = |frame: &[f32], y: usize| -> f32 {
+            (luma(pixel(frame, centre - 4, y))
+                + luma(pixel(frame, centre, y))
+                + luma(pixel(frame, centre + 4, y)))
+                / 3.0
+        };
+        let above = row_mean(&bright, 1);
+        let below = row_mean(&bright, SIZE - 2);
+        assert!(
+            below > above + 0.05,
+            "Ponder Orb must stay upright after gaining its image input: \
+             above {above}, below {below}"
+        );
+    }
+
+    /// The `Lens` zoom scales the camera focal length about the look-at
+    /// focus point (the Caustic Observatory approach), so the orb grows in
+    /// frame without the eye dollying toward it: at lens 3 the frame
+    /// corners that were near-black sky at lens 1 land inside the orb, and
+    /// the focus point stays centred.
+    #[test]
+    fn ponder_orb_lens_zooms_into_the_focus_point() {
+        let Some(wide) = draw_ponder_orb([0, 0, 0, 255], 1.0) else {
+            eprintln!("skipping Ponder Orb lens test: no adapter");
+            return;
+        };
+        let Some(zoomed) = draw_ponder_orb([0, 0, 0, 255], 3.0) else {
+            eprintln!("skipping Ponder Orb lens test: no adapter");
+            return;
+        };
+        const SIZE: usize = 48;
+        let pixel = |frame: &[f32], x: usize, y: usize| -> [f32; 3] {
+            let i = (y * SIZE + x) * 4;
+            [frame[i], frame[i + 1], frame[i + 2]]
+        };
+        let luma = |rgb: [f32; 3]| rgb[0] + rgb[1] + rgb[2];
+        let centre = SIZE / 2;
+
+        // Mean luma of the four frame corners. At lens 1 they are sky and
+        // dark ground; zoomed to lens 3 the corner rays fall inside the
+        // orb (its angular radius exceeds the zoomed corner angle), so
+        // they must brighten substantially.
+        let corner_mean = |frame: &[f32]| -> f32 {
+            let pts = [
+                pixel(frame, 1, 1),
+                pixel(frame, SIZE - 2, 1),
+                pixel(frame, 1, SIZE - 2),
+                pixel(frame, SIZE - 2, SIZE - 2),
+            ];
+            pts.iter().map(|p| luma(*p)).sum::<f32>() / pts.len() as f32
+        };
+        let wide_corners = corner_mean(&wide);
+        let zoomed_corners = corner_mean(&zoomed);
+        assert!(
+            zoomed_corners > wide_corners + 0.3,
+            "lens 3 must bring the orb over the frame corners: \
+             lens1 corners {wide_corners}, lens3 corners {zoomed_corners}"
+        );
+
+        // The focus point stays centred: the middle pixel is inside the
+        // orb (bright nebula, far above the sky level) at both zooms.
+        let wide_centre = luma(pixel(&wide, centre, centre));
+        let zoomed_centre = luma(pixel(&zoomed, centre, centre));
+        assert!(
+            wide_centre > 0.3 && zoomed_centre > 0.3,
+            "the orb centre must stay on the focus point: \
+             lens1 centre {wide_centre}, lens3 centre {zoomed_centre}"
+        );
+    }
 }
