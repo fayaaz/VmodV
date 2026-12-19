@@ -82,8 +82,11 @@ A `standalone: true` Scene is only ever shown whole-screen:
   the Auto-mode standalone hold (`performance.standalone`) so Auto continues
   to treat it as the shared whole-screen dwell.
 - Entering a standalone Scene from any source (row cell, manual header/column
-  apply, Auto/performance advance) is always a Fade crossfade, never an instant
-  `None` cut.
+  apply, Auto/performance advance) is always a whole-scene transition and
+  never an instant `None` cut. Auto/performance entry uses a `Fade`
+  crossfade; a manual entry uses the configured picker transition (`Fade`, or
+  an allowed native/ISF shader transition). A picked `None` (or an
+  unavailable/non-transition name) falls back to `Fade` for standalone entry.
 
 ## Auto entry defers behind in-flight row fades
 

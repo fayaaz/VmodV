@@ -12,11 +12,89 @@
 
 #![cfg(unix)] // the control harness uses Unix-domain sockets
 
+use std::path::Path;
+use std::time::{Duration, Instant};
+
 mod e2e;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use e2e::VmodvHarness;
+
+fn transition_scene(id: &str, name: &str, colour: Value) -> Value {
+    let group_id = format!("{id}-group");
+    let module_id = format!("{id}-bar");
+    let mut modules = Map::new();
+    modules.insert(
+        module_id.clone(),
+        json!({
+            "$id": module_id.clone(),
+            "$moduleName": "Bar",
+            "meta": { "name": "Bar", "enabled": true },
+            "props": {
+                "thickness": 180.0,
+                "strobe": 0,
+                "rotation": 0.0,
+                "color1": colour.clone(),
+                "color2": colour,
+            },
+            "data": {},
+            "$props": {},
+        }),
+    );
+    json!({
+        "id": id,
+        "name": name,
+        "enabled": true,
+        "layers": [{
+            "groups": [{
+                "id": group_id,
+                "name": "Background",
+                "hidden": false,
+                "modules": [module_id],
+                "enabled": 1,
+                "alpha": 1,
+                "inherit": false,
+                "inheritFrom": -1,
+                "pipeline": false,
+                "clearing": true,
+                "compositeOperation": "normal",
+            }]
+        }],
+        "modules": Value::Object(modules),
+    })
+}
+
+fn load_rgba(path: &Path) -> image::RgbaImage {
+    image::open(path)
+        .unwrap_or_else(|error| panic!("decode screenshot {}: {error}", path.display()))
+        .to_rgba8()
+}
+
+fn centre_rgb(image: &image::RgbaImage) -> [u8; 3] {
+    let (width, height) = image.dimensions();
+    assert!(width > 0 && height > 0, "screenshot is non-empty");
+    let [r, g, b, _] = image.get_pixel(width / 2, height / 2).0;
+    [r, g, b]
+}
+
+fn mean_rgb_diff(a: &image::RgbaImage, b: &image::RgbaImage) -> f64 {
+    assert_eq!(
+        a.dimensions(),
+        b.dimensions(),
+        "screenshots have matching dimensions"
+    );
+    let (width, height) = a.dimensions();
+    let mut sum = 0.0_f64;
+    for (left, right) in a.pixels().zip(b.pixels()) {
+        let [lr, lg, lb, _] = left.0;
+        let [rr, rg, rb, _] = right.0;
+        sum += (lr as f64 - rr as f64).abs();
+        sum += (lg as f64 - rg as f64).abs();
+        sum += (lb as f64 - rb as f64).abs();
+    }
+    sum / (width as f64 * height as f64 * 3.0)
+}
 
 fn scene_with_groups(state: &Value) -> Value {
     state["scenes"]
@@ -319,5 +397,224 @@ fn entering_a_standalone_scene_crossfades_in_the_real_binary() {
 
     let quit = app.quit();
     assert_eq!(quit["quitting"], json!(true), "{quit}");
+    app.assert_exit(0);
+}
+
+#[test]
+fn standalone_crossfade_blends_mid_fade_and_settles_in_the_real_binary() {
+    let mut app = VmodvHarness::builder().width(320).height(180).spawn();
+    app.wait_ready();
+
+    let red = json!({ "r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0 });
+    let blue = json!({ "r": 0.0, "g": 0.0, "b": 1.0, "a": 1.0 });
+    let documents = [
+        (
+            transition_scene("e2e-transition-red", "E2E Transition Red", red),
+            "e2e-transition-red",
+        ),
+        (
+            transition_scene("e2e-transition-blue", "E2E Transition Blue", blue),
+            "e2e-transition-blue",
+        ),
+    ];
+    for (document, expected_id) in &documents {
+        let loaded = app.dispatch(
+            "scenes/loadSceneFromJson",
+            json!({ "scene": document, "apply": false, "persist": false }),
+        );
+        assert_eq!(
+            loaded["id"],
+            json!(expected_id),
+            "loadSceneFromJson returns the imported Scene: {loaded}"
+        );
+    }
+    let state = app.state();
+    let scenes = state["scenes"].as_array().expect("scenes array");
+    for (_, expected_id) in &documents {
+        assert!(
+            scenes.iter().any(|scene| scene["id"] == json!(expected_id)),
+            "state contains the loaded Scene {expected_id}: {state}"
+        );
+    }
+
+    app.dispatch(
+        "scenes/updatePerformance",
+        json!({ "config": { "allowedTransitions": ["None"], "transitionSeconds": 3 } }),
+    );
+    app.dispatch(
+        "scenes/setSceneStandalone",
+        json!({ "sceneId": "e2e-transition-blue", "standalone": true }),
+    );
+
+    app.dispatch(
+        "scenes/applyScene",
+        json!({ "sceneId": "e2e-transition-red" }),
+    );
+    std::thread::sleep(Duration::from_millis(200));
+
+    let source_path = app.temp_dir().join("crossfade-source.png");
+    let source_info = app.screenshot(&source_path, None, None);
+    let source = load_rgba(&source_path);
+    let (width, height) = source.dimensions();
+    assert_eq!(
+        source_info["width"],
+        json!(width),
+        "screenshot response matches the decoded width: {source_info}"
+    );
+    assert_eq!(
+        source_info["height"],
+        json!(height),
+        "screenshot response matches the decoded height: {source_info}"
+    );
+    let source_rgb = centre_rgb(&source);
+    eprintln!("crossfade source frame {width}x{height} centre {source_rgb:?}");
+    assert!(
+        source_rgb[0] > 200 && source_rgb[2] < 50,
+        "the applied source Scene renders a red centre: {source_rgb:?}"
+    );
+
+    let is_ghost =
+        |group: &Value| group.get("transitionGhost").and_then(Value::as_bool) == Some(true);
+
+    let applied_at = Instant::now();
+    let apply_result = app.dispatch(
+        "scenes/applySceneRow",
+        json!({ "sceneId": "e2e-transition-blue", "rowIndex": 0 }),
+    );
+    eprintln!("scenes/applySceneRow -> {apply_result}");
+
+    let start_deadline = applied_at + Duration::from_millis(500);
+    loop {
+        let state = app.state();
+        let groups = state["groups"].as_array().expect("groups array");
+        let has_ghost = groups.iter().any(|group| {
+            is_ghost(group)
+                && group.get("sceneId").and_then(Value::as_str) == Some("e2e-transition-red")
+        });
+        let fading_in = groups.iter().any(|group| {
+            !is_ghost(group)
+                && group.get("sceneId").and_then(Value::as_str) == Some("e2e-transition-blue")
+                && group
+                    .get("alpha")
+                    .and_then(Value::as_f64)
+                    .is_some_and(|alpha| alpha > 0.0 && alpha < 1.0)
+        });
+        if has_ghost && fading_in {
+            break;
+        }
+        assert!(
+            Instant::now() < start_deadline,
+            "entering standalone blue starts a crossfade with a red ghost and fading-in blue within 500 ms (ghost={has_ghost}, fading_in={fading_in}): {state}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let mid_target = applied_at + Duration::from_millis(850);
+    if let Some(remaining) = mid_target.checked_duration_since(Instant::now()) {
+        std::thread::sleep(remaining);
+    }
+    let mid_path = app.temp_dir().join("crossfade-mid.png");
+    app.screenshot(&mid_path, None, None);
+    let mid = load_rgba(&mid_path);
+    let mid_rgb = centre_rgb(&mid);
+    let mid_state = app.state();
+    let mid_groups = mid_state["groups"].as_array().expect("groups array");
+    assert!(
+        mid_groups.iter().any(|group| {
+            is_ghost(group)
+                && group.get("sceneId").and_then(Value::as_str) == Some("e2e-transition-red")
+        }),
+        "the red ghost is alive when the mid-fade frame is captured: {mid_state}"
+    );
+    assert!(
+        mid_groups.iter().any(|group| {
+            !is_ghost(group)
+                && group.get("sceneId").and_then(Value::as_str) == Some("e2e-transition-blue")
+                && group
+                    .get("alpha")
+                    .and_then(Value::as_f64)
+                    .is_some_and(|alpha| alpha > 0.0 && alpha < 1.0)
+        }),
+        "the incoming blue Group is mid-fade when the mid frame is captured: {mid_state}"
+    );
+    eprintln!("crossfade mid frame centre {mid_rgb:?}");
+
+    let settle_deadline = Instant::now() + Duration::from_secs(12);
+    let settled_state = loop {
+        let state = app.state();
+        let groups = state["groups"].as_array().expect("groups array");
+        if !groups.iter().any(is_ghost) {
+            break state;
+        }
+        assert!(
+            Instant::now() < settle_deadline,
+            "the standalone crossfade settles within 12 s: {state}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let settled_groups = settled_state["groups"].as_array().expect("groups array");
+    let live_scene_groups: Vec<&Value> = settled_groups
+        .iter()
+        .filter(|group| !is_ghost(group) && group.get("sceneId").and_then(Value::as_str).is_some())
+        .collect();
+    assert!(
+        !live_scene_groups.is_empty()
+            && live_scene_groups.iter().all(|group| {
+                group.get("sceneId").and_then(Value::as_str) == Some("e2e-transition-blue")
+            }),
+        "only blue target Scene Groups remain live after settling: {settled_state}"
+    );
+    assert!(
+        !settled_groups.iter().any(|group| {
+            group.get("sceneId").and_then(Value::as_str) == Some("e2e-transition-red")
+        }),
+        "no red source Scene Groups remain after settling: {settled_state}"
+    );
+
+    let target_path = app.temp_dir().join("crossfade-target.png");
+    app.screenshot(&target_path, None, None);
+    let target = load_rgba(&target_path);
+    let target_rgb = centre_rgb(&target);
+    let mid_vs_source = mean_rgb_diff(&mid, &source);
+    let mid_vs_target = mean_rgb_diff(&mid, &target);
+    let target_vs_source = mean_rgb_diff(&target, &source);
+    eprintln!(
+        "crossfade frames {width}x{height}: source {source_rgb:?}, mid {mid_rgb:?}, target {target_rgb:?}; \
+         mean RGB diff mid-source {mid_vs_source:.2}, mid-target {mid_vs_target:.2}, target-source {target_vs_source:.2}"
+    );
+
+    let mid_r = i32::from(mid_rgb[0]);
+    let mid_b = i32::from(mid_rgb[2]);
+    let source_r = i32::from(source_rgb[0]);
+    let source_b = i32::from(source_rgb[2]);
+    let target_r = i32::from(target_rgb[0]);
+    let target_b = i32::from(target_rgb[2]);
+    assert!(
+        mid_r < source_r - 30
+            && mid_r > target_r + 30
+            && mid_b > source_b + 20
+            && mid_b < target_b - 60
+            && mid_r > 40
+            && mid_b > 15,
+        "mid-fade centre blends red into blue: mid {mid_rgb:?}, source {source_rgb:?}, target {target_rgb:?}"
+    );
+    assert!(
+        mid_r > mid_b,
+        "outgoing red still dominates mid-fade: mid {mid_rgb:?}, source {source_rgb:?}, target {target_rgb:?}"
+    );
+    assert!(
+        mid_vs_source > 10.0 && mid_vs_target > 20.0,
+        "mid-fade frame differs from both endpoints: mid-source {mid_vs_source:.2}, mid-target {mid_vs_target:.2}, source {source_rgb:?}, mid {mid_rgb:?}, target {target_rgb:?}"
+    );
+    assert!(
+        target_rgb[2] > 200 && target_rgb[0] < 50,
+        "settled target centre is blue: target {target_rgb:?}, source {source_rgb:?}, mid {mid_rgb:?}"
+    );
+    assert!(
+        target_vs_source > 40.0,
+        "settled target differs strongly from the source: target-source {target_vs_source:.2}, source {source_rgb:?}, target {target_rgb:?} ({width}x{height})"
+    );
+
+    app.quit();
     app.assert_exit(0);
 }

@@ -1069,11 +1069,12 @@ impl Store {
         // frame. The outgoing Groups are hidden, not faded, for the shader
         // path, so only one animation runs.
         //
-        // Entering a standalone Scene is always a whole-scene crossfade: the
-        // instant `None` transition is replaced with `Fade` so a standalone
-        // Scene never pops in (see docs/scene-transitions.md). The legacy
-        // `raw` document is checked too because the oldest Scene shape drops
-        // unknown keys during normalisation.
+        // Entering a standalone Scene is always a whole-scene transition and
+        // never an instant `None` cut: the instant `None` transition is
+        // replaced with `Fade` (a valid picked shader transition remains
+        // allowed for manual standalone entry; see docs/scene-transitions.md).
+        // The legacy `raw` document is checked too because the oldest Scene
+        // shape drops unknown keys during normalisation.
         let target_standalone = is_scene_standalone(&scene) || is_scene_standalone(&raw);
         let mut transition_name = self.pick_scene_transition_name();
         if target_standalone && transition_name == NONE_TRANSITION {
