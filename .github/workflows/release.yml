@@ -655,14 +655,28 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install GStreamer (Homebrew)
-        # gstreamer-sys build scripts use pkg-config to find the GStreamer
-        # libraries, so the devel headers/pkgconfig files are required.
-        run: brew install pkg-config gstreamer gst-plugins-base
+      - name: Install GStreamer (official macOS framework)
+        # Homebrew stopped publishing x86_64 macOS bottles in September 2026:
+        # `brew install gstreamer` compiles ~90 dependencies from source and
+        # exceeds the job timeout on macos-15-intel. The official universal
+        # .pkg installers ship both architectures. gstreamer-sys finds the
+        # libraries through pkg-config, so the development package is required.
+        run: |
+          GST_VERSION="1.28.9"
+          GST_BASE="https://gstreamer.freedesktop.org/data/pkg/osx/${GST_VERSION}"
+          curl -fsSL --retry 3 -o /tmp/gstreamer-runtime.pkg \
+            "${GST_BASE}/gstreamer-1.0-${GST_VERSION}-universal.pkg"
+          curl -fsSL --retry 3 -o /tmp/gstreamer-devel.pkg \
+            "${GST_BASE}/gstreamer-1.0-devel-${GST_VERSION}-universal.pkg"
+          sudo installer -pkg /tmp/gstreamer-runtime.pkg -target /
+          sudo installer -pkg /tmp/gstreamer-devel.pkg -target /
+          rm -f /tmp/gstreamer-runtime.pkg /tmp/gstreamer-devel.pkg
 
       - name: Configure GStreamer pkg-config path
         run: |
-          echo "PKG_CONFIG_PATH=$(brew --prefix)/lib/pkgconfig:$(brew --prefix gstreamer)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+          GST_ROOT="/Library/Frameworks/GStreamer.framework/Versions/1.0"
+          echo "PKG_CONFIG_PATH=${GST_ROOT}/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+          echo "${GST_ROOT}/bin" >> "$GITHUB_PATH"
 
       - name: Build modv (release)
         run: cargo build --release --manifest-path crates/Cargo.toml -p modv-app --bin modv

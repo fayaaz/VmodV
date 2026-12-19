@@ -188,6 +188,7 @@ fn dry_run_stages_the_portable_macos_app_bundle() {
         "MODV_MILKDROP_DIR",
         "GST_PLUGIN_PATH",
         "DYLD_FALLBACK_LIBRARY_PATH",
+        "GStreamer.framework/Versions/1.0",
         "VmodV.app/Contents/MacOS/modv",
     ] {
         assert!(
@@ -278,7 +279,9 @@ fn release_workflow_builds_both_macos_architectures() {
         "runner: macos-15",
         "matrix.arch",
         "fail-fast: false",
-        "brew install",
+        "gstreamer-1.0-${GST_VERSION}-universal.pkg",
+        "gstreamer-1.0-devel-${GST_VERSION}-universal.pkg",
+        "sudo installer -pkg",
         "PKG_CONFIG_PATH",
         "cargo build --release --manifest-path crates/Cargo.toml -p modv-app --bin modv",
         "tools/macos-portable.sh",
@@ -298,5 +301,12 @@ fn release_workflow_builds_both_macos_architectures() {
     assert!(
         !release_text.contains("macos-latest"),
         "release.yml still targets the capacity-constrained `macos-latest` arm64 runner"
+    );
+    assert!(
+        !release_text.contains("run: brew install"),
+        "release.yml still installs GStreamer with Homebrew; Homebrew stopped \
+         publishing x86_64 macOS bottles in September 2026, so `brew install \
+         gstreamer` compiles ~90 dependencies from source and exceeds the job \
+         timeout on macos-15-intel"
     );
 }

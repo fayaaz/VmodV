@@ -11,13 +11,15 @@
 #
 # `VmodV.command` sets MODV_PORTABLE_ROOT to its own directory, then points
 # MODV_ISF_DIR, MODV_ASSETS_DIR, GST_PLUGIN_PATH and DYLD_FALLBACK_LIBRARY_PATH
-# at the bundle and a Homebrew GStreamer install before launching the binary.
-# Nothing is hard-coded to an install location.
+# at the bundle and GStreamer (the official GStreamer.framework installer or a
+# Homebrew install) before launching the binary. Nothing is hard-coded to an
+# install location.
 #
-# GStreamer is a HOST prerequisite on macOS: it is installed with Homebrew
-# (`brew install gstreamer gst-plugins-base`), not bundled here. The launcher
-# discovers the Homebrew prefix at runtime. Camera / screen / system-audio
-# capture relies on v4l2src / pipewiresrc and remains Linux-only at runtime.
+# GStreamer is a HOST prerequisite on macOS: install the official universal
+# `.pkg` installers from gstreamer.freedesktop.org (or Homebrew on Apple
+# Silicon), it is not bundled here. The launcher discovers the framework or
+# Homebrew prefix at runtime. Camera / screen / system-audio capture relies on
+# v4l2src / pipewiresrc and remains Linux-only at runtime.
 #
 # Modes
 #   real (default)   Used by the macOS CI job. Defaults:
@@ -45,7 +47,7 @@ Usage: tools/macos-portable.sh [options]
   --dry-run              stage from explicit fake inputs (Linux-testable)
   --root DIR             staging root (default: <project-root>/dist/macos-portable)
   --binary FILE          path to the `modv` executable
-  --gstreamer-root DIR   accepted for CLI parity; GStreamer is a Homebrew host prerequisite
+  --gstreamer-root DIR   accepted for CLI parity; GStreamer is a host prerequisite
   --project-root DIR     repository root (defaults to this script's parent dir)
   -h, --help             show this help
 EOF
@@ -143,7 +145,8 @@ PLIST
 
 # The launcher. `BASH_SOURCE[0]` is this file's own path, so every path stays
 # relative to wherever the bundle was extracted. GStreamer plugins/libraries
-# are discovered from a Homebrew install (Apple Silicon / Intel prefixes).
+# are discovered from the official GStreamer.framework installer or a Homebrew
+# install (Apple Silicon / Intel prefixes).
 cat > "$ROOT/VmodV.command" <<'LAUNCHER'
 #!/usr/bin/env bash
 # Portable launcher for VmodV. All paths are relative to this file so the
@@ -156,17 +159,19 @@ export MODV_ISF_DIR="$HERE/VmodV.app/Contents/Resources/isf"
 export MODV_ASSETS_DIR="$HERE/VmodV.app/Contents/Resources/textures"
 export MODV_MILKDROP_DIR="$HERE/VmodV.app/Contents/Resources/milkdrop"
 
-# GStreamer is a Homebrew host prerequisite. Prefer the Apple Silicon prefix,
-# then fall back to the Intel one.
-BREW_PREFIX=""
-if [ -d /opt/homebrew/lib/gstreamer-1.0 ]; then
-    BREW_PREFIX="/opt/homebrew"
+# GStreamer is a host prerequisite. Prefer the official framework installer
+# (universal), then Homebrew: Apple Silicon prefix first, then Intel.
+GST_PREFIX=""
+if [ -d /Library/Frameworks/GStreamer.framework/Versions/1.0/lib/gstreamer-1.0 ]; then
+    GST_PREFIX="/Library/Frameworks/GStreamer.framework/Versions/1.0"
+elif [ -d /opt/homebrew/lib/gstreamer-1.0 ]; then
+    GST_PREFIX="/opt/homebrew"
 elif [ -d /usr/local/lib/gstreamer-1.0 ]; then
-    BREW_PREFIX="/usr/local"
+    GST_PREFIX="/usr/local"
 fi
-if [ -n "$BREW_PREFIX" ]; then
-    export GST_PLUGIN_PATH="${GST_PLUGIN_PATH:+$GST_PLUGIN_PATH:}$BREW_PREFIX/lib/gstreamer-1.0"
-    export DYLD_FALLBACK_LIBRARY_PATH="${DYLD_FALLBACK_LIBRARY_PATH:+$DYLD_FALLBACK_LIBRARY_PATH:}$BREW_PREFIX/lib"
+if [ -n "$GST_PREFIX" ]; then
+    export GST_PLUGIN_PATH="${GST_PLUGIN_PATH:+$GST_PLUGIN_PATH:}$GST_PREFIX/lib/gstreamer-1.0"
+    export DYLD_FALLBACK_LIBRARY_PATH="${DYLD_FALLBACK_LIBRARY_PATH:+$DYLD_FALLBACK_LIBRARY_PATH:}$GST_PREFIX/lib"
 fi
 
 exec "$HERE/VmodV.app/Contents/MacOS/modv" "$@"

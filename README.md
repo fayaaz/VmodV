@@ -114,9 +114,11 @@ parity.
 `VmodV.cmd`. GStreamer ships inside the ZIP.
 
 **macOS**: unzip `VmodV-macOS-arm64-portable-<version>.zip` (Apple Silicon) or
-`VmodV-macOS-x86_64-portable-<version>.zip` (Intel), install GStreamer
-(`brew install gstreamer gst-plugins-base`) and run `VmodV.command`. The
-bundle is ad-hoc signed; if macOS blocks it, run
+`VmodV-macOS-x86_64-portable-<version>.zip` (Intel), install GStreamer (the
+official universal `.pkg` runtime + development installers from
+<https://gstreamer.freedesktop.org/download/>, or
+`brew install gstreamer gst-plugins-base` on Apple Silicon) and run
+`VmodV.command`. The bundle is ad-hoc signed; if macOS blocks it, run
 `xattr -dr com.apple.quarantine VmodV.app VmodV.command`.
 
 Cameras, screen capture and system-audio monitor capture are Linux-only
