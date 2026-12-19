@@ -1580,3 +1580,98 @@ fn performance_rows_keep_applying_without_a_gallery_group() {
         "stopping performance leaves no ghosts"
     );
 }
+
+/// `whole_scene_fade_keeps_the_outgoing_background_visible_through_inheriting_rows`:
+/// a whole-scene Fade must drive the same per-Layer row fades as a row change,
+/// so a row inheriting the fading background shows the blended red→blue
+/// crossfade instead of resolving its inheritance to the incoming blue target.
+#[test]
+fn whole_scene_fade_keeps_the_outgoing_background_visible_through_inheriting_rows() {
+    let Some(engine) = try_engine() else {
+        return;
+    };
+
+    let red = json!({ "r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0 });
+    let blue = json!({ "r": 0.0, "g": 0.0, "b": 1.0, "a": 1.0 });
+
+    let mut store = Store::new();
+    no_transition(&mut store);
+    let mut build = |name: &str, colour: &Value| -> String {
+        let background = create_group(
+            &mut store,
+            &format!("{name} Background"),
+            json!({ "inherit": false, "clearing": true, "sceneRow": 0 }),
+        );
+        let bar = add_module(&mut store, &background, "Bar");
+        store
+            .dispatch(
+                "modules/updateProp",
+                json!({
+                    "moduleId": bar,
+                    "prop": "thickness",
+                    "data": { "value": SIZE as f64 }
+                }),
+            )
+            .expect("thickness");
+        for prop in ["color1", "color2"] {
+            store
+                .dispatch(
+                    "modules/updateProp",
+                    json!({ "moduleId": bar, "prop": prop, "data": { "value": colour } }),
+                )
+                .expect("bar colour");
+        }
+        let foreground = create_group(
+            &mut store,
+            &format!("{name} Foreground"),
+            json!({ "inherit": true, "clearing": true, "sceneRow": 1 }),
+        );
+        add_module(&mut store, &foreground, "Texture 2D");
+        let scene = save_scene(&mut store, name);
+        remove_group(&mut store, &background);
+        remove_group(&mut store, &foreground);
+        scene["id"].as_str().expect("Scene id").to_string()
+    };
+
+    let scene_a_id = build("Whole Scene Fade A", &red);
+    let scene_b_id = build("Whole Scene Fade B", &blue);
+
+    store
+        .dispatch(
+            "scenes/updatePerformance",
+            json!({ "config": { "allowedTransitions": ["Fade"], "transitionSeconds": 10 } }),
+        )
+        .expect("performance config");
+    apply_scene(&mut store, &scene_a_id);
+    apply_scene(&mut store, &scene_b_id);
+    tick(&mut store, 1.0);
+
+    let row_fades: Vec<RowFadeInfo> = store
+        .performance_runtime()
+        .row_transitions
+        .values()
+        .map(|transition| RowFadeInfo {
+            row: transition.row,
+            group_ids: transition.group_ids.clone(),
+            ghost_group_ids: transition.ghost_group_ids.clone(),
+            from_alphas: transition.from_alphas.clone(),
+            target_alphas: transition.target_alphas.clone(),
+            progress: transition.progress(),
+        })
+        .collect();
+
+    let mut compositor = Compositor::new(&engine.device, &engine.queue);
+    compositor.resize(SIZE, SIZE);
+    compositor
+        .render_frame(store.state(), &frame_info(0.0, 0, row_fades))
+        .expect("mid-fade frame renders");
+    let follower_id = scene_row_group(&store, 1)
+        .expect("the inheriting row is live")
+        .id
+        .clone();
+    let during = centre_pixel(&read_row_monitor(&engine, &mut compositor, &follower_id));
+    assert!(
+        during[0] > during[2],
+        "the inheriting row still shows the outgoing red mid-fade: {during:?}"
+    );
+}

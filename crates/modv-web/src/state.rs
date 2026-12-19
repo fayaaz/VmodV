@@ -995,7 +995,12 @@ impl WebState {
             };
             if is_scene_standalone(&scene) {
                 // The first cell to reach a standalone Scene takes the whole
-                // screen with it; no further row advances this tick.
+                // screen with it; no further row advances this tick. Defer
+                // while any row fade is still in flight so it is not snapped
+                // before the whole-screen fade starts.
+                if !self.row_transitions.is_empty() {
+                    continue;
+                }
                 self.apply_action(&UiAction::new(
                     "scenes/applyScene",
                     json!({ "sceneId": scene_id }),
@@ -1241,12 +1246,34 @@ impl WebState {
         pick_transition_name(enabled, &allowed, &available, || roll)
     }
 
+    /// Apply a whole Scene (`scenes/applyScene`, and also a row apply that
+    /// targets a standalone Scene). Records whether the target is standalone
+    /// before applying so the transition picker can never choose instant None.
+    fn apply_scene_whole(&mut self, scene_id: &str) -> bool {
+        let target_standalone = self.scenes.find(scene_id).is_some_and(is_scene_standalone);
+        let (old_groups, old_modules) = self.capture_live_groups();
+        let Some(group_id) = self.scenes.apply(
+            scene_id,
+            &self.registry,
+            &mut self.state,
+            &mut self.tweens,
+            self.bpm,
+        ) else {
+            return false;
+        };
+        self.group_id = group_id;
+        self.begin_whole_scene_transition(old_groups, old_modules, target_standalone);
+        self.sync_performance_scene(scene_id);
+        true
+    }
+
     /// Keep the outgoing Groups alive for a whole-Scene Fade or shader
     /// transition. Called after the incoming Scene has been applied.
     fn begin_whole_scene_transition(
         &mut self,
         old_groups: Vec<Group>,
         old_modules: HashMap<String, ModuleInstance>,
+        target_standalone: bool,
     ) {
         self.finish_whole_transition(true);
         self.finish_all_row_transitions();
@@ -1254,6 +1281,11 @@ impl WebState {
             return;
         }
         let mut name = self.pick_scene_transition_name();
+        // Entering a standalone Scene never snaps: fall back to Fade when the
+        // picked manual transition is the instant None.
+        if target_standalone && name == NONE_TRANSITION {
+            name = FADE_TRANSITION.to_string();
+        }
         let effect = TransitionEffect::from_name(&name, &self.registry);
         if effect.is_none() && name != FADE_TRANSITION && name != NONE_TRANSITION {
             name = FADE_TRANSITION.to_string();
@@ -1286,19 +1318,28 @@ impl WebState {
                 group.hidden = true;
                 group.transition_ghost = None;
             }
+        } else {
+            for group in &mut ghosts {
+                group.hidden = false;
+                group.transition_ghost = Some(true);
+            }
         }
         self.state.groups.splice(0..0, ghosts);
+        let duration =
+            normalize_transition_duration(self.scenes.performance().get("transitionSeconds"));
         if effect.is_none() {
             for (id, _) in &to {
                 if let Some(group) = self.state.find_group_mut(id) {
                     group.alpha = 0.0;
                 }
             }
+            // Drive the same per-layer row fades as a row change so the
+            // compositor pairs ghosts with incoming Groups and inheriting rows
+            // sample the blended crossfade.
+            self.install_whole_scene_row_transitions(&from, &to, 0.0, duration);
         } else {
             self.pending_transition_capture = effect.clone();
         }
-        let duration =
-            normalize_transition_duration(self.scenes.performance().get("transitionSeconds"));
         self.transition = Some(WholeTransition {
             from,
             to,
@@ -1306,6 +1347,54 @@ impl WebState {
             elapsed: 0.0,
             duration,
         });
+    }
+
+    /// Install single-group `RowTransition`s for every Layer that has both an
+    /// outgoing ghost and an incoming Group. Web Scenes hold one Group per
+    /// Layer; if a Layer has several, only the first pair is registered and
+    /// the remaining Groups fade through the whole-transition alpha pass.
+    fn install_whole_scene_row_transitions(
+        &mut self,
+        from: &[(String, f64)],
+        to: &[(String, f64)],
+        elapsed: f64,
+        duration: f64,
+    ) {
+        let mut ghosts_by_row: BTreeMap<usize, (String, f64)> = BTreeMap::new();
+        for (id, alpha) in from {
+            if let Some(row) = self.state.find_group(id).and_then(|group| group.scene_row) {
+                ghosts_by_row
+                    .entry(row)
+                    .or_insert_with(|| (id.clone(), *alpha));
+            }
+        }
+        let mut incoming_by_row: BTreeMap<usize, (String, f64)> = BTreeMap::new();
+        for (id, alpha) in to {
+            if let Some(row) = self.state.find_group(id).and_then(|group| group.scene_row) {
+                incoming_by_row
+                    .entry(row)
+                    .or_insert_with(|| (id.clone(), *alpha));
+            }
+        }
+        let mut rows = BTreeMap::new();
+        for (row, (ghost_group_id, from_alpha)) in ghosts_by_row {
+            let Some((group_id, target_alpha)) = incoming_by_row.get(&row) else {
+                continue;
+            };
+            rows.insert(
+                row,
+                RowTransition {
+                    row,
+                    group_id: group_id.clone(),
+                    ghost_group_id,
+                    from_alpha,
+                    target_alpha: *target_alpha,
+                    elapsed,
+                    duration,
+                },
+            );
+        }
+        self.row_transitions = rows;
     }
 
     /// Keep one outgoing row Group as a `transitionGhost` for a crossfade.
@@ -1418,6 +1507,9 @@ impl WebState {
             return;
         };
         if remove_outgoing {
+            // A whole-scene Fade owns row transitions; finish them first so
+            // no stale row transition or ghost survives.
+            self.finish_all_row_transitions();
             for (id, _) in &transition.from {
                 self.remove_group_and_modules(id);
             }
@@ -1508,26 +1600,39 @@ impl WebState {
 
     /// Downgrade a shader transition to the Fade alpha path when the outgoing
     /// frame or its pipeline is unavailable.
+    ///
+    /// Resumes from the transition's current eased progress (ghosts marked
+    /// visible, incoming/outgoing alphas eased) and installs the layer row
+    /// fades at the current timeline so it continues seamlessly.
     pub fn fall_back_transition_to_fade(&mut self) -> bool {
-        let Some(transition) = self.transition.as_mut() else {
+        let Some(transition) = self.transition.as_ref() else {
             return false;
         };
         if transition.effect.is_none() {
             return false;
         }
-        transition.effect = None;
+        let from = transition.from.clone();
+        let to = transition.to.clone();
+        let elapsed = transition.elapsed;
+        let duration = transition.duration;
+        let eased = smoothstep(transition.progress());
         self.pending_transition_capture = None;
-        for (id, from) in &transition.from {
+        if let Some(transition) = self.transition.as_mut() {
+            transition.effect = None;
+        }
+        for (id, from_alpha) in &from {
             if let Some(group) = self.state.find_group_mut(id) {
                 group.hidden = false;
-                group.alpha = *from;
+                group.transition_ghost = Some(true);
+                group.alpha = from_alpha * (1.0 - eased);
             }
         }
-        for (id, _) in &transition.to {
+        for (id, target_alpha) in &to {
             if let Some(group) = self.state.find_group_mut(id) {
-                group.alpha = 0.0;
+                group.alpha = target_alpha * eased;
             }
         }
+        self.install_whole_scene_row_transitions(&from, &to, elapsed, duration);
         true
     }
 
@@ -1763,25 +1868,17 @@ impl WebState {
                 let Some(scene_id) = action.payload.get("sceneId").and_then(Value::as_str) else {
                     return false;
                 };
-                let (old_groups, old_modules) = self.capture_live_groups();
-                let Some(group_id) = self.scenes.apply(
-                    scene_id,
-                    &self.registry,
-                    &mut self.state,
-                    &mut self.tweens,
-                    self.bpm,
-                ) else {
-                    return false;
-                };
-                self.group_id = group_id;
-                self.begin_whole_scene_transition(old_groups, old_modules);
-                self.sync_performance_scene(scene_id);
-                true
+                self.apply_scene_whole(scene_id)
             }
             "scenes/applySceneRow" => {
                 let Some(scene_id) = action.payload.get("sceneId").and_then(Value::as_str) else {
                     return false;
                 };
+                // A standalone Scene is always applied whole-scene, from every
+                // source, and keeps its Auto-mode hold.
+                if self.scenes.find(scene_id).is_some_and(is_scene_standalone) {
+                    return self.apply_scene_whole(scene_id);
+                }
                 let Some(row) = action.payload.get("rowIndex").and_then(Value::as_u64) else {
                     return false;
                 };
@@ -3926,5 +4023,355 @@ mod tests {
             extra.layer, 2,
             "an appended hand-built Group belongs to the deepest Layer, not Layer 0"
         );
+    }
+
+    #[test]
+    fn clicking_a_standalone_scene_row_applies_the_whole_scene() {
+        let mut state = WebState::new();
+        let circuits = scene_id(&state, "Circuits");
+        apply_named(&mut state, "Mycelium Bloom");
+        tick_transition_seconds(&mut state, 3.0);
+        assert!(state.transition.is_none(), "the initial apply is settled");
+        assert!(state.apply_action(&UiAction::new(
+            "scenes/setSceneStandalone",
+            json!({ "sceneId": circuits, "standalone": true })
+        )));
+        assert!(state.apply_action(&UiAction::new(
+            "scenes/applySceneRow",
+            json!({ "sceneId": circuits, "rowIndex": 0 })
+        )));
+
+        let live: Vec<&Group> = state
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.transition_ghost != Some(true))
+            .collect();
+        assert!(!live.is_empty(), "the standalone Scene is live");
+        assert!(
+            live.iter()
+                .all(|group| group.scene_id.as_deref() == Some(circuits.as_str())),
+            "clicking a standalone Scene row applies every row: {:?}",
+            live.iter()
+                .map(|group| (group.scene_row, group.scene_id.as_deref()))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            state.transition.is_some() || !state.row_fade_infos().is_empty(),
+            "entering a standalone Scene crossfades"
+        );
+    }
+
+    #[test]
+    fn row_apply_of_a_standalone_scene_sets_the_auto_hold() {
+        let mut state = WebState::new();
+        let circuits = scene_id(&state, "Circuits");
+        enable_performance(&mut state);
+        assert!(state.apply_action(&UiAction::new(
+            "scenes/setSceneStandalone",
+            json!({ "sceneId": circuits, "standalone": true })
+        )));
+        assert!(state.apply_action(&UiAction::new(
+            "scenes/applySceneRow",
+            json!({ "sceneId": circuits, "rowIndex": 1 })
+        )));
+
+        assert!(
+            state.performance_runtime.standalone.is_some(),
+            "the Auto-mode standalone hold survives a standalone row apply"
+        );
+        let live: Vec<&Group> = state
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.transition_ghost != Some(true))
+            .collect();
+        assert!(!live.is_empty(), "the standalone Scene is live");
+        assert!(
+            live.iter()
+                .all(|group| group.scene_id.as_deref() == Some(circuits.as_str())),
+            "a standalone row apply in Auto mode applies every row: {:?}",
+            live.iter()
+                .map(|group| (group.scene_row, group.scene_id.as_deref()))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn standalone_entry_with_none_allowed_still_crossfades() {
+        let mut state = WebState::new();
+        let mycelium = scene_id(&state, "Mycelium Bloom");
+        let circuits = scene_id(&state, "Circuits");
+        apply_named(&mut state, "Mycelium Bloom");
+        tick_transition_seconds(&mut state, 3.0);
+        assert!(state.transition.is_none(), "the initial apply is settled");
+        assert!(state.apply_action(&UiAction::new(
+            "scenes/updatePerformance",
+            json!({ "config": { "allowedTransitions": ["None"], "transitionSeconds": 1 } })
+        )));
+        assert!(state.apply_action(&UiAction::new(
+            "scenes/setSceneStandalone",
+            json!({ "sceneId": circuits, "standalone": true })
+        )));
+        apply_named(&mut state, "Circuits");
+
+        assert!(
+            state.transition.is_some() || !state.row_fade_infos().is_empty(),
+            "entering a standalone Scene never uses the instant None transition"
+        );
+        let source: Vec<&Group> = state
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.scene_id.as_deref() == Some(mycelium.as_str()))
+            .collect();
+        assert!(
+            !source.is_empty(),
+            "the outgoing Groups are kept for the crossfade"
+        );
+        assert!(
+            source
+                .iter()
+                .all(|group| group.transition_ghost == Some(true)),
+            "the outgoing Groups are labelled ghosts"
+        );
+        let incoming: Vec<&Group> = state
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.scene_id.as_deref() == Some(circuits.as_str()))
+            .collect();
+        assert!(!incoming.is_empty(), "the incoming Groups exist");
+        assert!(
+            incoming.iter().all(|group| group.alpha == 0.0),
+            "the incoming standalone Groups start transparent"
+        );
+        let fades = state.row_fade_infos();
+        assert!(!fades.is_empty(), "the crossfade exposes row fade infos");
+        assert!(
+            fades
+                .iter()
+                .any(|fade| !fade.group_ids.is_empty() && !fade.ghost_group_ids.is_empty()),
+            "the row fade pairs incoming Groups with ghosts: {fades:?}"
+        );
+
+        tick_transition_seconds(&mut state, 0.5);
+        assert!(state.transition.is_some(), "the fade is still running");
+        let fades = state.row_fade_infos();
+        assert!(!fades.is_empty(), "row fades are still exposed");
+        assert!(
+            fades
+                .iter()
+                .all(|fade| fade.progress > 0.0 && fade.progress < 1.0),
+            "row fades are mid-flight: {fades:?}"
+        );
+
+        tick_transition_seconds(&mut state, 2.0);
+        assert!(state.transition.is_none(), "the fade completes");
+        assert!(state.row_transitions.is_empty(), "row fades complete too");
+        assert!(
+            state.row_fade_infos().is_empty(),
+            "row fade infos are cleared"
+        );
+        assert!(!state.state().groups.is_empty(), "the incoming Scene stays");
+        assert!(
+            state.state().groups.iter().all(|group| {
+                group.scene_id.as_deref() == Some(circuits.as_str())
+                    && group.transition_ghost != Some(true)
+            }),
+            "only incoming Circuits Groups survive: {:?}",
+            state
+                .state()
+                .groups
+                .iter()
+                .map(|group| (group.scene_id.as_deref(), group.transition_ghost))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn whole_scene_fade_exposes_layer_row_fades_for_the_compositor() {
+        let mut state = WebState::new();
+        let mycelium = scene_id(&state, "Mycelium Bloom");
+        let circuits = scene_id(&state, "Circuits");
+        apply_named(&mut state, "Mycelium Bloom");
+        tick_transition_seconds(&mut state, 3.0);
+        assert!(state.transition.is_none(), "the initial apply is settled");
+        apply_named(&mut state, "Circuits");
+
+        assert!(state.transition.is_some(), "the default Fade is running");
+        let outgoing: Vec<&Group> = state
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.scene_id.as_deref() == Some(mycelium.as_str()))
+            .collect();
+        assert!(!outgoing.is_empty(), "the outgoing Groups survive the fade");
+        assert!(
+            outgoing
+                .iter()
+                .all(|group| group.transition_ghost == Some(true)),
+            "the outgoing Groups are ghosts"
+        );
+        let fades = state.row_fade_infos();
+        assert_eq!(fades.len(), 3, "one row fade per Layer: {fades:?}");
+        for fade in &fades {
+            assert!(!fade.group_ids.is_empty(), "incoming ids: {fade:?}");
+            assert!(!fade.ghost_group_ids.is_empty(), "ghost ids: {fade:?}");
+        }
+
+        tick_transition_seconds(&mut state, 0.5);
+        let fades = state.row_fade_infos();
+        assert!(!fades.is_empty(), "row fades are still exposed mid-fade");
+        for fade in &fades {
+            assert!(
+                fade.progress > 0.0 && fade.progress < 1.0,
+                "row {} progress {} is mid-fade",
+                fade.row,
+                fade.progress
+            );
+            for id in &fade.group_ids {
+                let alpha = state
+                    .state()
+                    .find_group(id)
+                    .unwrap_or_else(|| panic!("incoming {id} exists"))
+                    .alpha;
+                assert!(
+                    alpha > 0.0 && alpha < 1.0,
+                    "incoming {id} alpha {alpha} is partial mid-fade"
+                );
+            }
+            for id in &fade.ghost_group_ids {
+                let alpha = state
+                    .state()
+                    .find_group(id)
+                    .unwrap_or_else(|| panic!("ghost {id} exists"))
+                    .alpha;
+                assert!(
+                    alpha > 0.0 && alpha < 1.0,
+                    "ghost {id} alpha {alpha} is partial mid-fade"
+                );
+            }
+        }
+
+        tick_transition_seconds(&mut state, 2.0);
+        assert!(state.transition.is_none(), "the fade completes");
+        assert!(state.row_transitions.is_empty(), "row transitions clear");
+        assert!(state.row_fade_infos().is_empty(), "row fade infos clear");
+        assert!(!state.state().groups.is_empty(), "the incoming Scene stays");
+        assert!(
+            state.state().groups.iter().all(|group| {
+                group.scene_id.as_deref() == Some(circuits.as_str())
+                    && group.transition_ghost != Some(true)
+            }),
+            "the ghosts are removed: {:?}",
+            state
+                .state()
+                .groups
+                .iter()
+                .map(|group| (group.scene_id.as_deref(), group.transition_ghost))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn shader_fallback_to_fade_resumes_without_snapping() {
+        let mut state = WebState::new();
+        let mycelium = scene_id(&state, "Mycelium Bloom");
+        let circuits = scene_id(&state, "Circuits");
+        apply_named(&mut state, "Mycelium Bloom");
+        tick_transition_seconds(&mut state, 3.0);
+        assert!(state.transition.is_none(), "the initial apply is settled");
+        assert!(state.apply_action(&UiAction::new(
+            "scenes/updatePerformance",
+            json!({ "config": { "allowedTransitions": ["Three Wipe"], "transitionSeconds": 1 } })
+        )));
+        apply_named(&mut state, "Circuits");
+        assert!(
+            state.transition.is_some(),
+            "the shader transition is running"
+        );
+        tick_transition_seconds(&mut state, 0.5);
+        assert!(
+            state.fall_back_transition_to_fade(),
+            "the shader transition downgrades to Fade"
+        );
+
+        let outgoing: Vec<&Group> = state
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.scene_id.as_deref() == Some(mycelium.as_str()))
+            .collect();
+        assert!(
+            !outgoing.is_empty(),
+            "the outgoing Groups survive the fallback"
+        );
+        for group in &outgoing {
+            assert_eq!(
+                group.transition_ghost,
+                Some(true),
+                "outgoing {} is a ghost",
+                group.id
+            );
+            assert!(!group.hidden, "outgoing {} is visible", group.id);
+            assert!(
+                (group.alpha - 0.5).abs() < 1e-6,
+                "outgoing {} alpha {} resumes at the eased progress",
+                group.id,
+                group.alpha
+            );
+        }
+        let incoming: Vec<&Group> = state
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.scene_id.as_deref() == Some(circuits.as_str()))
+            .collect();
+        assert!(!incoming.is_empty(), "the incoming Groups exist");
+        for group in &incoming {
+            assert!(
+                (group.alpha - 0.5).abs() < 1e-6,
+                "incoming {} alpha {} resumes at the eased progress",
+                group.id,
+                group.alpha
+            );
+        }
+        let fades = state.row_fade_infos();
+        assert!(!fades.is_empty(), "the fallback exposes row fades");
+        for fade in &fades {
+            assert!(
+                (fade.progress - 0.5).abs() < 1e-6,
+                "row {} fade progress {} resumes at 0.5",
+                fade.row,
+                fade.progress
+            );
+        }
+
+        tick_transition_seconds(&mut state, 1.0);
+        assert!(state.transition.is_none(), "the resumed fade completes");
+        assert!(state.row_transitions.is_empty(), "row transitions clear");
+        assert!(
+            state
+                .state()
+                .groups
+                .iter()
+                .all(|group| group.transition_ghost != Some(true)),
+            "no ghosts survive the completed fade"
+        );
+        let incoming: Vec<&Group> = state
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.scene_id.as_deref() == Some(circuits.as_str()))
+            .collect();
+        assert!(!incoming.is_empty(), "the incoming Scene stays live");
+        for group in incoming {
+            assert_eq!(
+                group.alpha, 1.0,
+                "incoming {} settles at its target alpha",
+                group.id
+            );
+        }
     }
 }

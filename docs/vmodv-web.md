@@ -67,11 +67,15 @@ compute passes (Smoke Room, Rolling Fire, DVD Room, …) need WebGPU.
   non-empty, non-disabled Scene cells in `in-order` or `random` order. Each
   advance crossfades the outgoing row Group over `transitionSeconds`; Stop
   completes in-flight fades. The Scenes grid marks the live Scene per row.
-- **Transitions**: whole-Scene changes default to the Fade alpha path, with a
-  picker for `None`, the six native shader transitions and registered ISF
-  transition shaders. Shader transitions capture the outgoing frame once and
-  run through the compositor's `scene_transition` pass; unavailable captures
-  or pipelines fall back to Fade.
+- **Transitions**: whole-Scene changes default to the Fade ghost + per-layer
+  row-fade crossfade, with a picker for `None`, the six native shader
+  transitions and registered ISF transition shaders. Shader transitions
+  capture the outgoing frame once and run through the compositor's
+  `scene_transition` pass; unavailable captures or pipelines fall back to Fade
+  from the current eased progress. A standalone Scene is always applied
+  whole-screen (a row apply is redirected to a whole-scene apply), never uses
+  the instant `None` transition, and defers Auto entry behind in-flight row
+  fades. See `docs/scene-transitions.md`.
 - **Previews and monitors**: Gallery hover previews and Scene-cell hover
   previews render through isolated GPU preview slots registered with
   egui-wgpu; the Scenes gutter refreshes live row-monitor thumbnails from the

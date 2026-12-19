@@ -5,8 +5,9 @@
 //! to WGSL and runs them over two full-resolution frames: the **captured**
 //! outgoing Scene (`startImage`) and the incoming Scene the compositor just
 //! rendered into its main texture (`endImage`). `Fade` is deliberately absent —
-//! it stays the existing per-Group alpha ghost path in [`crate::performance`],
-//! and `None` stays an instant switch.
+//! it reuses the per-layer ghost + `RowTransition` row-fade crossfade path in
+//! [`crate::performance`] (see `docs/scene-transitions.md`), and `None` stays
+//! an instant switch for ordinary Scenes (never for a standalone Scene).
 //!
 //! ## Shader ports
 //!
@@ -70,8 +71,8 @@
 //! * `None` for `Fade`/`None`, an unregistered name, or a registered module
 //!   that is a filter/generator rather than a transition. Excluding `Fade`
 //!   first is deliberate: the corpus ships a `Fade.fs` transition, but `Fade`
-//!   must keep meaning the per-Group alpha ghost path the JS and the picker
-//!   use. The caller keeps the Fade alpha path for those — the JS
+//!   must keep meaning the per-layer ghost + row-fade crossfade the JS and the
+//!   picker use. The caller keeps the Fade crossfade path for those — the JS
 //!   `fallbackToFade` behaviour — and a shader that fails to compile or draw
 //!   downgrades to Fade on the same frame ([`crate::window`] calls
 //!   [`crate::compositor::Compositor::prepare_scene_transition`] before the

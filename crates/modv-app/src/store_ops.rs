@@ -1105,6 +1105,14 @@ impl Store {
                 let Some(scene_id) = params.get("sceneId").and_then(Value::as_str) else {
                     return Ok(Value::Null);
                 };
+                // A standalone Scene is always applied whole-scene, from every
+                // source: route a row-cell apply through `applyScene` so the
+                // whole layer stack crossfades and the Auto hold is preserved.
+                if self.scene_is_standalone(scene_id) {
+                    let mut apply_params = Map::new();
+                    apply_params.insert("sceneId".to_string(), json!(scene_id));
+                    return self.apply_scene_action(&apply_params);
+                }
                 let Some(row) = params
                     .get("rowIndex")
                     .or_else(|| params.get("row"))

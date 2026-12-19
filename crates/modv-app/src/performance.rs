@@ -34,27 +34,32 @@
 //!   alpha 0, both fade over `transitionSeconds`, and the ghost is removed
 //!   when the fade completes.
 //! * **Whole-scene transitions** — a manual `scenes/applyScene` during
-//!   performance mode picks a crossfade style. `Fade` keeps the outgoing
-//!   Groups alive for `transitionSeconds` and crossfades their alphas against
-//!   the incoming set (exactly like `applySceneNow`'s Fade branch). A shader
-//!   effect (one of the six natives, or a registered ISF transition from
+//!   performance mode picks a crossfade style. `Fade` marks the outgoing
+//!   Groups as visible `transitionGhost`s and installs one paired
+//!   `RowTransition` per Layer, reusing the row-fade ghost + crossfade path so
+//!   inheriting rows sample the blended texture. A shader effect (one of the
+//!   six natives, or a registered ISF transition from
 //!   [`crate::scene_transition`]) instead keeps the outgoing Groups at full
 //!   alpha, marks them as hidden for the compositor and records a pending
 //!   capture so the engine can freeze the outgoing frame; the shader then
 //!   composites both Scenes itself and completion removes the outgoing Groups.
-//!   `None` switches instantly.
+//!   `None` switches instantly for ordinary Scenes; entering a standalone
+//!   Scene never uses `None` and falls back to `Fade`.
 //! * **`stopPerformance` finalises** — in-flight row/whole-scene crossfades
 //!   are completed (final alphas, ghosts removed) before the flag is turned
 //!   off, so nothing stale survives.
 //! * **Standalone Scenes** — a Scene marked `standalone` is never a row's
-//!   cell in Auto mode. Per-row picks still include it, but a pick that lands
-//!   on it applies the Scene whole-screen instead (so in serial order the
-//!   first cell to reach it takes every row with it, and in random order a
-//!   row's random pick may land on it). While it is live the rows do not
-//!   advance independently; its own timing dwell runs as one whole-screen
-//!   dwell, and on expiry every row transitions in the same tick to its next
-//!   ordinary cell (random, or the in-order successor after the standalone
-//!   Scene). Opening picks and exit picks exclude standalone Scenes.
+//!   cell in Auto mode, and a row apply targeting it is redirected to a
+//!   whole-scene apply (keeping the Auto-mode hold). Per-row picks still
+//!   include it, but a pick that lands on it applies the Scene whole-screen
+//!   instead (so in serial order the first cell to reach it takes every row
+//!   with it, and in random order a row's random pick may land on it), and
+//!   the entry is deferred while any row fade is still in flight. While it is
+//!   live the rows do not advance independently; its own timing dwell runs as
+//!   one whole-screen dwell, and on expiry every row transitions in the same
+//!   tick to its next ordinary cell (random, or the in-order successor after
+//!   the standalone Scene). Opening picks and exit picks exclude standalone
+//!   Scenes. See `docs/scene-transitions.md` for the full model.
 //!
 //! ## Determinism
 //!
@@ -272,7 +277,8 @@ pub struct WholeSceneTransition {
     pub from: Vec<(String, f64)>,
     /// Incoming Groups with their target alpha.
     pub to: Vec<(String, f64)>,
-    /// Transition name. [`FADE_TRANSITION`] runs the per-Group alpha path; any
+    /// Transition name. [`FADE_TRANSITION`] runs the per-layer ghost +
+    /// row-fade crossfade (shared with row transitions); any
     /// other name runs the [`WholeSceneTransition::effect`] resolved when the
     /// change started (a native effect or a registered ISF transition).
     pub kind: String,
@@ -392,7 +398,7 @@ impl Store {
     }
 
     /// Whether `scene_id` names a Scene marked standalone.
-    fn scene_is_standalone(&self, scene_id: &str) -> bool {
+    pub(crate) fn scene_is_standalone(&self, scene_id: &str) -> bool {
         self.scenes
             .scenes
             .iter()
@@ -794,7 +800,7 @@ impl Store {
 
     /// `pickTransitionName` with the engine's available set.
     ///
-    /// The engine executes `Fade` (the per-Group alpha path), the six native
+    /// The engine executes `Fade` (the ghost + per-layer row-fade crossfade), the six native
     /// shader effects ([`crate::scene_transition`]) and every registered ISF
     /// transition-shaped module (the same list `Scenes.vue` shows in its
     /// transition picker); `None` is preserved so a manual change can still
@@ -1122,7 +1128,12 @@ impl Store {
                 ) {
                     if self.scene_is_standalone(&scene_id) {
                         // The pick landed on a standalone Scene: the whole
-                        // screen follows, not just this row.
+                        // screen follows, not just this row. Wait for any
+                        // in-flight row fade so it is not snapped to
+                        // completion before the whole-screen fade starts.
+                        if !self.performance.row_transitions.is_empty() {
+                            continue;
+                        }
                         self.apply_scene_action(&single_param("sceneId", &scene_id))?;
                         return Ok(json!({ "advanced": advanced + 1 }));
                     }
@@ -1232,6 +1243,12 @@ impl Store {
                 if self.scene_is_standalone(&next_scene) {
                     // The first cell to reach a standalone Scene takes the
                     // whole screen with it; no further row advances this tick.
+                    // Defer while any row fade is still in flight so the fade
+                    // is not snapped to completion before the whole-screen
+                    // fade starts; the pending advance retries next tick.
+                    if !self.performance.row_transitions.is_empty() {
+                        continue;
+                    }
                     self.apply_scene_action(&single_param("sceneId", &next_scene))?;
                     return Ok(json!({ "advanced": advanced + 1 }));
                 }
@@ -1334,6 +1351,13 @@ impl Store {
         scene_id: &str,
         row: usize,
     ) -> Result<Option<RowApplyOutcome>, StoreError> {
+        // A standalone Scene is always applied whole-scene, from every source
+        // (including a row cell). That also keeps the Auto-mode standalone
+        // hold instead of breaking it.
+        if self.scene_is_standalone(scene_id) {
+            self.apply_scene_action(&single_param("sceneId", scene_id))?;
+            return Ok(None);
+        }
         // A per-row apply breaks a live standalone Scene's whole-screen hold:
         // the user (or the exit path) has chosen this row's cell directly.
         self.performance.standalone = None;
@@ -1413,6 +1437,11 @@ impl Store {
         let Some(transition) = self.performance.transition.take() else {
             return;
         };
+        if transition.shader_effect().is_none() {
+            // A Fade owns per-layer row fades: finish any still-running ones
+            // so direct callers cannot leave stale row transitions or ghosts.
+            self.complete_all_row_transitions();
+        }
         for (group_id, alpha) in &transition.to {
             self.set_group_alpha(group_id, *alpha, true);
         }
@@ -1427,7 +1456,8 @@ impl Store {
     /// `effect` is the already-resolved shader effect (native or ISF). A
     /// `Some` effect leaves a pending capture request for the window loop (see
     /// [`Store::take_pending_transition_capture`]); `Fade` and unknown kinds
-    /// pass `None`, do not capture, and keep the alpha path.
+    /// pass `None`, do not capture, and also install per-layer row fades (the
+    /// shared ghost + row-fade crossfade path).
     pub(crate) fn begin_whole_scene_transition(
         &mut self,
         from: Vec<(String, f64)>,
@@ -1438,6 +1468,10 @@ impl Store {
         let duration =
             normalize_transition_duration(self.scenes.performance.get("transitionSeconds"));
         self.pending_transition_capture = effect.clone();
+        let fade = effect.is_none() && kind == FADE_TRANSITION;
+        if fade {
+            self.install_whole_scene_row_transitions(&from, &to, 0.0, duration);
+        }
         self.performance.transition = Some(WholeSceneTransition {
             from,
             to,
@@ -1448,6 +1482,76 @@ impl Store {
         });
         self.performance.progress_emit_elapsed = 0.0;
         self.deltas.push("scenes/SET_TRANSITIONING", json!(true));
+    }
+
+    /// Install the per-layer `RowTransition`s a whole-scene Fade drives.
+    ///
+    /// Fade reuses the row-fade crossfade so every Layer pairs its outgoing
+    /// ghost with its incoming Groups and inheriting rows sample the blended
+    /// texture instead of the raw incoming one. Groups are grouped by
+    /// `scene_row` (in `from`/`to` order); a Group without a layer stamp gets
+    /// a synthetic unique row key so nothing is dropped.
+    fn install_whole_scene_row_transitions(
+        &mut self,
+        from: &[(String, f64)],
+        to: &[(String, f64)],
+        elapsed: f64,
+        duration: f64,
+    ) {
+        let max_real_row = self
+            .state
+            .groups
+            .iter()
+            .filter_map(|group| group.scene_row)
+            .chain(self.performance.rows.keys().copied())
+            .chain(self.performance.row_transitions.keys().copied())
+            .max();
+        let mut next_synthetic = max_real_row.map(|row| row + 1).unwrap_or(0);
+        let mut rows: BTreeMap<usize, RowTransition> = BTreeMap::new();
+        for (group_id, alpha) in from {
+            let row = self.transition_row_for(group_id, &mut next_synthetic);
+            let entry = rows.entry(row).or_insert_with(|| RowTransition {
+                row,
+                group_ids: Vec::new(),
+                ghost_group_ids: Vec::new(),
+                from_alphas: Vec::new(),
+                target_alphas: Vec::new(),
+                elapsed,
+                duration,
+            });
+            entry.ghost_group_ids.push(group_id.clone());
+            entry.from_alphas.push(*alpha);
+        }
+        for (group_id, alpha) in to {
+            let row = self.transition_row_for(group_id, &mut next_synthetic);
+            let entry = rows.entry(row).or_insert_with(|| RowTransition {
+                row,
+                group_ids: Vec::new(),
+                ghost_group_ids: Vec::new(),
+                from_alphas: Vec::new(),
+                target_alphas: Vec::new(),
+                elapsed,
+                duration,
+            });
+            entry.group_ids.push(group_id.clone());
+            entry.target_alphas.push(*alpha);
+        }
+        self.performance.row_transitions = rows;
+    }
+
+    /// The row a whole-scene transition's Group belongs to, allocating a
+    /// synthetic unique row key for a Group with no layer stamp.
+    fn transition_row_for(&self, group_id: &str, next_synthetic: &mut usize) -> usize {
+        if let Some(row) = self
+            .state
+            .find_group(group_id)
+            .and_then(|group| group.scene_row)
+        {
+            return row;
+        }
+        let row = *next_synthetic;
+        *next_synthetic += 1;
+        row
     }
 
     /// Take the capture request a just-started shader transition left behind.
@@ -1461,7 +1565,7 @@ impl Store {
         self.pending_transition_capture.take()
     }
 
-    /// Downgrade the active whole-scene transition to the Fade alpha path.
+    /// Downgrade the active whole-scene transition to the Fade crossfade.
     ///
     /// Used when the outgoing frame could not be captured (no main texture yet,
     /// a resize invalidated it) or the effect could not compile. The change is
@@ -1480,6 +1584,8 @@ impl Store {
         }
         let from = transition.from.clone();
         let to = transition.to.clone();
+        let elapsed = transition.elapsed;
+        let duration = transition.duration;
         // Resume the Fade from the transition's *current* eased progress; the
         // JS only clears the shader and lets the next tick lerp, so a fallback
         // at 90% must not snap the incoming Scene off (R-36).
@@ -1492,8 +1598,15 @@ impl Store {
             self.set_group_alpha(group_id, alpha * eased, true);
         }
         for (group_id, alpha) in &from {
+            if let Some(group) = self.state.find_group_mut(group_id) {
+                group.hidden = false;
+                group.transition_ghost = Some(true);
+            }
             self.set_group_alpha(group_id, alpha * (1.0 - eased), true);
         }
+        // Continue seamlessly as a Fade: install the layer row fades at the
+        // transition's current timeline.
+        self.install_whole_scene_row_transitions(&from, &to, elapsed, duration);
         true
     }
 
@@ -1502,7 +1615,9 @@ impl Store {
     /// A shader transition advances only its timeline: both Scenes render at
     /// their final opacity and the effect does the blending, exactly like the
     /// JS `if (!transition.shader)` guard around the alpha loop. The Fade path
-    /// keeps animating the Groups' alphas.
+    /// normally leaves the alphas to its per-layer row fades (so no Group is
+    /// animated twice); only when no row fade covers it (direct/final tick)
+    /// does it run the per-Group alpha loop.
     fn advance_whole_scene_transition(&mut self, delta: f64, emit_progress: bool) {
         let Some(mut transition) = self.performance.transition.clone() else {
             return;
@@ -1510,7 +1625,7 @@ impl Store {
         transition.elapsed += delta;
         let progress = transition.progress();
 
-        if transition.shader_effect().is_none() {
+        if transition.shader_effect().is_none() && self.performance.row_transitions.is_empty() {
             let eased = smoothstep(progress);
             for (group_id, alpha) in &transition.to {
                 self.set_group_alpha(group_id, alpha * eased, emit_progress);
@@ -3889,5 +4004,371 @@ void main() {
                 );
             }
         }
+    }
+
+    #[test]
+    fn entering_a_standalone_scene_from_a_row_cell_applies_the_whole_scene() {
+        let mut store = store_with_scenes();
+        set_standalone(&mut store, "scene-b", true);
+        store
+            .dispatch("scenes/applyScene", json!({ "sceneId": "scene-a" }))
+            .expect("apply a");
+        store
+            .dispatch(
+                "scenes/applySceneRow",
+                json!({ "sceneId": "scene-b", "rowIndex": 0 }),
+            )
+            .expect("apply row");
+
+        let live: Vec<&Group> = store
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.transition_ghost != Some(true))
+            .collect();
+        assert!(!live.is_empty(), "the Scene is live");
+        for group in live {
+            assert_eq!(
+                group.scene_id.as_deref(),
+                Some("scene-b"),
+                "a standalone cell click applies the whole Scene across every row"
+            );
+            assert!(group.scene_row.is_some());
+        }
+        let transition = store
+            .whole_scene_transition()
+            .cloned()
+            .expect("a whole-scene transition is recorded");
+        assert_eq!(transition.kind, FADE_TRANSITION);
+        assert_eq!(
+            transition.duration, 1.0,
+            "entering standalone falls back to the configured Fade duration even when None is allowed"
+        );
+    }
+
+    #[test]
+    fn manual_row_apply_of_a_standalone_scene_keeps_the_standalone_hold_in_auto_mode() {
+        let mut store = store_with_scenes();
+        set_standalone(&mut store, "scene-c", true);
+        store
+            .dispatch("scenes/startPerformance", json!({}))
+            .expect("start");
+        store.drain_deltas();
+        store
+            .dispatch(
+                "scenes/applySceneRow",
+                json!({ "sceneId": "scene-c", "rowIndex": 1 }),
+            )
+            .expect("apply row");
+
+        assert_eq!(
+            store
+                .standalone_runtime()
+                .map(|runtime| runtime.scene_id.as_str()),
+            Some("scene-c"),
+            "a manual standalone apply preserves the Auto-mode hold"
+        );
+        let live: Vec<&Group> = store
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.transition_ghost != Some(true))
+            .collect();
+        assert!(!live.is_empty(), "the Scene is live");
+        assert!(
+            live.iter()
+                .all(|group| group.scene_id.as_deref() == Some("scene-c")),
+            "the standalone Scene applies across every row: {:?}",
+            live.iter()
+                .map(|group| group.scene_id.as_deref())
+                .collect::<Vec<_>>()
+        );
+        let transition = store
+            .whole_scene_transition()
+            .cloned()
+            .expect("a whole-scene Fade runs");
+        assert_eq!(transition.kind, FADE_TRANSITION);
+    }
+
+    #[test]
+    fn whole_scene_fade_drives_paired_row_transitions_with_ghosts() {
+        let mut store = store_with_scenes();
+        store
+            .dispatch(
+                "scenes/updatePerformance",
+                json!({ "config": { "allowedTransitions": ["Fade"], "transitionSeconds": 1 } }),
+            )
+            .expect("config");
+        store
+            .dispatch("scenes/applyScene", json!({ "sceneId": "scene-b" }))
+            .expect("apply b");
+        store
+            .dispatch("scenes/applyScene", json!({ "sceneId": "scene-c" }))
+            .expect("apply c");
+
+        let transition = store
+            .whole_scene_transition()
+            .cloned()
+            .expect("a whole-scene Fade is running");
+        assert_eq!(transition.kind, FADE_TRANSITION);
+        assert_eq!(transition.duration, 1.0);
+
+        for row in 0..2 {
+            let row_transition = store
+                .row_transition(row)
+                .cloned()
+                .unwrap_or_else(|| panic!("row {row} has a paired RowTransition"));
+            assert_eq!(row_transition.duration, 1.0);
+            assert!(
+                !row_transition.ghost_group_ids.is_empty(),
+                "row {row} keeps the outgoing Groups as ghosts"
+            );
+            assert!(
+                !row_transition.group_ids.is_empty(),
+                "row {row} fades in the incoming Groups"
+            );
+            for id in &row_transition.ghost_group_ids {
+                let group = store
+                    .state()
+                    .find_group(id)
+                    .unwrap_or_else(|| panic!("ghost {id} is in state"));
+                assert_eq!(
+                    group.scene_id.as_deref(),
+                    Some("scene-b"),
+                    "row {row} ghost {id} comes from the outgoing Scene"
+                );
+                assert_eq!(group.scene_row, Some(row));
+                assert!(
+                    transition.from.iter().any(|(from_id, _)| from_id == id),
+                    "row {row} ghost {id} is recorded in the whole-scene from list"
+                );
+            }
+            for id in &row_transition.group_ids {
+                let group = store
+                    .state()
+                    .find_group(id)
+                    .unwrap_or_else(|| panic!("incoming {id} is in state"));
+                assert_eq!(
+                    group.scene_id.as_deref(),
+                    Some("scene-c"),
+                    "row {row} incoming {id} comes from the target Scene"
+                );
+                assert_eq!(group.scene_row, Some(row));
+                assert!(
+                    transition.to.iter().any(|(to_id, _)| to_id == id),
+                    "row {row} incoming {id} is recorded in the whole-scene to list"
+                );
+            }
+        }
+        for (group_id, _) in &transition.from {
+            let group = store
+                .state()
+                .find_group(group_id)
+                .unwrap_or_else(|| panic!("outgoing {group_id} survives"));
+            assert_eq!(group.transition_ghost, Some(true));
+            assert!(!group.hidden, "a Fade ghost is visible, not hidden");
+        }
+        for (group_id, _) in &transition.to {
+            let group = store
+                .state()
+                .find_group(group_id)
+                .unwrap_or_else(|| panic!("incoming {group_id} exists"));
+            assert_eq!(group.alpha, 0.0);
+            assert_ne!(group.transition_ghost, Some(true));
+        }
+
+        tick(&mut store, 0.5);
+        for row in 0..2 {
+            let row_transition = store
+                .row_transition(row)
+                .cloned()
+                .unwrap_or_else(|| panic!("row {row} fade still runs"));
+            assert!(
+                (row_transition.progress() - 0.5).abs() < 1e-6,
+                "row {row} progress {}",
+                row_transition.progress()
+            );
+        }
+        for (group_id, _) in &transition.from {
+            let alpha = store
+                .state()
+                .find_group(group_id)
+                .expect("ghost is still live")
+                .alpha;
+            assert!(
+                (alpha - 0.5).abs() < 1e-6,
+                "ghost {group_id} alpha {alpha} mid-fade"
+            );
+        }
+        for (group_id, _) in &transition.to {
+            let alpha = store
+                .state()
+                .find_group(group_id)
+                .expect("incoming group is live")
+                .alpha;
+            assert!(
+                (alpha - 0.5).abs() < 1e-6,
+                "incoming {group_id} alpha {alpha} mid-fade"
+            );
+        }
+
+        tick(&mut store, 0.6);
+        assert!(store.row_transition(0).is_none());
+        assert!(store.row_transition(1).is_none());
+        assert!(store.whole_scene_transition().is_none());
+        for (group_id, _) in &transition.from {
+            assert!(
+                store.state().find_group(group_id).is_none(),
+                "outgoing {group_id} is removed at completion"
+            );
+        }
+        for (group_id, _) in &transition.to {
+            assert_eq!(
+                store.state().find_group(group_id).expect("incoming").alpha,
+                1.0
+            );
+        }
+    }
+
+    #[test]
+    fn fade_fallback_from_a_shader_exposes_paired_row_fades() {
+        let mut store = store_with_scenes();
+        store
+            .dispatch(
+                "scenes/updatePerformance",
+                json!({ "config": { "allowedTransitions": ["Three Wipe"], "transitionSeconds": 1 } }),
+            )
+            .expect("config");
+        store
+            .dispatch("scenes/applyScene", json!({ "sceneId": "scene-b" }))
+            .expect("apply b");
+        store
+            .dispatch("scenes/applyScene", json!({ "sceneId": "scene-c" }))
+            .expect("apply c");
+        tick(&mut store, 0.5);
+        let shader = store
+            .whole_scene_transition()
+            .cloned()
+            .expect("a shader transition is running");
+        assert_eq!(shader.kind, "Three Wipe");
+
+        assert!(store.fall_back_scene_transition_to_fade());
+        let fade = store
+            .whole_scene_transition()
+            .cloned()
+            .expect("the transition survives the fallback");
+        assert_eq!(fade.kind, FADE_TRANSITION);
+        for row in 0..2 {
+            let row_transition = store
+                .row_transition(row)
+                .cloned()
+                .unwrap_or_else(|| panic!("row {row} fade exists after fallback"));
+            assert_eq!(row_transition.duration, 1.0);
+            assert!(
+                (row_transition.progress() - 0.5).abs() < 1e-6,
+                "row {row} resumes from the current progress: {}",
+                row_transition.progress()
+            );
+        }
+        for (group_id, _) in &fade.from {
+            let group = store
+                .state()
+                .find_group(group_id)
+                .expect("outgoing group survives");
+            assert!(
+                !group.hidden,
+                "the fade fallback reveals the outgoing ghost"
+            );
+            assert_eq!(group.transition_ghost, Some(true));
+            assert!(
+                (group.alpha - 0.5).abs() < 1e-6,
+                "outgoing {group_id} alpha {} after fallback",
+                group.alpha
+            );
+        }
+        for (group_id, _) in &fade.to {
+            let group = store
+                .state()
+                .find_group(group_id)
+                .expect("incoming group exists");
+            assert!(
+                (group.alpha - 0.5).abs() < 1e-6,
+                "incoming {group_id} alpha {} after fallback",
+                group.alpha
+            );
+        }
+    }
+
+    #[test]
+    fn auto_standalone_entry_waits_for_in_flight_row_fades() {
+        let mut store = store_with_scenes();
+        store
+            .dispatch(
+                "scenes/updatePerformance",
+                json!({
+                    "config": {
+                        "allowedTransitions": ["Fade"],
+                        "transitionSeconds": 1,
+                        "order": "in-order",
+                    }
+                }),
+            )
+            .expect("config");
+        set_standalone(&mut store, "scene-b", true);
+        store
+            .dispatch("scenes/startPerformance", json!({}))
+            .expect("start");
+
+        let _ = store
+            .apply_scene_row_transition("scene-c", 1)
+            .expect("row fade");
+        assert!(
+            store.row_transition(1).is_some(),
+            "row 1 has an in-flight crossfade"
+        );
+
+        let row = store.performance.rows.get_mut(&0).expect("row 0 runtime");
+        row.dwell_target = 1.0;
+        row.dwell_elapsed = 1.0;
+        row.next_scene_id = None;
+        row.pick_pending = false;
+
+        tick(&mut store, 0.05);
+        assert!(
+            store.whole_scene_transition().is_none(),
+            "standalone entry waits while a row fade is still in flight"
+        );
+        assert!(
+            store.row_transition(1).is_some(),
+            "the in-flight row fade is not snapped to completion"
+        );
+        assert!(
+            store
+                .state()
+                .groups
+                .iter()
+                .filter(|group| group.transition_ghost != Some(true))
+                .all(|group| group.scene_id.as_deref() != Some("scene-b")),
+            "no row shows the standalone Scene before the fade finishes"
+        );
+
+        tick(&mut store, 1.0);
+        let transition = store
+            .whole_scene_transition()
+            .cloned()
+            .expect("the deferred standalone entry now starts");
+        assert_eq!(transition.kind, FADE_TRANSITION);
+        let live: Vec<&Group> = store
+            .state()
+            .groups
+            .iter()
+            .filter(|group| group.transition_ghost != Some(true))
+            .collect();
+        assert!(!live.is_empty(), "the standalone Scene is live");
+        assert!(
+            live.iter()
+                .all(|group| group.scene_id.as_deref() == Some("scene-b")),
+            "every live row shows the standalone Scene"
+        );
     }
 }

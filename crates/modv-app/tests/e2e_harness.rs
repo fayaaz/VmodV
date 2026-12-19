@@ -197,3 +197,127 @@ fn control_socket_reports_errors_reconnects_and_logs() {
     app.quit();
     app.assert_exit(0);
 }
+
+#[test]
+fn entering_a_standalone_scene_crossfades_in_the_real_binary() {
+    let mut app = VmodvHarness::builder().width(640).height(360).spawn();
+    app.wait_ready();
+
+    let state = app.state();
+    let with_groups: Vec<Value> = state["scenes"]
+        .as_array()
+        .expect("scenes array")
+        .iter()
+        .filter(|scene| {
+            scene
+                .get("layers")
+                .and_then(Value::as_array)
+                .is_some_and(|layers| {
+                    layers.iter().any(|layer| {
+                        layer
+                            .get("groups")
+                            .and_then(Value::as_array)
+                            .is_some_and(|groups| !groups.is_empty())
+                    })
+                })
+        })
+        .cloned()
+        .collect();
+    assert!(
+        with_groups.len() >= 2,
+        "the seeded Scene set has at least two Scenes with Groups"
+    );
+    let source_id = with_groups[0]["id"]
+        .as_str()
+        .expect("source Scene id")
+        .to_string();
+    let target_id = with_groups[1]["id"]
+        .as_str()
+        .expect("target Scene id")
+        .to_string();
+    assert_ne!(source_id, target_id);
+
+    app.dispatch(
+        "scenes/setSceneStandalone",
+        json!({ "sceneId": target_id, "standalone": true }),
+    );
+    app.dispatch(
+        "scenes/updatePerformance",
+        json!({ "config": { "allowedTransitions": ["None"], "transitionSeconds": 2 } }),
+    );
+    app.dispatch("scenes/applyScene", json!({ "sceneId": source_id }));
+    app.dispatch("scenes/applyScene", json!({ "sceneId": target_id }));
+
+    let is_ghost =
+        |group: &Value| group.get("transitionGhost").and_then(Value::as_bool) == Some(true);
+
+    let state = app.state();
+    let groups = state["groups"].as_array().expect("groups array");
+    assert!(
+        groups.iter().any(|group| {
+            is_ghost(group)
+                && group.get("sceneId").and_then(Value::as_str) == Some(source_id.as_str())
+        }),
+        "entering a standalone Scene keeps the outgoing Groups alive as transitionGhost: {state}"
+    );
+    let incoming: Vec<&Value> = groups
+        .iter()
+        .filter(|group| {
+            !is_ghost(group)
+                && group.get("sceneId").and_then(Value::as_str) == Some(target_id.as_str())
+        })
+        .collect();
+    assert!(
+        !incoming.is_empty(),
+        "the incoming target Scene Groups are live: {state}"
+    );
+    assert!(
+        incoming
+            .iter()
+            .any(|group| { group.get("alpha").and_then(Value::as_f64).unwrap_or(1.0) < 1.0 }),
+        "at least one incoming target Group is still fading in: {state}"
+    );
+
+    let mut cleared = false;
+    let mut last_state = Value::Null;
+    for _ in 0..80 {
+        last_state = app.state();
+        let groups = last_state["groups"].as_array().expect("groups array");
+        if !groups.iter().any(is_ghost) {
+            cleared = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(
+        cleared,
+        "the standalone crossfade completes within 8 s: {last_state}"
+    );
+
+    let groups = last_state["groups"].as_array().expect("groups array");
+    let live_scene_groups: Vec<&Value> = groups
+        .iter()
+        .filter(|group| !is_ghost(group) && group.get("sceneId").and_then(Value::as_str).is_some())
+        .collect();
+    assert!(
+        !live_scene_groups.is_empty(),
+        "the target Scene stays live: {last_state}"
+    );
+    assert!(
+        live_scene_groups.iter().all(|group| {
+            group.get("sceneId").and_then(Value::as_str) == Some(target_id.as_str())
+        }),
+        "only target Scene Groups remain live after the crossfade: {last_state}"
+    );
+    assert!(
+        !groups.iter().any(|group| {
+            !is_ghost(group)
+                && group.get("sceneId").and_then(Value::as_str) == Some(source_id.as_str())
+        }),
+        "no source Scene Groups remain live after the crossfade: {last_state}"
+    );
+
+    let quit = app.quit();
+    assert_eq!(quit["quitting"], json!(true), "{quit}");
+    app.assert_exit(0);
+}

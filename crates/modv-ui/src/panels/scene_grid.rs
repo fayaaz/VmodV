@@ -2387,8 +2387,13 @@ fn draw_scene_cell(
             .is_some_and(|position| dot_hit.contains(position));
     if response.clicked() && !cell_dot_clicked && !cell.is_empty() && !press_on_dot {
         // A cell click swaps only that row's layer, matching the Scene grid's
-        // per-row model. Applying the whole column is the header's job.
-        actions.push(apply_scene_row_action(&scene.id, row));
+        // per-row model, except for a standalone Scene: that is always shown
+        // whole-scene, so its cell applies the whole Scene.
+        actions.push(if scene.standalone {
+            apply_scene_action(&scene.id)
+        } else {
+            apply_scene_row_action(&scene.id, row)
+        });
     }
     if response.double_clicked() && !cell_dot_clicked && cell.is_empty() && !press_on_dot {
         actions.push(UiAction::new(

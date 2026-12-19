@@ -4158,6 +4158,21 @@ impl VmodvApp {
             .unwrap_or((self.cli.width, self.cli.height));
 
         if let Value::Object(map) = &mut state {
+            // `sync_state` is built from the preset document, which drops
+            // `transitionGhost` Groups so they are never saved. The control
+            // protocol reports the *live* state, so include the in-flight
+            // ghosts (with their `transitionGhost: true` stamp) for e2e
+            // diagnostics and real-binary transition assertions.
+            if let Some(Value::Array(groups)) = map.get_mut("groups") {
+                groups.extend(
+                    self.store
+                        .state()
+                        .groups
+                        .iter()
+                        .filter(|group| group.transition_ghost == Some(true))
+                        .map(|group| group.for_preset_save()),
+                );
+            }
             map.insert(
                 "audio".to_string(),
                 serde_json::json!({

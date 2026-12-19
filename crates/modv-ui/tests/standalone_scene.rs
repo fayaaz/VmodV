@@ -126,3 +126,55 @@ fn a_standalone_scene_header_is_marked_and_the_menu_turns_it_off() {
         serde_json::json!({ "sceneId": "scene-a", "standalone": false })
     );
 }
+
+#[test]
+fn clicking_a_standalone_scene_cell_applies_the_whole_scene() {
+    let mut harness = grid_harness(snapshot(true));
+    harness.run();
+
+    harness.get_by_label("Alpha Group 1").click();
+    harness.run();
+
+    let actions = harness.state_mut().take_actions();
+    let whole = find(&actions, "scenes/applyScene");
+    let row = find(&actions, "scenes/applySceneRow");
+    assert_eq!(
+        whole.len(),
+        1,
+        "clicking a standalone Scene cell applies the whole Scene: {actions:?}"
+    );
+    assert_eq!(
+        whole[0].payload,
+        serde_json::json!({ "sceneId": "scene-a" })
+    );
+    assert!(
+        row.is_empty(),
+        "a standalone cell must not dispatch a per-row apply: {actions:?}"
+    );
+}
+
+#[test]
+fn clicking_an_ordinary_scene_cell_applies_that_row() {
+    let mut harness = grid_harness(snapshot(false));
+    harness.run();
+
+    harness.get_by_label("Alpha Group 1").click();
+    harness.run();
+
+    let actions = harness.state_mut().take_actions();
+    let whole = find(&actions, "scenes/applyScene");
+    let row = find(&actions, "scenes/applySceneRow");
+    assert_eq!(
+        row.len(),
+        1,
+        "an ordinary Scene cell dispatches one row apply: {actions:?}"
+    );
+    assert_eq!(
+        row[0].payload,
+        serde_json::json!({ "sceneId": "scene-a", "rowIndex": 0 })
+    );
+    assert!(
+        whole.is_empty(),
+        "an ordinary cell must not apply the whole Scene: {actions:?}"
+    );
+}

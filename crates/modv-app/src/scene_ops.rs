@@ -62,15 +62,18 @@
 //! Preset restore (`Store::restore`) is a separate path: it keeps the
 //! document's ids as the live ids; only Scene apply/import mints fresh ones.
 //! The crossfade style comes from
-//! `pickTransitionName`: `None` applies immediately, `Fade` keeps the outgoing
-//! Scene-stamped Groups in the layer stack for `transitionSeconds` and fades
-//! their alphas against the incoming set (the Fade branch of `applySceneNow`),
-//! and a native shader effect keeps them at full alpha but hidden while
-//! [`crate::scene_transition`] runs over the captured outgoing frame. Groups
-//! that belong to no Scene survive every path. Row positions follow the Scene
-//! document (`sceneRow`, named rows resolved through
-//! [`modv_engine::scene_rows::assign_scene_row_indexes`]) and `null` row holes
-//! leave the live row untouched.
+//! `pickTransitionName`: `None` applies immediately for ordinary Scenes,
+//! `Fade` keeps the outgoing Scene-stamped Groups in the layer stack as
+//! visible `transitionGhost`s and drives per-layer `RowTransition`s (shared
+//! with the row-fade crossfade path) over `transitionSeconds`, and a native
+//! shader effect keeps them at full alpha but hidden while
+//! [`crate::scene_transition`] runs over the captured outgoing frame. Entering
+//! a standalone Scene never uses `None` (it falls back to `Fade`) and a row
+//! apply targeting one is redirected to a whole-scene apply; see
+//! `docs/scene-transitions.md`. Groups that belong to no Scene survive every
+//! path. Row positions follow the Scene document (`sceneRow`, named rows
+//! resolved through [`modv_engine::scene_rows::assign_scene_row_indexes`]) and
+//! `null` row holes leave the live row untouched.
 //!
 //! ## Known simplifications (documented, not silent)
 //!
@@ -138,8 +141,8 @@ use modv_engine::scene_link_defaults::{
 };
 use modv_engine::scene_rows::{
     disabled_cells_json, get_layer_count, get_layer_groups, get_layer_label, is_layer_cell_empty,
-    matches_row_name, normalize_disabled_cells_for_scenes, normalize_row_names,
-    row_family_is_shared, set_scene_cell_disabled, strict_matches_row_name,
+    is_scene_standalone, matches_row_name, normalize_disabled_cells_for_scenes,
+    normalize_row_names, row_family_is_shared, set_scene_cell_disabled, strict_matches_row_name,
 };
 use modv_engine::scene_timing::{
     TimingUnit, normalize_scene_timing_values, normalize_timing_config,
@@ -1065,7 +1068,17 @@ impl Store {
         // while the compositor runs the effect over the captured outgoing
         // frame. The outgoing Groups are hidden, not faded, for the shader
         // path, so only one animation runs.
-        let transition_name = self.pick_scene_transition_name();
+        //
+        // Entering a standalone Scene is always a whole-scene crossfade: the
+        // instant `None` transition is replaced with `Fade` so a standalone
+        // Scene never pops in (see docs/scene-transitions.md). The legacy
+        // `raw` document is checked too because the oldest Scene shape drops
+        // unknown keys during normalisation.
+        let target_standalone = is_scene_standalone(&scene) || is_scene_standalone(&raw);
+        let mut transition_name = self.pick_scene_transition_name();
+        if target_standalone && transition_name == NONE_TRANSITION {
+            transition_name = FADE_TRANSITION.to_string();
+        }
         let effect =
             crate::scene_transition::TransitionEffect::from_name(&transition_name, &self.registry);
         // A name that is neither `Fade`, `None` nor a runnable effect (an
@@ -1112,6 +1125,14 @@ impl Store {
                         self.remove_input(&input_id);
                     }
                     set_group_input_id(&mut group, key, None);
+                }
+                if !shader {
+                    // A Fade ghost stays visible and is labelled as a ghost so
+                    // the compositor pairs it with its incoming Group in the
+                    // per-layer row fade (the shader path hides outgoing
+                    // Groups through `SceneTransitionInfo::from_groups`).
+                    group.hidden = false;
+                    group.transition_ghost = Some(true);
                 }
                 from.push((group.id.clone(), group.alpha));
                 self.state.groups.insert(insert_at, group);
