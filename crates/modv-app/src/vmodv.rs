@@ -1786,7 +1786,7 @@ impl VmodvApp {
         }
 
         let mut user_commands = Vec::new();
-        if let Some((ui_frame, suboptimal)) = &ui_frame {
+        if let Some((ui_frame, _)) = &ui_frame {
             let (width, height) = ui_surface.dimensions();
             let screen_descriptor = ScreenDescriptor {
                 size_in_pixels: [width, height],
@@ -1830,9 +1830,6 @@ impl VmodvApp {
                     &screen_descriptor,
                 );
             }
-            if *suboptimal {
-                ui_surface.reconfigure(&engine.device);
-            }
         }
 
         engine.queue.submit(
@@ -1840,9 +1837,11 @@ impl VmodvApp {
                 .into_iter()
                 .chain(std::iter::once(encoder.finish())),
         );
-        if let Some((frame, _)) = ui_frame {
-            engine.queue.present(frame);
-        }
+        present_surface_frame(
+            ui_frame,
+            |frame| engine.queue.present(frame),
+            || ui_surface.reconfigure(&engine.device),
+        );
         if let Some((frame, suboptimal)) = output_frame {
             engine.queue.present(frame);
             if suboptimal && let Some(output) = &mut self.output {
@@ -5461,6 +5460,20 @@ fn should_request_redraw(is_redraw_requested: bool, repaint: bool) -> bool {
     repaint && !is_redraw_requested
 }
 
+/// Present a surface frame before reconfiguring a suboptimal surface.
+fn present_surface_frame<T>(
+    frame: Option<(T, bool)>,
+    present: impl FnOnce(T),
+    reconfigure: impl FnOnce(),
+) {
+    if let Some((frame, suboptimal)) = frame {
+        present(frame);
+        if suboptimal {
+            reconfigure();
+        }
+    }
+}
+
 /// Admit one redraw per pacer deadline from either the UI or output window.
 fn advance_frame_pacer(pacer: &mut FramePacer, now: Instant, is_ui: bool, is_output: bool) -> bool {
     if (!is_ui && !is_output) || !pacer.due(now) {
@@ -5543,6 +5556,19 @@ mod tests {
     fn ordinary_events_still_request_a_redraw() {
         assert!(should_request_redraw(false, true));
         assert!(!should_request_redraw(false, false));
+    }
+
+    #[test]
+    fn suboptimal_surface_reconfigures_after_present() {
+        use std::cell::RefCell;
+
+        let events = RefCell::new(Vec::new());
+        present_surface_frame(
+            Some(((), true)),
+            |()| events.borrow_mut().push("present"),
+            || events.borrow_mut().push("reconfigure"),
+        );
+        assert_eq!(events.into_inner(), ["present", "reconfigure"]);
     }
 
     #[test]
