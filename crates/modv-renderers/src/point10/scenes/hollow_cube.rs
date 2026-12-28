@@ -2376,8 +2376,9 @@ mod tests {
             };
         }
 
-        // A — the canonical roster gains exactly these three Point10 scenes.
-        // Keep this set-based: the implementation is free to choose a stable
+        // A — the ported roster gains exactly these three Point10 scenes;
+        // VmodV-only additions are listed separately below. Keep this set-based:
+        // the implementation is free to choose a stable
         // insertion order without weakening the registry contract.
         let scenes = all_scenes();
         let names: Vec<&str> = scenes.iter().map(|scene| scene.name()).collect();
@@ -2444,6 +2445,7 @@ mod tests {
         expected_names.push("Cyber Spore");
         expected_names.push("Shatter");
         expected_names.push("Text Cube");
+        expected_names.push("Ocean2");
         expected_names.extend_from_slice(&NEW_NAMES);
         expected_names.sort_unstable();
         let mut actual_names = names.clone();
@@ -2461,8 +2463,8 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         check!(
-            scenes.len() == 63,
-            "A: expected 63 Point10 scenes, got {}",
+            scenes.len() == 64,
+            "A: expected 64 Point10 scenes, got {}",
             scenes.len()
         );
         let mut unique_names = names.clone();
@@ -2504,21 +2506,21 @@ mod tests {
             );
         }
 
-        // G — the committed parity baseline and generated catalogue gain the
-        // same three canonical names and counts. These are intentionally data
+        // G — the committed parity baseline and generated catalogue carry the
+        // same complete roster and counts. These are intentionally data
         // contracts so the RED run names the fixture/doc work explicitly.
         let manifest: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../../tests/fixtures/module-parity.json"
         ))
         .expect("module-parity.json must parse");
         check!(
-            manifest["counts"]["point10"].as_u64() == Some(63),
-            "G: module-parity point10 count must be 63, got {:?}",
+            manifest["counts"]["point10"].as_u64() == Some(64),
+            "G: module-parity point10 count must be 64, got {:?}",
             manifest["counts"]["point10"]
         );
         check!(
-            manifest["counts"]["total"].as_u64() == Some(564),
-            "G: module-parity total must be 564, got {:?}",
+            manifest["counts"]["total"].as_u64() == Some(565),
+            "G: module-parity total must be 565, got {:?}",
             manifest["counts"]["total"]
         );
         let manifest_names: Vec<&str> = manifest["point10"]
@@ -2528,8 +2530,8 @@ mod tests {
             .map(|name| name.as_str().expect("point10 name"))
             .collect();
         check!(
-            manifest_names.len() == 63,
-            "G: module-parity point10 array must contain 63 names, got {}",
+            manifest_names.len() == 64,
+            "G: module-parity point10 array must contain 64 names, got {}",
             manifest_names.len()
         );
         for name in NEW_NAMES {
@@ -2547,13 +2549,13 @@ mod tests {
             serde_json::from_str(include_str!("../../../../../docs/modules/modules.json"))
                 .expect("generated module catalogue must parse");
         check!(
-            docs["counts"]["point10"].as_u64() == Some(63),
-            "G: generated catalogue point10 count must be 63, got {:?}",
+            docs["counts"]["point10"].as_u64() == Some(64),
+            "G: generated catalogue point10 count must be 64, got {:?}",
             docs["counts"]["point10"]
         );
         check!(
-            docs["counts"]["total"].as_u64() == Some(469),
-            "G: generated catalogue total must be 469, got {:?}",
+            docs["counts"]["total"].as_u64() == Some(470),
+            "G: generated catalogue total must be 470, got {:?}",
             docs["counts"]["total"]
         );
         let doc_point10: Vec<&str> = docs["modules"]

@@ -31,6 +31,7 @@ are loaded from and what that means when redistributing a build.
 | `crates/modv-renderers/src/point10/scenes/spore/` (all files) | [Codevember 2026 / 16 "Spore"](https://spite.github.io/codevember-2026/16/) ([source](https://github.com/spite/codevember-2026)) | Jaume Sanchez / thespite | MIT |
 | `crates/modv-renderers/src/point10/scenes/shatter/` (all files, incl. `suzanne.obj`) | [Codevember 2026 / 02 "Shatter"](https://spite.github.io/codevember-2026/2/) ([source](https://github.com/spite/codevember-2026)) | Jaume Sanchez / thespite | MIT |
 | `crates/modv-renderers/src/point10/scenes/glyph_rain.rs` | [PlayCanvas engine — Gaussian Splatting FX / Glyph Rain](https://github.com/playcanvas/engine/tree/main/examples/src/examples/gaussian-splatting-fx/glyph-rain) ([shader effect](https://github.com/playcanvas/engine/blob/main/scripts/esm/gsplat/shader-effect-glyph-rain.mjs)) | PlayCanvas Ltd. | MIT |
+| `crates/modv-renderers/src/point10/scenes/ocean2.rs` | [WateryJS](https://github.com/maxliebscher/WateryJS) — offshore swell, water optics and foam techniques | Max Liebscher and WateryJS contributors | MIT |
 
 The Caustic Observatory port keeps the source's sunken rotunda, floating
 water-filled glass vessel, water and caustics, light shafts, algae and
@@ -66,6 +67,37 @@ the module inherits. The demo's `SA3D_R&D_XP47` splat scan is **not** bundled
 (its upstream asset is CC BY 4.0, not MIT). The 8×8 glyph atlas is rasterised at
 runtime from the bundled IBM Plex Mono Regular font (`crates/modv-ui/assets/fonts/`,
 SIL OFL 1.1 — see the Fonts section below), not from a shipped atlas image.
+
+## WateryJS offshore techniques (MIT)
+
+Ocean2 adapts the open-sea wave/optics ideas from WateryJS (cross-direction
+swell, crest-compression foam, absorption/backscatter and marine sky radiance)
+in its own Rust/WGSL raymarch. Its offshore foam also adapts the reference's
+multi-scale advected films, fresh/residual age envelopes and torn edges, and
+its spray uses stretched, noise-eroded sheets with forward scattering. The
+upstream license is reproduced here:
+
+MIT License
+
+Copyright (c) 2026 Max Liebscher and WateryJS contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## Shadertoy-derived modules
 
@@ -375,12 +407,12 @@ field and the AgX display chain. The upstream is MIT-licensed:
 
 ## Point10 scenes
 
-The 63 scenes registered in the Point10 bucket do **not** share one
+The 64 scenes registered in the Point10 bucket do **not** share one
 provenance: most are Point10/Plane9/three.js derivatives or first-party Point10
 visuals, Glyph Rain is a PlayCanvas port, Caustic Observatory, Spore Grove and
 Tesseract are MIT mrdoob ports, Bumpy Metaballs and Cyber Spore are MIT
-ports of Jaume Sanchez's three.js sketches, and Text Cube is an original
-VmodV scene. Spore Grove and Cyber Spore both
+ports of Jaume Sanchez's three.js sketches, and Text Cube and Ocean2 are original
+VmodV scenes. Spore Grove and Cyber Spore both
 port Codevember 2026 / 16, by different authors, and share no code.
 Only the thirty-seven Plane9 (Joakim Dahl) presets are share-alike; they register as
 `Plane9 <Name>` (the historical `Point10 <Name>` names remain load aliases for
@@ -407,6 +439,7 @@ its upstream CodePen states no licence.
 | Tesseract | `crates/modv-renderers/src/point10/scenes/tesseract/` | Codevember 2026 / 08 "Tesseract" (MIT, mrdoob); keeps the 4D hypercube choreography, the tube area lights with LTC shading, the industrial room and ceiling services, the concrete textures, the airflow/dust simulation and the bloom/ACES/grade/FXAA chain, with audio driving the emitters | MIT (see the MIT-licensed visual ports table above) |
 | Bumpy Metaballs | `crates/modv-renderers/src/point10/scenes/bumpy/` | Bumpy Metaballs 2026 (MIT, Jaume Sánchez / thespite, https://github.com/spite/bumpy-metaballs-2026); the bundled HDR environments, normal maps and Suzanne model come from that repository | MIT |
 | Text Cube | `crates/modv-renderers/src/point10/scenes/text_cube.rs` + `text_cube.wgsl` | Original VmodV scene; sequential glyphs on a raymarched rounded cube in the Evil Box mood, timed in beats or seconds | MIT |
+| Ocean2 | `crates/modv-renderers/src/point10/scenes/ocean2.rs` | Original VmodV directional swell, capillary detail, spray/foam physics and rendering; dynamic impacts use the shared MIT `WaveSim` from `jeantimex/threejs-water`, after Evan Wallace's WebGL Water | MIT |
 
 ### Plane9 ports (Joakim Dahl — CC BY-NC-SA)
 

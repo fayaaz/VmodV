@@ -953,7 +953,7 @@ impl UnitQuad {
 /// `BallOfFire` (the frozen RollingFire variant), `Sun`, `Earth` and `TheCave`
 /// (the Plane9 scene batch) plus Music Waves, Hypno Toad, Cell Culture, Waves
 /// of Sin and Gravity Spectrum, plus the VmodV-only Glyph Rain and Caustic
-/// Observatory effects — the complete 57-scene set.
+/// Observatory effects and Ocean2 — the complete 64-scene set.
 /// Glass Lens is not registered: its upstream CodePen does not state a licence.
 pub fn all_scenes() -> Vec<Box<dyn Point10Scene>> {
     vec![
@@ -1051,6 +1051,8 @@ pub fn all_scenes() -> Vec<Box<dyn Point10Scene>> {
         Box::new(scenes::text_cube::TextCube::new()),
         // The eleventh Plane9 XML batch (inverted displaced cylinder preset).
         Box::new(scenes::relief_tunnel::ReliefTunnel::new()),
+        // VmodV-only original: persistent spray/foam over a simulated ocean.
+        Box::new(scenes::ocean2::Ocean2::new()),
     ]
 }
 
@@ -1066,7 +1068,7 @@ mod tests {
     #[test]
     fn registry_has_the_port_order_scenes() {
         let scenes = all_scenes();
-        assert_eq!(scenes.len(), 63);
+        assert_eq!(scenes.len(), 64);
 
         assert_eq!(scenes[0].name(), "Point10 Chromatic Line");
         assert_eq!(scenes[1].name(), "Point10 Chromatic Wave");
@@ -1141,6 +1143,7 @@ mod tests {
         assert_eq!(scenes[60].name(), "Shatter");
         assert_eq!(scenes[61].name(), "Text Cube");
         assert_eq!(scenes[62].name(), "Plane9 Relief Tunnel");
+        assert_eq!(scenes[63].name(), "Ocean2");
 
         assert!(
             scenes
@@ -1174,7 +1177,7 @@ mod tests {
                 "mrdoob"
             } else if matches!(scene.name(), "Bumpy Metaballs" | "Cyber Spore" | "Shatter") {
                 "thespite"
-            } else if scene.name() == "Text Cube" {
+            } else if matches!(scene.name(), "Text Cube" | "Ocean2") {
                 "modV"
             } else {
                 "Point10"
@@ -1394,8 +1397,8 @@ mod tests {
         let names: Vec<&str> = scenes.iter().map(|scene| scene.name()).collect();
         let unique_names: BTreeSet<&str> = names.iter().copied().collect();
         check!(
-            scenes.len() == 63,
-            "roster: expected 63 scenes, got {}",
+            scenes.len() == 64,
+            "roster: expected 64 scenes, got {}",
             scenes.len()
         );
         check!(
@@ -1460,22 +1463,22 @@ mod tests {
         let repo_root = manifest_dir.join("../..");
         let point10_root = manifest_dir.join("src/point10");
 
-        // D — the parity manifest keeps its historical total of 557; the
-        // published catalogue drops the 95 ISF transitions, leaving 469. Both
-        // retain 63 Point10 scenes and are checked as data.
+        // D — the parity manifest tracks the full 565-module registry; the
+        // published catalogue drops the 95 ISF transitions, leaving 470. Both
+        // retain 64 Point10 scenes and are checked as data.
         let manifest: serde_json::Value = serde_json::from_str(
             &fs::read_to_string(repo_root.join("tests/fixtures/module-parity.json"))
                 .expect("read module-parity.json"),
         )
         .expect("parse module-parity.json");
         check!(
-            manifest["counts"]["point10"].as_u64() == Some(63),
-            "manifest: point10 count is {:?}, expected 63",
+            manifest["counts"]["point10"].as_u64() == Some(64),
+            "manifest: point10 count is {:?}, expected 64",
             manifest["counts"]["point10"]
         );
         check!(
-            manifest["counts"]["total"].as_u64() == Some(564),
-            "manifest: total is {:?}, expected 564",
+            manifest["counts"]["total"].as_u64() == Some(565),
+            "manifest: total is {:?}, expected 565",
             manifest["counts"]["total"]
         );
         let manifest_names: Vec<&str> = manifest["point10"]
@@ -1485,8 +1488,8 @@ mod tests {
             .map(|name| name.as_str().expect("manifest module name"))
             .collect();
         check!(
-            manifest_names.len() == 63,
-            "manifest: expected 63 Point10 names, got {}",
+            manifest_names.len() == 64,
+            "manifest: expected 64 Point10 names, got {}",
             manifest_names.len()
         );
         check!(
@@ -1504,13 +1507,13 @@ mod tests {
         )
         .expect("parse docs/modules/modules.json");
         check!(
-            catalogue["counts"]["point10"].as_u64() == Some(63),
-            "catalogue: point10 count is {:?}, expected 63",
+            catalogue["counts"]["point10"].as_u64() == Some(64),
+            "catalogue: point10 count is {:?}, expected 64",
             catalogue["counts"]["point10"]
         );
         check!(
-            catalogue["counts"]["total"].as_u64() == Some(469),
-            "catalogue: total is {:?}, expected 469",
+            catalogue["counts"]["total"].as_u64() == Some(470),
+            "catalogue: total is {:?}, expected 470",
             catalogue["counts"]["total"]
         );
         let catalogue_modules = catalogue["modules"].as_array().expect("catalogue modules");
@@ -1564,8 +1567,8 @@ mod tests {
             "UI licence map: Spiky is missing from the exact CC BY-NC-SA 4.0 arm"
         );
         check!(
-            compact(&ui_model).contains("checked.len(), 63,"),
-            "UI licence provenance test: expected count must move from 53 to 54"
+            compact(&ui_model).contains("checked.len(), 64,"),
+            "UI licence provenance test: expected count must move from 63 to 64"
         );
 
         // A/B — the existing box primitive is only the 24-vertex/12-triangle

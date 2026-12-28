@@ -53,6 +53,7 @@ fn curated(name: &str) -> &'static [&'static str] {
         "Plane9 Light Tunnel" => &["tunnel", "light", "space"],
         "Plane9 Relief Tunnel" => &["tunnel", "stone", "relief", "lighting"],
         "Point10 Water Ripple" => &["water", "ripple", "fluid"],
+        "Ocean2" => &["ocean", "water", "particles", "foam", "fluid"],
         "Point10 Rolling Fire" | "Point10 Ball Of Fire" => &["fire", "flame", "heat"],
         "Point10 Smoke Room" => &["smoke", "haze", "atmosphere"],
         _ => &[],
@@ -327,6 +328,14 @@ mod tests {
         for expected in [
             "mushroom", "spore", "biology", "organic", "scene", "point10",
         ] {
+            assert!(tags.iter().any(|tag| tag == expected), "{tags:?}");
+        }
+    }
+
+    #[test]
+    fn ocean2_gets_water_and_particle_tags() {
+        let tags = module_tags("Ocean2", "point10", Some("3d-scenes"), &[]);
+        for expected in ["ocean", "water", "particles", "foam", "scene", "point10"] {
             assert!(tags.iter().any(|tag| tag == expected), "{tags:?}");
         }
     }

@@ -242,8 +242,8 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
 
     // A — XML 2-6: append the tenth Plane9/Dahl scene after Waves of Sin.
     check!(
-        scenes.len() == 63,
-        "A: expected 63 Point10 scenes, got {}",
+        scenes.len() == 64,
+        "A: expected 64 Point10 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -342,13 +342,13 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
     )
     .expect("parse module-parity.json");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(63),
-        "A: manifest point10 count is {:?}, expected 63",
+        manifest["counts"]["point10"].as_u64() == Some(64),
+        "A: manifest point10 count is {:?}, expected 64",
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(564),
-        "A: manifest total count is {:?}, expected 564",
+        manifest["counts"]["total"].as_u64() == Some(565),
+        "A: manifest total count is {:?}, expected 565",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -361,7 +361,7 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         })
         .unwrap_or_default();
     check!(
-        manifest_names.len() == 63
+        manifest_names.len() == 64
             && manifest_names
                 .iter()
                 .filter(|name| **name == SCENE_NAME)
@@ -387,10 +387,10 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
     )
     .expect("parse docs/modules/modules.json");
     check!(
-        catalogue["counts"]["point10"].as_u64() == Some(63)
-            && catalogue["counts"]["total"].as_u64() == Some(469)
-            && catalogue["modules"].as_array().map(Vec::len) == Some(469),
-        "A: catalogue counts/modules must be 63/469/469, got {:?} and {:?}",
+        catalogue["counts"]["point10"].as_u64() == Some(64)
+            && catalogue["counts"]["total"].as_u64() == Some(470)
+            && catalogue["modules"].as_array().map(Vec::len) == Some(470),
+        "A: catalogue counts/modules must be 64/470/470, got {:?} and {:?}",
         catalogue["counts"],
         catalogue["modules"].as_array().map(Vec::len)
     );
@@ -485,7 +485,7 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         "A: UI provenance test is missing Point10 Gravity Spectrum"
     );
     check!(
-        compact_contains(&ui_model, "checked.len(),63,"),
+        compact_contains(&ui_model, "checked.len(),64,"),
         "A: UI licence provenance count must move from 53 to 54"
     );
 
@@ -520,7 +520,7 @@ fn plane9_gravity_spectrum_fidelity_red_contract() {
         fs::read_to_string(repo_root.join("crates/modv-app/src/module_registry.rs"))
             .expect("read app module registry with tests");
     check!(
-        compact_contains(&app_registry_with_tests, "point10_definitions().len(),63,"),
+        compact_contains(&app_registry_with_tests, "point10_definitions().len(),64,"),
         "A: app registry Point10 definition count must move from 53 to 54"
     );
     let wrapper_order = fn_body(

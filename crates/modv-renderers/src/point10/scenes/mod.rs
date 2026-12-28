@@ -34,6 +34,7 @@
 //! | [`gravity_spectrum`] | Gravity Spectrum | `Music/Gravity Spectrum.xml` (ribbon histories + bloom) |
 //! | [`relief_tunnel`] | Relief Tunnel | `Tunnel/ReliefTunnel.xml` (inverted displaced cylinder + point lights + bloom) |
 //! | [`glyph_rain`] | Glyph Rain | PlayCanvas engine `gaussian-splatting-fx/glyph-rain` (MIT; splats from the inherited Group canvas, not a JS scene) |
+//! | [`ocean2`] | Ocean2 | Original VmodV layered water; MIT WaveSim impacts + original swell/capillary/spray/foam |
 //!
 //! ChromaticLine lives with its shared simulation in
 //! [`crate::point10::chromatic`] ([`crate::point10::chromatic::line`]) and is
@@ -102,6 +103,7 @@ pub mod mirror_tunnel;
 pub mod music_waves;
 pub mod mycelium;
 pub mod noise_warp;
+pub mod ocean2;
 pub mod particle_field;
 pub mod particle_quad;
 pub mod plane9_common;

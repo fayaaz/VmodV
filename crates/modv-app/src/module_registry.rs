@@ -62,9 +62,9 @@
 //! ## Registry parity
 //!
 //! The built-in registry covers the legacy Gallery set: 15 ported 2D modules,
-//! 63 Point10 scenes and 35 shader modules, plus the VmodV-only `Video` 2D
+//! 64 Point10 scenes and 35 shader modules, plus the VmodV-only `Video` 2D
 //! module, the VmodV-only `Caustic Observatory` shader and the 450 `.fs` shaders
-//! of the ISF corpus (564 total). Names match
+//! of the ISF corpus (565 total). Names match
 //! the JS registrations
 //! (`X Drips`, `Texture 2D`, `Grid Stretch`, …) so presets cross over
 //! unchanged. `module_registry_matches_the_legacy_manifest` compares this
@@ -165,6 +165,7 @@ use modv_renderers::point10::scenes::mirror_tunnel::MirrorTunnel;
 use modv_renderers::point10::scenes::music_waves::MusicWaves;
 use modv_renderers::point10::scenes::mycelium::Mycelium;
 use modv_renderers::point10::scenes::noise_warp::NoiseWarp;
+use modv_renderers::point10::scenes::ocean2::Ocean2;
 use modv_renderers::point10::scenes::particle_field::ParticleField;
 use modv_renderers::point10::scenes::relief_tunnel::ReliefTunnel;
 use modv_renderers::point10::scenes::rolling_fire::{BallOfFire, RollingFire};
@@ -361,6 +362,8 @@ pub enum Point10SceneKind {
     ItIsComingForYou(ItIsComingForYou),
     /// `Point10 Water Ripple` (`scenes/water_ripple.rs`).
     WaterRipple(WaterRipple),
+    /// `Ocean2` (`scenes/ocean2.rs`).
+    Ocean2(Ocean2),
     /// `Point10 Mycelium` (`scenes/mycelium.rs`).
     Mycelium(Mycelium),
     /// `Point10 Around Plus` (`scenes/around_plus.rs`).
@@ -508,6 +511,7 @@ impl Point10SceneKind {
             "Plane9 Wormhole" => Self::Wormhole(Wormhole::new()),
             "Plane9 It Is Coming For You" => Self::ItIsComingForYou(ItIsComingForYou::new()),
             "Point10 Water Ripple" => Self::WaterRipple(WaterRipple::new()),
+            "Ocean2" => Self::Ocean2(Ocean2::new()),
             "Point10 Mycelium" => Self::Mycelium(Mycelium::new()),
             "Point10 Around Plus" => Self::AroundPlus(AroundPlus::new()),
             "Point10 Ultra HDR" => Self::UltraHdr(UltraHdr::new()),
@@ -605,6 +609,7 @@ impl Point10SceneKind {
             Self::Boxy(scene) => scene.apply_props(|key| get(key)),
             Self::SoundCube(scene) => scene.apply_props(|key| get(key)),
             Self::WaterRipple(scene) => scene.apply_props(|key| get(key)),
+            Self::Ocean2(scene) => scene.apply_props(|key| get(key)),
             Self::Mycelium(scene) => scene.apply_props(|key| get(key)),
             Self::AroundPlus(scene) => scene.apply_props(|key| get(key)),
             Self::SquareTunnel(scene) => scene.apply_props(|key| get(key)),
@@ -715,6 +720,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Boxy(scene) => scene.name(),
             Self::SoundCube(scene) => scene.name(),
             Self::WaterRipple(scene) => scene.name(),
+            Self::Ocean2(scene) => scene.name(),
             Self::Mycelium(scene) => scene.name(),
             Self::AroundPlus(scene) => scene.name(),
             Self::SquareTunnel(scene) => scene.name(),
@@ -783,6 +789,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Boxy(scene) => scene.init(ctx),
             Self::SoundCube(scene) => scene.init(ctx),
             Self::WaterRipple(scene) => scene.init(ctx),
+            Self::Ocean2(scene) => scene.init(ctx),
             Self::Mycelium(scene) => scene.init(ctx),
             Self::AroundPlus(scene) => scene.init(ctx),
             Self::SquareTunnel(scene) => scene.init(ctx),
@@ -851,6 +858,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Boxy(scene) => scene.resize(width, height),
             Self::SoundCube(scene) => scene.resize(width, height),
             Self::WaterRipple(scene) => scene.resize(width, height),
+            Self::Ocean2(scene) => scene.resize(width, height),
             Self::Mycelium(scene) => scene.resize(width, height),
             Self::AroundPlus(scene) => scene.resize(width, height),
             Self::SquareTunnel(scene) => scene.resize(width, height),
@@ -919,6 +927,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Boxy(scene) => scene.update(dt, audio),
             Self::SoundCube(scene) => scene.update(dt, audio),
             Self::WaterRipple(scene) => scene.update(dt, audio),
+            Self::Ocean2(scene) => scene.update(dt, audio),
             Self::Mycelium(scene) => scene.update(dt, audio),
             Self::AroundPlus(scene) => scene.update(dt, audio),
             Self::SquareTunnel(scene) => scene.update(dt, audio),
@@ -991,6 +1000,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Boxy(scene) => scene.render(encoder, target),
             Self::SoundCube(scene) => scene.render(encoder, target),
             Self::WaterRipple(scene) => scene.render(encoder, target),
+            Self::Ocean2(scene) => scene.render(encoder, target),
             Self::Mycelium(scene) => scene.render(encoder, target),
             Self::AroundPlus(scene) => scene.render(encoder, target),
             Self::SquareTunnel(scene) => scene.render(encoder, target),
@@ -1059,6 +1069,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Boxy(scene) => scene.dispose(),
             Self::SoundCube(scene) => scene.dispose(),
             Self::WaterRipple(scene) => scene.dispose(),
+            Self::Ocean2(scene) => scene.dispose(),
             Self::Mycelium(scene) => scene.dispose(),
             Self::AroundPlus(scene) => scene.dispose(),
             Self::SquareTunnel(scene) => scene.dispose(),
@@ -1127,6 +1138,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Boxy(scene) => scene.props(),
             Self::SoundCube(scene) => scene.props(),
             Self::WaterRipple(scene) => scene.props(),
+            Self::Ocean2(scene) => scene.props(),
             Self::Mycelium(scene) => scene.props(),
             Self::AroundPlus(scene) => scene.props(),
             Self::SquareTunnel(scene) => scene.props(),
@@ -1195,6 +1207,7 @@ impl Point10Scene for Point10SceneKind {
             Self::Boxy(scene) => scene.meta(),
             Self::SoundCube(scene) => scene.meta(),
             Self::WaterRipple(scene) => scene.meta(),
+            Self::Ocean2(scene) => scene.meta(),
             Self::Mycelium(scene) => scene.meta(),
             Self::AroundPlus(scene) => scene.meta(),
             Self::SquareTunnel(scene) => scene.meta(),
@@ -3524,7 +3537,7 @@ mod tests {
         }
 
         // Built-in shader + 2D + Point10 definitions, all unique.
-        assert_eq!(map.len(), 35 + 16 + 63, "built-in shader + 2D + Point10");
+        assert_eq!(map.len(), 35 + 16 + 64, "built-in shader + 2D + Point10");
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["type"], json!("float"));
         assert_eq!(map["Bands"]["props"]["u_ringWidth"]["min"], json!(0.01));
     }
@@ -3546,7 +3559,7 @@ mod tests {
         assert_eq!(registry.kind("Point10 Not A Scene"), None);
         assert_eq!(
             registry.point10_definitions().len(),
-            63,
+            64,
             "Point10 scene definitions"
         );
     }
@@ -3625,6 +3638,7 @@ mod tests {
                 "Shatter",
                 "Text Cube",
                 "Plane9 Relief Tunnel",
+                "Ocean2",
             ]
         );
 
@@ -3633,7 +3647,7 @@ mod tests {
                 name if name.starts_with("Plane9 ") => "Plane9 (Joakim Dahl)",
                 "Caustic Observatory 3D" | "Spore Grove" | "Tesseract" => "mrdoob",
                 "Bumpy Metaballs" | "Cyber Spore" | "Shatter" => "thespite",
-                "Text Cube" => "modV",
+                "Text Cube" | "Ocean2" => "modV",
                 _ => "Point10",
             };
             assert_eq!(
@@ -3683,6 +3697,7 @@ mod tests {
         assert_eq!(category("Point10 Sun"), "3d-scenes");
         assert_eq!(category("Point10 Earth"), "3d-scenes");
         assert_eq!(category("Caustic Observatory 3D"), "3d-scenes");
+        assert_eq!(category("Ocean2"), "3d-scenes");
     }
 
     #[test]
@@ -4970,7 +4985,7 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 16 + 63 + 450 + milkdrop_count,
+            35 + 16 + 64 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
     }
@@ -5046,12 +5061,12 @@ void main() { gl_FragColor = vec4(1.0); }
                 .registered_modules()
                 .as_object()
                 .map_or(0, serde_json::Map::len),
-            35 + 16 + 63 + 450 + milkdrop_count,
+            35 + 16 + 64 + 450 + milkdrop_count,
             "registered module total (module-parity guard)"
         );
         assert_eq!(
             manifest["counts"]["total"].as_u64(),
-            Some(564),
+            Some(565),
             "manifest total"
         );
     }

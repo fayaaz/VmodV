@@ -42,8 +42,8 @@ fn plane9_relief_tunnel_fidelity_red_contract() {
         .collect();
 
     check!(
-        scenes.len() == 63,
-        "A: expected 63 Point10 scenes, got {}",
+        scenes.len() == 64,
+        "A: expected 64 Point10 scenes, got {}",
         scenes.len()
     );
     check!(
@@ -137,13 +137,13 @@ fn plane9_relief_tunnel_fidelity_red_contract() {
     )
     .expect("parse module-parity.json");
     check!(
-        manifest["counts"]["point10"].as_u64() == Some(63),
-        "A: manifest point10 count is {:?}, expected 63",
+        manifest["counts"]["point10"].as_u64() == Some(64),
+        "A: manifest point10 count is {:?}, expected 64",
         manifest["counts"]["point10"]
     );
     check!(
-        manifest["counts"]["total"].as_u64() == Some(564),
-        "A: manifest total is {:?}, expected 564",
+        manifest["counts"]["total"].as_u64() == Some(565),
+        "A: manifest total is {:?}, expected 565",
         manifest["counts"]["total"]
     );
     let manifest_names: Vec<&str> = manifest["point10"]
@@ -153,8 +153,10 @@ fn plane9_relief_tunnel_fidelity_red_contract() {
         .map(|name| name.as_str().expect("manifest module name"))
         .collect();
     check!(
-        manifest_names.len() == 63 && manifest_names.last() == Some(&SCENE_NAME),
-        "A: manifest must append {SCENE_NAME} once at 63 names"
+        manifest_names.len() == 64
+            && manifest_names.contains(&SCENE_NAME)
+            && manifest_names.last() == Some(&"Ocean2"),
+        "A: manifest must retain {SCENE_NAME} and append Ocean2 at 64 names"
     );
 
     let catalogue: serde_json::Value = serde_json::from_str(
@@ -163,9 +165,9 @@ fn plane9_relief_tunnel_fidelity_red_contract() {
     )
     .expect("parse docs/modules/modules.json");
     check!(
-        catalogue["counts"]["point10"].as_u64() == Some(63)
-            && catalogue["counts"]["total"].as_u64() == Some(469),
-        "A: catalogue counts must move to 63/469, got {:?}",
+        catalogue["counts"]["point10"].as_u64() == Some(64)
+            && catalogue["counts"]["total"].as_u64() == Some(470),
+        "A: catalogue counts must move to 64/470, got {:?}",
         catalogue["counts"]
     );
 
