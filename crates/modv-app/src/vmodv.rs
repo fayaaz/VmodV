@@ -18,7 +18,7 @@ use egui_winit::State as EguiWinitState;
 use modv_media::audio::engine::AudioFeed;
 use modv_media::osc::{DEFAULT_OSC_HOST, DEFAULT_OSC_PORT};
 use modv_render::Engine;
-use modv_render::surface::{SurfaceTarget, create_surface, create_surface_with_present_mode};
+use modv_render::surface::{SurfaceTarget, create_surface_with_present_mode};
 use modv_render::wgpu;
 use modv_renderers::two_d::AudioFrame;
 use modv_ui::model::{
@@ -79,6 +79,11 @@ use modv_engine::scene_transition_pick::{
 };
 use modv_engine::tweens::TweenDescriptor;
 use modv_media::video::{PortalError, PortalStream, ScreenSupport, TestPattern, VideoSourceConfig};
+
+/// Frame pacing is handled by FramePacer, so a hidden window must not block
+/// the other window in a Fifo acquire. AutoNoVsync prefers Immediate/Mailbox;
+/// Immediate can tear on backends that support it.
+const UI_PRESENT_MODE: wgpu::PresentMode = wgpu::PresentMode::AutoNoVsync;
 
 /// The VmodV shell's run loop.
 pub fn run(cli: Cli, engine: Engine, adapter: AdapterSummary) -> Result<(), String> {
@@ -1108,15 +1113,17 @@ impl VmodvApp {
         applied.apply_to_ui(&mut self.ui_state.layout);
         self.layout_settings = applied;
 
-        let ui_surface = match create_surface(engine, Arc::clone(&ui_window)) {
-            Ok(surface) => surface,
-            Err(error) => {
-                eprintln!("ui: ERROR failed to create the UI surface: {error}");
-                self.failed = true;
-                event_loop.exit();
-                return;
-            }
-        };
+        let ui_surface =
+            match create_surface_with_present_mode(engine, Arc::clone(&ui_window), UI_PRESENT_MODE)
+            {
+                Ok(surface) => surface,
+                Err(error) => {
+                    eprintln!("ui: ERROR failed to create the UI surface: {error}");
+                    self.failed = true;
+                    event_loop.exit();
+                    return;
+                }
+            };
 
         let egui_state = EguiWinitState::new(
             self.egui_ctx.clone(),
@@ -1482,7 +1489,7 @@ impl VmodvApp {
         self.ui_state.p0.shared_texture_ok = true;
     }
 
-    fn draw_frame(&mut self, event_loop: &ActiveEventLoop) {
+    fn draw_frame(&mut self, event_loop: &ActiveEventLoop, is_ui: bool, is_output: bool) {
         if self.done || self.failed {
             return;
         }
@@ -1506,11 +1513,10 @@ impl VmodvApp {
         // fast, so visuals changed speed with the host frame rate.
         let target_fps = self.store.target_fps();
         self.pacer.set_fps(target_fps);
-        if !self.pacer.due(now) {
+        if !advance_frame_pacer(&mut self.pacer, now, is_ui, is_output) {
             event_loop.set_control_flow(ControlFlow::WaitUntil(self.pacer.deadline()));
             return;
         }
-        self.pacer.advance(now);
         let dt = if self.frames == 0 {
             Duration::from_secs_f64(1.0 / target_fps.clamp(1.0, 1000.0))
         } else {
@@ -5365,9 +5371,7 @@ impl ApplicationHandler for VmodvApp {
                 }
             }
             WindowEvent::RedrawRequested => {
-                if is_ui {
-                    self.draw_frame(event_loop);
-                }
+                self.draw_frame(event_loop, is_ui, is_output);
             }
             WindowEvent::Moved(_) => {
                 if is_ui {
@@ -5438,6 +5442,9 @@ impl ApplicationHandler for VmodvApp {
             if let Some(window) = &self.ui_window {
                 window.request_redraw();
             }
+            if let Some(output) = &self.output {
+                output.window.request_redraw();
+            }
         } else {
             event_loop.set_control_flow(ControlFlow::WaitUntil(self.pacer.deadline()));
         }
@@ -5452,6 +5459,15 @@ impl ApplicationHandler for VmodvApp {
 /// request another one, so the event loop never sleeps.
 fn should_request_redraw(is_redraw_requested: bool, repaint: bool) -> bool {
     repaint && !is_redraw_requested
+}
+
+/// Admit one redraw per pacer deadline from either the UI or output window.
+fn advance_frame_pacer(pacer: &mut FramePacer, now: Instant, is_ui: bool, is_output: bool) -> bool {
+    if (!is_ui && !is_output) || !pacer.due(now) {
+        return false;
+    }
+    pacer.advance(now);
+    true
 }
 
 #[cfg(test)]
@@ -5527,6 +5543,39 @@ mod tests {
     fn ordinary_events_still_request_a_redraw() {
         assert!(should_request_redraw(false, true));
         assert!(!should_request_redraw(false, false));
+    }
+
+    #[test]
+    fn ui_surface_avoids_blocking_fifo_acquire() {
+        assert_eq!(UI_PRESENT_MODE, wgpu::PresentMode::AutoNoVsync);
+    }
+
+    #[test]
+    fn frame_pacer_admits_ui_redraws() {
+        let start = Instant::now();
+        let mut pacer = FramePacer::new(start, 60.0);
+        assert!(advance_frame_pacer(&mut pacer, start, true, false));
+    }
+
+    #[test]
+    fn frame_pacer_admits_output_redraws() {
+        let start = Instant::now();
+        let mut pacer = FramePacer::new(start, 60.0);
+        assert!(advance_frame_pacer(&mut pacer, start, false, true));
+    }
+
+    #[test]
+    fn frame_pacer_rejects_a_second_redraw_for_the_same_deadline() {
+        let start = Instant::now();
+        let mut pacer = FramePacer::new(start, 60.0);
+        assert!(advance_frame_pacer(&mut pacer, start, true, false));
+        assert!(!advance_frame_pacer(&mut pacer, start, false, true));
+        assert!(advance_frame_pacer(
+            &mut pacer,
+            start + Duration::from_millis(17),
+            false,
+            true,
+        ));
     }
 
     #[test]
