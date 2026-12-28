@@ -31,7 +31,7 @@ VmodV is a vjing app — with a timeline, **Scenes** and **Performance**.
 **tl;dr:** grab the latest AppImage or `.deb` from
 [Releases](https://github.com/fayaaz/VmodV/releases), or use the
 [download page](https://fayaaz.github.io/VmodV/download/) for direct links to
-the newest build on each platform, then start vjing.
+the newest build on each platform, then start playing around.
 
 <p align="center">
   <img src="docs/images/vmodv-ui.png" alt="The VmodV UI: Groups panel, live output preview, module Gallery, Scenes grid and Inspector" width="900" />
